@@ -5,14 +5,14 @@
 //! `066f5f0e492c72c4`(main.rs) 才放行 —— **kernel 栈零改动** 的直接证据:
 //! 本 bin 与 14B recon 断言同一 pin, 任何 kernel 改动两边同时 fail-closed。
 //!
-//! 向量集: 技术验证/attn_vectors_s2w_8bshape/ (vidi-dc 8B 卷 PROXY8, 2026-11-15,
+//! 向量集: 内部工程档 attn_vectors_s2w_8bshape/ (vidi-dc 8B 卷 PROXY8, 2026-11-15,
 //! manifest fe9a8d4b070ac42c)。**NH=32/KVH=8/HD=128/REP=4** —— 0.6B(REP=2)/
 //! 14B 代理(REP=5) 均未行使的第三种 GQA 展开模式, 8B 创世模型真实参数面。
 //! 对账 = scores2 输出 sc32 与 wsum 输出 attn i64 与期望文件**字节级全等**
 //! (wsum 映射 kh=h//4 经 wsum_prm_u32=[T,32,8,128] 参数面行使, kernel 零改动)。
 //!
 //! 运行: cargo run --release --bin recon_s2w_8b
-//! 产出: 技术验证/verify_s2w_recon_8b_result.json
+//! 产出: 内部工程档 verify_s2w_recon_8b_result.json
 
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};

@@ -1,6 +1,6 @@
 //! 整数定点基元 — 冻结 norma_fx 的逐字移植 (全整数, 全平台一致)
 //! =========================================================================
-//! 参考: 技术验证/spike/kernels/norma_fx.py (冻结) + V24.t_* (torch 移植, 与之位等,
+//! 参考: 内部工程档 spike/kernels/norma_fx.py (冻结) + V24.t_* (torch 移植, 与之位等,
 //! oracle [U] 已实证)。溢出点全部用 wrapping 镜像 numpy int64 静默回绕语义。
 
 use crate::tables::*;

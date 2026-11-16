@@ -1,14 +1,14 @@
 //! 第二卷 gemm 全套件对账侧 (REAL/PROXY14/BOUND + q16 分账 + gate 门对)
 //! =========================================================================
 //! 对账对象 = 生产 kernel 字节 (运行时提取 main.rs COMMON/SHADERS, 双指纹断言)。
-//! 向量集: 技术验证/gemm_vectors_14bshape/ (vidi-dc 第二卷, 553 文件; 权重行粒度
+//! 向量集: 内部工程档 gemm_vectors_14bshape/ (vidi-dc 第二卷, 553 文件; 权重行粒度
 //! int8 包由本侧 k-major 打包 = main.rs 同式)。标量正典 = 各目录 .f64.bin。
 //! 权重来源: REAL = p0-06b pack; PROXY14 = p0-14b pack (只读, 首个 GPU 14B 规模行使);
 //! BOUND = 套件自带 w8.i8.bin。
 //! 模式路由 (同 main.rs): mode1/2 → gemm2i (dispatch2 显式绑定 {1,2,4,6,8,9,10});
 //! mode0/3 → gemm2 全绑定。prm 11 元素, [10]=f4t=0 (出货默认路径)。
 //! 运行: cargo run --release --bin recon_gemm
-//! 产出: 技术验证/verify_gemm_recon_result.json
+//! 产出: 内部工程档 verify_gemm_recon_result.json
 
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;

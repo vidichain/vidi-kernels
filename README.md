@@ -3,9 +3,10 @@
 > 语义唯一来源：W2 kernel 语义规范（v0.1.2，指纹 `17668da947c2aed5`；语义规范、向量
 > 生成器与 Python 冻结链随内部工程档分发，不入公开仓）。
 > Python 冻结链（V24 引擎 / norma_fx / fx_tables / oracle）是验证器与向量源，本仓实现与它们位精确对账。
-> 2026-11-16：tnet-core / tnet-node（节点/共识/钱包）已拆至兄弟仓 `../vidi-node/`
-> （子项目目录名统一 vidi- 前缀）；本仓 mine_8b_net bins 经跨 path 依赖引用
-> `../../vidi-node/crates/tnet-core`。
+> 2026-11-16：tnet-core / tnet-node（节点/共识/钱包）已拆至兄弟仓 `../vidi-node/`，
+> 生成矿工 `mine_8b_net` 移至兄弟仓 `../vidi-mine/`（子项目目录名统一 vidi- 前缀；
+> 其生成器 `tools/gen_mine_8b_net.py` 引用本仓冻结判定环 `mine_8b.rs`；
+> 本仓保留 mine_8b / decode / recon 全部 bins 与 kernels 库）。
 
 ## 布局
 

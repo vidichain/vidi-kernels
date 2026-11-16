@@ -1,6 +1,6 @@
 //! fx_tables 常量 + 运行时指纹校验 (fail-closed)
 //! =========================================================================
-//! 唯一来源: 技术验证/spike/kernels/fx_tables.py (表载荷指纹 c4ca085b62e6de28)。
+//! 唯一来源: 内部工程档 spike/kernels/fx_tables.py (表载荷指纹 c4ca085b62e6de28)。
 //! 任何人可重跑 spike/tools/gen_tables.py 并比对指纹; 不一致 = 有人改了表 = 拒绝启动。
 
 use sha2::{Digest, Sha256};

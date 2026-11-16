@@ -1,7 +1,7 @@
 //! vidi-kernels-ref — W2 kernel 语义规范的 Rust CPU 参考实现 (P0)
 //! =========================================================================
-//! 语义唯一来源: 《W2 kernel 语义规范 v0.1.1》(运营/W2-kernel语义规范-v0.1-2026-11-11.md)
-//! 对照物: oracle 技术验证/w2_kernel/oracle_w2kernel_v01.py (a413eb14ae7e6a51)
+//! 语义唯一来源: 《W2 kernel 语义规范 v0.1.1》（规范文档随内部运营档）
+//! 对照物: oracle（内部工程档 w2_kernel/oracle_w2kernel_v01.py） (a413eb14ae7e6a51)
 //! 通过线: 与 oracle 生成的向量集逐位一致 (tests/conformance.rs)。
 //!
 //! 模块:

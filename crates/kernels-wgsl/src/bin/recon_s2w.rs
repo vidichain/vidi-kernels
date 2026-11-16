@@ -5,14 +5,14 @@
 //! sha256 指纹断言 = `79aa8d7c4f25ea79` 才放行 —— main.rs 被改动 (如 GPU 小件) 后
 //! 此处 fail-closed, 须有意识更新指纹并重跑对账。
 //!
-//! 向量集: 技术验证/attn_vectors_s2w/ (vidi-dc 生成侧 PASS, manifest 含契约公式
+//! 向量集: 内部工程档 attn_vectors_s2w/ (vidi-dc 生成侧 PASS, manifest 含契约公式
 //! 与逐文件 sha16; 本侧只读, 逐文件指纹校验后使用)。
 //! 口径: REAL 28 层 / PROXY14 4 层 (NH=40/KVH=8/REP=5, kh=h/5 映射, not_14b_measured)
 //! / BOUND t=70/64/1 因果前缀 (非整 tile 边界)。
 //! 对账 = scores2 输出 sc32 与 wsum 输出 attn i64 与期望文件**字节级全等**。
 //!
 //! 运行: cargo run --release --bin recon_s2w
-//! 产出: 技术验证/verify_s2w_recon_result.json
+//! 产出: 内部工程档 verify_s2w_recon_result.json
 
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};

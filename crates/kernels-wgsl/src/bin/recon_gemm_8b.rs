@@ -3,7 +3,7 @@
 //! D12 修订案 §6 #4。对账对象 = 生产 kernel 字节 (运行时提取 main.rs COMMON/SHADERS,
 //! 双指纹断言 = `066f5f0e492c72c4` / `c5fbae77e4af415b`, 与 14B recon 同一 pin
 //! —— **kernel 栈零改动** 的直接证据, 任何 kernel 改动两边同时 fail-closed)。
-//! 向量集: 技术验证/gemm_vectors_8bshape/ (vidi-dc 8B 卷 PROXY8, 2026-11-15)。
+//! 向量集: 内部工程档 gemm_vectors_8bshape/ (vidi-dc 8B 卷 PROXY8, 2026-11-15)。
 //! 权重来源: 卷内 proxy8/pack/ (生成侧 oracle WQ 同源逐行量化, 逐文件 sha16 保管链;
 //! k-major 打包由本侧执行 = main.rs 同式; 29 张量含 lm_head 151,936 行)。
 //! 套件: proxy8 4 抽样层 {0,12,24,35} × 7 calls (覆盖 q/k/v ROWS=4096|1024 /
@@ -11,7 +11,7 @@
 //! 进入 gemm 侧**) + q16 分账 (hfx_attn→q16amax2+q16quant, [384,4096]) + proxy8/lm
 //! (mode 3, untied, 151,936 行) + bound/kat_* 手算 KAT (host_params 动态发现)。
 //! 运行: cargo run --release --bin recon_gemm_8b
-//! 产出: 技术验证/verify_gemm_recon_8b_result.json
+//! 产出: 内部工程档 verify_gemm_recon_8b_result.json
 
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;

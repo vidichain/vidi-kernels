@@ -2,7 +2,7 @@
 //! =========================================================================
 //! 通过线: 权重包逐张量字节一致 + tape 逐层 sha256 链一致 + int64 logits 字节一致。
 //! 运行: cargo test --release -p vidi-kernels-ref  (debug 下跳过——纯 i64 大循环太慢)
-//! 向量缺失时先跑: python 技术验证/w2_kernel/gen_vectors_p0.py
+//! 向量缺失时先跑: 内部工程档再生脚本 w2_kernel/gen_vectors_p0.py
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};

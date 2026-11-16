@@ -1,4 +1,4 @@
-//! [mine_14b — U4 挖矿形态 100 nonce GPU 实测 harness; charter: 运营/14B挖矿形态100nonce-charter-2026-11-14.md]
+//! [mine_14b — U4 挖矿形态 100 nonce GPU 实测 harness; 判读线预注册（随内部运营档）]
 //! 自 decode_14b v2 (5619f56313b657d1) 克隆; WGSL shader 常量逐字节保留, decode_14b.rs 本体零改动。
 //! 变更面 = harness 编排层: MAX_N=388 缓冲 / n_run 逐前向参数化 / tape 仅锚定单元 F 步0 /
 //! 末行+全量 logits 回读 / sampler(SMP1 移植) + draws(DRAW1 移植) + digest(DIG1 约定) + 判定链。
@@ -1457,7 +1457,7 @@ fn main() {
         .collect();
     let exp_logits_full = read(&dir.join("expected/logits.bin"));
 
-    // ---- U4 挖矿 fixtures (charter 运营/14B挖矿形态100nonce-charter-2026-11-14.md §1)
+    // ---- U4 挖矿 fixtures (预注册判读线 §1，随内部运营档)
     let u4dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/u4-mining");
     let mfix: serde_json::Value =
         serde_json::from_str(&String::from_utf8(read(&u4dir.join("fixtures.json"))).unwrap())
@@ -1976,7 +1976,7 @@ fn main() {
     let sqrt_hd_b = storage_buf(&device, &sqrt_hd.to_le_bytes(), wgpu::BufferUsages::empty());
     let log2e_b = storage_buf(&device, &log2e.to_le_bytes(), wgpu::BufferUsages::empty());
 
-    // ---- U4 单元环 × 生成步环 (每步 = 一次全序列 full-recompute 前向; charter §1)。
+    // ---- U4 单元环 × 生成步环 (每步 = 一次全序列 full-recompute 前向; 预注册判读线 §1)。
     // 注: 以下沿用 decode_14b 层循环原文, 不重排缩进 (编译语义不变)。
     use std::io::Write as _;
     let mut out_file = std::fs::File::create(&out_path).expect("create M14_OUT jsonl");
@@ -2296,7 +2296,7 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
         q16(&h_b, n * h_dim, n, h_dim, &a_b, &step_b); // 占位 (lm 不消费 step; 保持管线形状一致)
         gemm(&h_b, &h_b, n, h_dim, vocab, 3, 0, lm_wname, &dummy_b, &logits_b, &zero_f_b, &gain_f_b, &zero_f_b);
     }
-        // ---- 步末回读: 生成步=末行 (sampler 消费); 尾段/锚定步=全量 (digest/G3) (charter §1)
+        // ---- 步末回读: 生成步=末行 (sampler 消费); 尾段/锚定步=全量 (digest/G3)（预注册判读线 §1）
         let need_full = step == n_new || anchor_step;
         let row_off = ((n - 1) * vocab * 8) as u64;
         let last_row: Vec<u8>;
@@ -2343,7 +2343,7 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
         }
         fwd_ms.push(t0.elapsed().as_secs_f64() * 1e3);
         }
-        // ---- 单元判定链 (charter §1): pow_digest = fx.digest(toks, tag=norma/pow/v1|+logits_digest)
+        // ---- 单元判定链 （预注册判读线 §1）: pow_digest = fx.digest(toks, tag=norma/pow/v1|+logits_digest)
         let unit_ms = u_t0.elapsed().as_secs_f64() * 1e3;
         let tag_bytes = format!("norma/pow/v1|{logits_digest}");
         let mut h = Sha256::new();
