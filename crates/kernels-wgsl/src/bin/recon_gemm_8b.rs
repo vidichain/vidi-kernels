@@ -11,7 +11,9 @@
 //! 进入 gemm 侧**) + q16 分账 (hfx_attn→q16amax2+q16quant, [384,4096]) + proxy8/lm
 //! (mode 3, untied, 151,936 行) + bound/kat_* 手算 KAT (host_params 动态发现)。
 //! 运行: cargo run --release --bin recon_gemm_8b
-//! 产出: 内部工程档 verify_gemm_recon_8b_result.json
+//! 产出: verify_gemm_recon_8b_result.json (输出目录 = VIDI_VECTOR_ROOT 或向量集所在目录)
+//!
+//! 向量集定位: 环境变量 VIDI_VECTOR_ROOT 或命令行第一个参数；缺省 = 本仓 vectors/。
 
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -19,6 +21,17 @@ use std::path::{Path, PathBuf};
 
 const PINNED_SHADER_FP: &str = "c5fbae77e4af415b";
 const PINNED_MAINRS_FP: &str = "066f5f0e492c72c4";
+
+/// 解析向量集根目录：命令行参数 > VIDI_VECTOR_ROOT > 本仓 vectors/。
+fn vector_root(crate_dir: &Path) -> PathBuf {
+    if let Some(a) = std::env::args().nth(1) {
+        return PathBuf::from(a);
+    }
+    if let Ok(v) = std::env::var("VIDI_VECTOR_ROOT") {
+        return PathBuf::from(v);
+    }
+    crate_dir.join("..").join("..").join("vectors")
+}
 
 fn sha16(b: &[u8]) -> String {
     let mut h = Sha256::new();
@@ -47,7 +60,7 @@ fn f64s_le(v: &[f64]) -> Vec<u8> {
 fn main() {
     let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mainrs = crate_dir.join("src").join("main.rs");
-    let tdir = crate_dir.join("..").join("..").join("..").join("技术验证");
+    let tdir = vector_root(&crate_dir);
     let vset = tdir.join("gemm_vectors_8bshape");
     let pack8 = vset.join("proxy8").join("pack");
 

@@ -2,7 +2,12 @@
 name = "vidi-kernels-ref"
 version = "0.1.0"
 edition = "2021"
-description = "W2 kernel 语义规范 v0.1.1 的 Rust CPU 参考实现 (P0) — 与 oracle a413eb14… 位精确对账"
+license = "Apache-2.0"
+repository = "https://github.com/vidichain/vidi-kernels"
+homepage = "https://vidichain.org"
+description = "CPU reference implementation of the VIDI int8 kernel semantics (P0), bit-exact against the frozen oracle"
+keywords = ["int8", "fixed-point", "bit-exact", "kernels"]
+categories = ["science", "cryptography"]
 
 [dependencies]
 sha2 = "0.10"

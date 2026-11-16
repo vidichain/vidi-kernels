@@ -1,16 +1,19 @@
-# vidi-kernels 忽略规则（共享规则；本机私有文件在仓库根 .git/info/exclude）
-# 大文件不入 git：向量/权重包由 gen 脚本从冻结链重新生成（红线：权重永不进仓）。
-# 白名单回纳（锚定小文件必须随源码走）：
-#   - p0-*/manifest.json  —— 链上哈希锚定的发布清单
+# vidi-kernels ignore rules (shared rules; machine-local files are excluded
+# per-machine via .git/info/exclude).
+# Large files stay out of git: vector/weight packs are regenerated from the
+# frozen chain by the generator scripts (weights never enter the repo).
+# Whitelisted back (anchored small files must travel with the source):
+#   - p0-*/manifest.json  — release manifests anchored by on-chain hash
 #   - u4-mining/fixtures.json
-#   - tnet-core / tnet-prims / pow2-pcg64 三个 KAT 目录（编译期 include_str! 依赖，
-#     缺了源码树无法构建），不设忽略、整目录入库。
+#   - tnet-core / tnet-prims / pow2-pcg64 KAT directories (compile-time
+#     include_str! dependencies — without them the source tree cannot build),
+#     not ignored, whole directory committed.
 
-# Rust 构建
+# Rust build
 target/
 target-221/
 
-# 再生向量包：清空目录内容，仅回纳锚定小文件
+# Regenerated vector packs: wipe contents, keep only the anchored small files
 vectors/p0-06b/*
 !vectors/p0-06b/manifest.json
 vectors/p0-08b/*
@@ -20,5 +23,6 @@ vectors/p0-14b/*
 vectors/u4-mining/*
 !vectors/u4-mining/fixtures.json
 
-# 二进制 dump（运行期 std::fs::write 产物；KAT/清单均为文本，不受影响）
+# Binary dumps (runtime std::fs::write output; KATs/manifests are text and
+# unaffected).
 *.bin

@@ -63,7 +63,6 @@ fn find_vcvars() -> Option<PathBuf> {
             }
         }
     }
-    cands.push(PathBuf::from(r"D:\111\vs\VC\Auxiliary\Build\vcvars64.bat"));
     cands.push(PathBuf::from(
         r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat",
     ));

@@ -2,7 +2,12 @@
 name = "kernels-cuda"
 version = "0.1.0"
 edition = "2021"
-description = "W2 C6 P2: CUDA 原型 (sm_89/sm_120, 驱动 API 加载 cubin) — 与 P0/oracle 位精确对账"
+license = "Apache-2.0"
+repository = "https://github.com/vidichain/vidi-kernels"
+homepage = "https://vidichain.org"
+description = "Frozen CUDA cross-check implementation of the VIDI int8 kernel semantics (driver-API cubin loader)"
+keywords = ["cuda", "int8", "bit-exact", "cross-check"]
+categories = ["science", "cryptography"]
 
 [dependencies]
 sha2 = "0.10"

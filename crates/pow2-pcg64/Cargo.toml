@@ -2,6 +2,12 @@
 name = "pow2-pcg64"
 version = "0.1.0"
 edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/vidichain/vidi-kernels"
+homepage = "https://vidichain.org"
+description = "Bit-exact Rust port of NumPy's PCG64 bit generator and SeedSequence entropy machinery"
+keywords = ["pcg64", "prng", "numpy", "bit-exact"]
+categories = ["algorithms", "science"]
 
 # pow2 = numpy PCG64 + SeedSequence 位精确 Rust 移植（测试网 charter G1 门；POW2 提前行使）
 # 算法权威 = numpy 2.4.6 源码（bit_generator.pyx / pcg64.h / pcg64.c / distributions.c）+

@@ -1,5 +1,0 @@
-# fips204（ML-DSA/FIPS 204）在 rsproxy 镜像缺失（镜像索引过期于 2023）。
-# 项目级把 crates-io 重定义为官方稀疏索引（同名重定义覆盖用户级 replace-with）。
-# 大多数依赖本就缓存在官方索引源目录，仅新增 crate 需要直连下载。
-[source.crates-io]
-registry = "sparse+https://index.crates.io/"

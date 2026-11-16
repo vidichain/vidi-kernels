@@ -2,7 +2,12 @@
 name = "kernels-wgsl"
 version = "0.1.0"
 edition = "2021"
-description = "W2 C6 P1: WGSL/wgpu 原型 (Vulkan, SHADER_F64+INT64) — 与 P0/oracle 位精确对账"
+license = "Apache-2.0"
+repository = "https://github.com/vidichain/vidi-kernels"
+homepage = "https://vidichain.org"
+description = "WGSL/wgpu implementation of the VIDI int8 kernel semantics (production stack), bit-exact against the frozen oracle"
+keywords = ["wgsl", "wgpu", "int8", "bit-exact"]
+categories = ["graphics", "science"]
 
 [dependencies]
 wgpu = "0.20"

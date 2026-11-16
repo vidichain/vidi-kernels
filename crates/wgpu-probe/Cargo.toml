@@ -2,7 +2,12 @@
 name = "wgpu-probe"
 version = "0.1.0"
 edition = "2021"
-description = "P1 前置探测: 本机 wgpu adapter 可用性 (4090 / DX12+Vulkan / compute 限制)"
+license = "Apache-2.0"
+repository = "https://github.com/vidichain/vidi-kernels"
+homepage = "https://vidichain.org"
+description = "Probe the local wgpu adapter capabilities and compute limits"
+keywords = ["wgpu", "gpu", "vulkan", "probe"]
+categories = ["command-line-utilities", "graphics"]
 
 [dependencies]
 wgpu = "0.20"

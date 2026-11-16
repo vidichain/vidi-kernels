@@ -110,3 +110,7 @@ scores 窗口仅 −7%（乘法非瓶颈，q/k 散布读为主 → 下一靶 til
 3. `round` 一律 half-to-even（f64/f32 各有魔数实现，见 `quant.rs`）；
 4. freqs / sqrt_hd 构建期烘焙入向量 manifest，运行时零 pow 依赖；
 5. 结构性溢出（块界）= 拒绝；值域饱和 = clamp（计数上报）。
+
+## License
+
+Apache-2.0 — see [`LICENSE`](LICENSE).
