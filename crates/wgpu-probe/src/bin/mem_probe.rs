@@ -1,4 +1,4 @@
-//! 探针 v3：复刻矿工上传形态——多缓冲混合大小，逐个 4MB 分块 + Wait。
+//! Probe v3: replicates the miner's upload shape — mixed-size buffers, 4MB chunks one by one + Wait.
 
 // Copyright 2026 The VIDI Project Authors
 // SPDX-License-Identifier: Apache-2.0
@@ -31,7 +31,7 @@ fn main() {
         None,
     ))
     .expect("device");
-    // 复刻 8B pack 形态：embed 622MB + 36 层 (q/o 1024×4096=4MB×4? 用近真比例简化)
+    // Replicates the 8B pack shape: embed 622MB + 36 layers (q/o 1024×4096=4MB×4? simplified at near-true ratios)
     let mut sizes: Vec<(String, u64)> = vec![("embed".into(), 622 * 1024 * 1024)];
     for l in 0..36 {
         sizes.push((format!("l{l}.q"), 16 * 1024 * 1024));

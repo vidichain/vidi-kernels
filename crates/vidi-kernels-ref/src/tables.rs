@@ -1,7 +1,7 @@
-//! fx_tables 常量 + 运行时指纹校验 (fail-closed)
+//! fx_tables constants + runtime fingerprint check (fail-closed)
 //! =========================================================================
-//! 唯一来源: 内部工程档 spike/kernels/fx_tables.py (表载荷指纹 c4ca085b62e6de28)。
-//! 任何人可重跑 spike/tools/gen_tables.py 并比对指纹; 不一致 = 有人改了表 = 拒绝启动。
+//! Sole source: internal engineering archive spike/kernels/fx_tables.py (table payload fingerprint c4ca085b62e6de28).
+//! Anyone can re-run spike/tools/gen_tables.py and compare the fingerprint; a mismatch = someone altered the tables = refuse to start.
 
 // Copyright 2026 The VIDI Project Authors
 // SPDX-License-Identifier: Apache-2.0
@@ -32,17 +32,17 @@ pub const INV_SQRT2: i64 = 759_250_125;
 
 pub const TABLES_SHA256: &str = "c4ca085b62e6de28";
 
-/// 复现 python verify_tables(): 重算 CORDIC_GAIN 与载荷指纹。
-/// 不符即 Err —— 调用方必须 fail-closed 拒绝启动。
+/// Reproduces the python verify_tables(): recomputes CORDIC_GAIN and the payload fingerprint.
+/// Any mismatch returns Err — the caller must fail-closed and refuse to start.
 pub fn verify_tables() -> Result<(), String> {
-    // gain = prod 1/sqrt(1+2^-2k) —— f64 IEEE 乘/除/sqrt, 全平台位一致
+    // gain = prod 1/sqrt(1+2^-2k) — f64 IEEE mul/div/sqrt, bit-identical on every platform
     let mut gain = 1.0f64;
     for k in 0..CORDIC_ATAN.len() {
         gain /= (1.0 + 2.0f64.powi(-2 * (k as i32))).sqrt();
     }
     let gain_i = crate::quant::round_half_even_f64(gain * (1u64 << Q) as f64) as i64;
     if gain_i != CORDIC_GAIN {
-        return Err(format!("CORDIC_GAIN 不符: 期望 {CORDIC_GAIN}, 实得 {gain_i}"));
+        return Err(format!("CORDIC_GAIN mismatch: expected {CORDIC_GAIN}, got {gain_i}"));
     }
     let payload = CORDIC_ATAN
         .iter()
@@ -55,7 +55,7 @@ pub fn verify_tables() -> Result<(), String> {
     let hex = format!("{:x}", h.finalize());
     if &hex[..16] != TABLES_SHA256 {
         return Err(format!(
-            "fx_tables 指纹不符: 期望 {TABLES_SHA256}, 实得 {} —— 拒绝启动",
+            "fx_tables fingerprint mismatch: expected {TABLES_SHA256}, got {} — refusing to start",
             &hex[..16]
         ));
     }

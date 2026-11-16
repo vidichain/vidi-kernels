@@ -1,7 +1,7 @@
-//! 权重包: 构建期量化 (规范 §2, V24/oracle 逐字公式) + fail-closed 头解析 + 指纹
+//! Weight pack: build-time quantization (spec §2, formulas verbatim from V24/oracle) + fail-closed head resolution + fingerprints
 //! =========================================================================
-//! 运行时零重算: s/gain/freqs/sqrt_hd 全部烘焙入包; pow 类无 IEEE 正确舍入保证的
-//! 运算绝不进运行时。
+//! Zero recomputation at runtime: s/gain/freqs/sqrt_hd are all baked into the pack;
+//! pow-class operations with no IEEE correctly-rounded guarantee never enter the runtime.
 
 // Copyright 2026 The VIDI Project Authors
 // SPDX-License-Identifier: Apache-2.0
@@ -19,18 +19,18 @@ pub enum ScaleKind {
 }
 
 pub struct TensorQ {
-    pub rows: usize, // 输出行数 (weight (rows, cols))
-    pub cols: usize, // 输入维度 K
+    pub rows: usize, // number of output rows (weight (rows, cols))
+    pub cols: usize, // input dimension K
     pub kind: ScaleKind,
     pub w8: Vec<i8>,   // rows×cols
-    pub s: Vec<f64>,   // Row: rows 个; Scalar: 1 个
+    pub s: Vec<f64>,   // Row: one per row; Scalar: exactly 1
 }
 
 pub struct Pack {
     pub tensors: BTreeMap<String, TensorQ>,
     pub gains: BTreeMap<String, Vec<i64>>,
-    pub freqs_q: Vec<i64>, // HD/2 个, Q30 定点 (构建期烘焙)
-    pub sqrt_hd_bits: u64, // f64 位模式烘焙 (参考实现为 python pow, 逐位携带)
+    pub freqs_q: Vec<i64>, // HD/2 entries, Q30 fixed point (baked at build time)
+    pub sqrt_hd_bits: u64, // baked f64 bit pattern (reference computes it with python pow, carried bit-for-bit)
     pub lm_key: String,
     pub tied: bool,
 }
@@ -39,16 +39,16 @@ pub struct RawTensor {
     pub name: String,
     pub rows: usize,
     pub cols: usize,
-    pub data: Vec<f64>, // f32/f64 原值精确展宽 (bf16→f32→f64 展宽无损)
+    pub data: Vec<f64>, // f32/f64 raw values widened exactly (bf16→f32→f64 widening is lossless)
 }
 
 impl Pack {
-    /// 构建期量化, 公式与 V24/oracle 逐字相同 (规范 §2)。
-    /// `src_f32`: 源权重为 f32 时为 true —— numpy NEP 50 弱标量语义下, 参考链的量化
-    /// 算术跟随源 dtype: f32 源 → amax/除法/round 全部 f32 (V24 0.6B npz 链实证);
-    /// f64 源 (14B safetensors 显式 astype(f64)) → 全 f64。**s 一律以 f64 展宽位模式入包**
-    /// (引擎侧只用展宽值, h2 wq digest 同)。生产规范推荐 f64 源; f32 路径为 0.6B
-    /// npz 历史链的逐字复现。
+    /// Build-time quantization, formulas verbatim identical to V24/oracle (spec §2).
+    /// `src_f32`: true when the source weights are f32 — under numpy NEP 50 weak-scalar semantics the reference chain's
+    /// quantization arithmetic follows the source dtype: f32 source → amax/division/round all in f32 (proven on the V24 0.6B npz chain);
+    /// f64 source (14B safetensors with explicit astype(f64)) → all f64. **s is always packed as an f64-widened bit pattern**
+    /// (the engine side only uses the widened values; same for the h2 wq digest). The production spec recommends f64 sources; the f32 path is a
+    /// verbatim reproduction of the 0.6B npz historical chain.
     pub fn build(
         raw: &[RawTensor],
         gains_raw: &[(String, Vec<f64>)],
@@ -57,7 +57,7 @@ impl Pack {
         sqrt_hd_bits: u64,
         src_f32: bool,
     ) -> Result<Pack, String> {
-        // fail-closed 头解析 (修正案 §6): untied 必须命中 lm_head 键, 禁止静默回退
+        // fail-closed head resolution (amendment §6): untied must hit an lm_head key, silent fallback forbidden
         let lm_key = if tied {
             "model.embed_tokens.weight".to_string()
         } else if raw.iter().any(|r| r.name == "model.lm_head.weight") {
@@ -65,7 +65,7 @@ impl Pack {
         } else if raw.iter().any(|r| r.name == "lm_head.weight") {
             "lm_head.weight".to_string()
         } else {
-            return Err("fail-closed: untied 模型缺少 lm_head 权重键, 拒绝启动".to_string());
+            return Err("fail-closed: untied model is missing the lm_head weight key, refusing to start".to_string());
         };
 
         let mut tensors = BTreeMap::new();
@@ -73,7 +73,7 @@ impl Pack {
             if r.rows * r.cols != r.data.len() {
                 return Err(format!("{}: shape {}×{} vs data {}", r.name, r.rows, r.cols, r.data.len()));
             }
-            // 行粒度分支: 全部 *proj / *mlp / lm_head; 其余 2-D (untied embed) = 逐张量
+            // row-granular branch: every *proj / *mlp / lm_head; other 2-D tensors (untied embed) = per-tensor
             let is_row = r.name.contains("proj") || r.name.contains("mlp") || r.name == lm_key;
             let (w8, s, kind) = if is_row {
                 let mut w8 = vec![0i8; r.data.len()];
@@ -88,7 +88,7 @@ impl Pack {
                         }
                     }
                     if src_f32 {
-                        // f32 源 (NEP 50): s = f32(am)/127f32; w8 = rne32(v32/s32)
+                        // f32 source (NEP 50): s = f32(am)/127f32; w8 = rne32(v32/s32)
                         let am32 = am as f32;
                         let sc32 = am32 / 127.0f32;
                         s[row] = sc32 as f64;
@@ -98,7 +98,7 @@ impl Pack {
                             w8[off + j] = q as i8;
                         }
                     } else {
-                        // f64 源 (14B 链): s = am/127.0 (f64); w8 = rne64(v/s)
+                        // f64 source (14B chain): s = am/127.0 (f64); w8 = rne64(v/s)
                         let sc = am / 127.0;
                         s[row] = sc;
                         for (j, v) in r.data[off..off + r.cols].iter().enumerate() {
@@ -109,8 +109,8 @@ impl Pack {
                 }
                 (w8, s, ScaleKind::Row)
             } else {
-                // 逐张量分支注意公式不同: 先除 am 再乘 127 (舍入序与行粒度不同, 逐字保持)。
-                // s 的语义差: am 在 numpy 侧经 float() 提升为 f64 → s = f64 除法 (两链一致)
+                // per-tensor branch: note the formula differs — divide by am first, then multiply by 127 (rounding order differs from row-granular, kept verbatim).
+                // semantic difference in s: am is promoted to f64 via float() on the numpy side → s = f64 division (identical on both chains)
                 let mut am = 0f64;
                 for v in &r.data {
                     let a = v.abs();
@@ -156,7 +156,7 @@ impl Pack {
         })
     }
 
-    /// wq 指纹 (h2_runner.wq_digest 同配方): 排序后 name + "(r, c)" + w8 字节 + s LE + gain。
+    /// wq fingerprint (same recipe as h2_runner.wq_digest): sorted name + "(r, c)" + w8 bytes + s LE + gains.
     pub fn wq_digest(&self) -> String {
         let mut h = Sha256::new();
         for (name, t) in &self.tensors {

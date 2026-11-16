@@ -1,9 +1,9 @@
-//! route1_bench — 路线 1 验证抽验 CPU 化实测 (《分析/路线1研究-验证抽验CPU化》§5-3)
+//! route1_bench — CPU measurements for the route-1 verification spot-check (Analysis/Route-1 Research - Verification Spot-Check on CPU §5-3)
 //! =========================================================================
-//! 测什么: 尾段重放代价曲线 replay_tail(k) — 从第 L-k 层的层界快照重放到输出头。
-//! 正确性门: 每个点的尾部 tape 与 int64 logits 必须与全前向逐位一致, 不一致即 panic。
-//! 运行: cargo run --release -p vidi-kernels-ref --example route1_bench
-//! (debug 下拒绝——纯 i64 大循环太慢, 数字不可用)
+//! What is measured: the tail-replay cost curve replay_tail(k) — replay from the layer-boundary snapshot after layer L-k to the output head.
+//! Correctness gate: every point's tail tape and int64 logits must match the full forward bit-exactly; any mismatch panics.
+//! Run: cargo run --release -p vidi-kernels-ref --example route1_bench
+//! (refuses to run in debug — the pure-i64 mega-loops are too slow and the numbers are invalid)
 
 // Copyright 2026 The VIDI Project Authors
 // SPDX-License-Identifier: Apache-2.0
@@ -34,22 +34,22 @@ fn load_f64(bin: &[u8], count: usize) -> Vec<f64> {
 
 fn main() {
     if cfg!(debug_assertions) {
-        eprintln!("route1_bench: 必须用 --release (debug 数字不可用)");
+        eprintln!("route1_bench: must run with --release (debug numbers are invalid)");
         std::process::exit(2);
     }
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/p0-06b");
     let man: Value =
         serde_json::from_str(&String::from_utf8(read(&dir.join("manifest.json"))).unwrap())
             .expect("manifest.json");
-    vk::tables::verify_tables().expect("fx_tables 指纹校验 fail-closed");
+    vk::tables::verify_tables().expect("fx_tables fingerprint check fail-closed");
 
-    // ---- ids (与 conformance 同源)
+    // ---- ids (same source as conformance)
     let ids: Vec<i64> = read(&dir.join("ids.i64.bin"))
         .chunks_exact(8)
         .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
         .collect();
 
-    // ---- pack 构建 (与 conformance 同一加载器语义)
+    // ---- pack build (same loader semantics as conformance)
     let dtype = man["weights"]["dtype"].as_str().unwrap();
     let wbytes = read(&dir.join(format!("weights.{}.bin", dtype)));
     let csize = if dtype == "float64" { 8 } else { 4 };
@@ -106,29 +106,29 @@ fn main() {
     let n = man["n_tokens"].as_u64().unwrap() as usize;
     let engine = vk::engine::Engine::new(&pack, dims);
 
-    // ---- 全前向 + 层界快照 (正确性基线)
+    // ---- full forward + layer-boundary snapshots (correctness baseline)
     let t0 = Instant::now();
     let (tape, logits, xs) = engine.forward_snapshots(&ids);
     let full = t0.elapsed().as_secs_f64();
     let exp_tape0 = man["expected"]["tape"][0].as_str().unwrap();
-    assert_eq!(&tape[0], exp_tape0, "tape[0] 与向量不符 —— bench 拒绝出数");
+    assert_eq!(&tape[0], exp_tape0, "tape[0] does not match the vectors — bench refuses to report numbers");
     println!("full forward (embed+28L+head): {full:.2} s  ({:.0} tok/s)", n as f64 / full);
 
-    // ---- 尾段重放曲线: k=0 只跑 head(from=L); k>=1 从 xs[L-k-1] 重放 L-k..L
-    println!("k_replay  from  seconds  %_of_full  tok/s  (tail tape+logits 逐位对拍)");
+    // ---- tail replay curve: k=0 runs head only (from=L); k>=1 replays L-k..L from xs[L-k-1]
+    println!("k_replay  from  seconds  %_of_full  tok/s  (tail tape+logits bit-exact cross-check)");
     for &k in &[0usize, 1, 2, 4, 7, 14, 21] {
         let from = dims.l - k;
         let x_init: &[i64] = if k == 0 { &xs[dims.l - 1] } else { &xs[from - 1] };
         let t1 = Instant::now();
         let (t_tail, lg_tail) = engine.replay_tail(x_init, from);
         let dt = t1.elapsed().as_secs_f64();
-        assert_eq!(&t_tail, &tape[from..], "尾段 tape 分叉 k={k}");
-        assert_eq!(lg_tail, logits, "尾段 logits 分叉 k={k}");
+        assert_eq!(&t_tail, &tape[from..], "tail tape diverged at k={k}");
+        assert_eq!(lg_tail, logits, "tail logits diverged at k={k}");
         println!(
             "{k:>8}  {from:>4}  {dt:>7.2}  {:>8.1}  {:>5.0}",
             100.0 * dt / full,
             n as f64 / dt
         );
     }
-    println!("P3 bench 注: k=0 = head-only (final norm + lm_head 精确重算)。");
+    println!("P3 bench note: k=0 = head-only (final norm + lm_head recomputed exactly).");
 }

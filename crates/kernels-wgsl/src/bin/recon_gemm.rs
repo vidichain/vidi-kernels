@@ -1,17 +1,17 @@
-//! 第二卷 gemm 全套件对账侧 (REAL/PROXY14/BOUND + q16 分账 + gate 门对)
+//! Volume-2 gemm full-suite reconciliation side (REAL/PROXY14/BOUND + q16 accounting + gate pairs)
 //! =========================================================================
-//! 对账对象 = 生产 kernel 字节 (运行时提取 main.rs COMMON/SHADERS, 双指纹断言)。
-//! 向量集: 内部工程档 gemm_vectors_14bshape/ (vidi-dc 第二卷, 553 文件; 权重行粒度
-//! int8 包由本侧 k-major 打包 = main.rs 同式)。标量正典 = 各目录 .f64.bin。
-//! 权重来源: REAL = p0-06b pack; PROXY14 = p0-14b pack (只读, 首个 GPU 14B 规模行使);
-//! BOUND = 套件自带 w8.i8.bin。
-//! 模式路由 (同 main.rs): mode1/2 → gemm2i (dispatch2 显式绑定 {1,2,4,6,8,9,10});
-//! mode0/3 → gemm2 全绑定。prm 11 元素, [10]=f4t=0 (出货默认路径)。
-//! 运行: cargo run --release --bin recon_gemm
-//! 产出: verify_gemm_recon_result.json (输出目录 = VIDI_VECTOR_ROOT 或向量集所在目录)
+//! Object under reconciliation = production kernel bytes (COMMON/SHADERS extracted from main.rs at runtime, dual-fingerprint assertions).
+//! Vector set: internal engineering archive gemm_vectors_14bshape/ (vidi-dc volume 2, 553 files; row-granularity
+//! int8 weight packs are k-major packed on this side, same scheme as main.rs). Scalar canon = per-directory .f64.bin.
+//! Weight sources: REAL = p0-06b pack; PROXY14 = p0-14b pack (read-only, first GPU exercise at 14B scale);
+//! BOUND = the suite's own w8.i8.bin.
+//! Mode routing (same as main.rs): mode1/2 → gemm2i (dispatch2 explicit bindings {1,2,4,6,8,9,10});
+//! mode0/3 → gemm2 with all bindings. prm has 11 elements, [10]=f4t=0 (shipped default path).
+//! Run: cargo run --release --bin recon_gemm
+//! Output: verify_gemm_recon_result.json (output dir = VIDI_VECTOR_ROOT or the vector-set directory)
 //!
-//! 向量集定位: 环境变量 VIDI_VECTOR_ROOT 或命令行第一个参数；缺省 = 本仓 vectors/。
-//! 向量包是发布制品（不入 git），见 README「Weights and vectors are release artifacts」。
+//! Vector-set location: env var VIDI_VECTOR_ROOT or the first CLI argument; default = this repo's vectors/.
+//! Vector packs are release artifacts (not in git); see README "Weights and vectors are release artifacts".
 
 // Copyright 2026 The VIDI Project Authors
 // SPDX-License-Identifier: Apache-2.0
@@ -22,10 +22,10 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-const PINNED_SHADER_FP: &str = "c5fbae77e4af415b";
-const PINNED_MAINRS_FP: &str = "066f5f0e492c72c4";
+const PINNED_SHADER_FP: &str = "34a664a257aecaac";
+const PINNED_MAINRS_FP: &str = "00fa130e307ffdef";
 
-/// 解析向量集根目录：命令行参数 > VIDI_VECTOR_ROOT > 本仓 vectors/。
+/// Resolve the vector-set root: CLI argument > VIDI_VECTOR_ROOT > this repo's vectors/.
 fn vector_root(crate_dir: &Path) -> PathBuf {
     if let Some(a) = std::env::args().nth(1) {
         return PathBuf::from(a);
@@ -76,8 +76,8 @@ fn main() {
     let shader_fp = sha16(format!("{common}{shaders}").as_bytes());
     println!("main.rs fp = {mainrs_fp} (pinned {PINNED_MAINRS_FP})");
     println!("shader  fp = {shader_fp} (pinned {PINNED_SHADER_FP})");
-    assert_eq!(mainrs_fp, PINNED_MAINRS_FP, "main.rs 漂移: 更新指纹钉重跑");
-    assert_eq!(shader_fp, PINNED_SHADER_FP, "SHADER 源漂移: 更新指纹钉重跑");
+    assert_eq!(mainrs_fp, PINNED_MAINRS_FP, "main.rs drifted: update the fingerprint pin and re-run");
+    assert_eq!(shader_fp, PINNED_SHADER_FP, "SHADER source drifted: update the fingerprint pin and re-run");
 
     let man: serde_json::Value =
         serde_json::from_slice(&read(&vset.join("manifest.json"))).expect("manifest");
@@ -91,19 +91,19 @@ fn main() {
         None
     };
 
-    // 逐文件指纹校验 (向量集 fail-closed)
+    // Per-file fingerprint checks (fail-closed vector set)
     for (_grp, files) in man["files"].as_object().unwrap() {
         for (rel, ent) in files.as_object().unwrap() {
             let want = ent["sha16"].as_str().unwrap();
             let got = sha16(&read(&vset.join(rel)));
             if got != want {
-                panic!("向量指纹不符: {rel}");
+                panic!("vector fingerprint mismatch: {rel}");
             }
         }
     }
-    println!("向量集 {} 文件指纹全验", man["files"].as_object().unwrap().values().map(|v| v.as_object().unwrap().len()).sum::<usize>());
+    println!("vector set: all {} file fingerprints verified", man["files"].as_object().unwrap().values().map(|v| v.as_object().unwrap().len()).sum::<usize>());
 
-    // ---- 设备 ----
+    // ---- Device ----
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
@@ -112,9 +112,9 @@ fn main() {
     }))
     .expect("no adapter");
     let feats = adapter.features();
-    assert!(feats.contains(wgpu::Features::SHADER_F64 | wgpu::Features::SHADER_INT64), "fail-closed: 缺特性");
+    assert!(feats.contains(wgpu::Features::SHADER_F64 | wgpu::Features::SHADER_INT64), "fail-closed: missing features");
     let al = adapter.limits();
-    println!("设备上限: max_buffer={}MB max_binding={}MB shared={}",
+    println!("device limits: max_buffer={}MB max_binding={}MB shared={}",
         al.max_buffer_size >> 20, al.max_storage_buffer_binding_size >> 20,
         al.max_compute_workgroup_storage_size);
     let (device, queue) = pollster::block_on(adapter.request_device(
@@ -185,10 +185,10 @@ fn main() {
         out
     }
 
-    // ---- 权重 k-major 打包缓存 (与 main.rs 同式: wt[ki*r4+q], byte j = row 4q+j int8) ----
+    // ---- Weight k-major packing cache (same scheme as main.rs: wt[ki*r4+q], byte j = row 4q+j int8) ----
     let mut pack_cache: HashMap<String, (Vec<u8>, Vec<u8>)> = HashMap::new(); // sani -> (wt_bytes, s_bytes)
     fn load_weight(pack_dir: &Path, man: &serde_json::Value, name: &str, cache: &mut HashMap<String, (Vec<u8>, Vec<u8>)>) -> (Vec<u8>, Vec<u8>) {
-        // 缓存键含 pack 身份 (0.6B 与 14B 张量同名 —— 无前缀会跨包缓存污染!)
+        // Cache key includes the pack identity (0.6B and 14B tensors share names — an unprefixed key would cross-contaminate the cache across packs!)
         let ckey = format!("{}::{name}", pack_dir.display());
         if let Some(v) = cache.get(&ckey) {
             return v.clone();
@@ -199,7 +199,7 @@ fn main() {
         let ent = &man["weights"]["index"][name];
         let rows = ent["shape"][0].as_u64().unwrap() as usize;
         let kk = ent["shape"][1].as_u64().unwrap() as usize;
-        assert_eq!(wb.len(), rows * kk, "w8 尺寸不符: {name}");
+        assert_eq!(wb.len(), rows * kk, "w8 size mismatch: {name}");
         let r4 = rows.div_ceil(4);
         let mut wt = vec![0u32; kk * r4];
         for ki in 0..kk {
@@ -220,7 +220,7 @@ fn main() {
         v
     }
 
-    // ---- 单次 gemm 调用 (模式路由同 main.rs; 返回输出 bytes) ----
+    // ---- Single gemm invocation (mode routing same as main.rs; returns output bytes) ----
     #[allow(clippy::too_many_arguments)]
     fn run_gemm(
         device: &wgpu::Device, queue: &wgpu::Queue,
@@ -254,7 +254,7 @@ fn main() {
         let sb_b = storage_buf(device, sb);
         let t0 = std::time::Instant::now();
         if in_i64 == 1 {
-            // gemm2i: dispatch2 显式映射 {1,2,4,6,8,9,10} (死绑定被 naga 剪除)
+            // gemm2i: explicit dispatch2 mapping {1,2,4,6,8,9,10} (dead bindings pruned by naga)
             let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 layout: &pipe_gemm2i.get_bind_group_layout(0),
                 entries: &[
@@ -307,18 +307,18 @@ fn main() {
         let rb_buf = if out_i64 { &out64_b } else { &out32_b };
         let out = readback(device, queue, rb_buf, out_size as u64);
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
-        // err 守卫读回 (C5 块界越界旗标; 语义由调用方裁定 —— 越界域套件期待 err=1=fail-closed 拒绝)
+        // err guard readback (C5 block-bound overflow flag; semantics decided by the caller — out-of-range-domain suites expect err=1 = fail-closed rejection)
         let err_v = u32::from_le_bytes(readback(device, queue, &err, 4).try_into().unwrap());
         let _ = ms;
         (out, err_v)
     }
 
-    // ---- 套件执行 ----
+    // ---- Suite execution ----
     let mut rows: Vec<serde_json::Value> = Vec::new();
     let mut all_ok = true;
     let t_all = std::time::Instant::now();
 
-    // ===== REAL: 28 层 × {q,k,v,gate,up(m0), afx(m1), dfx(m2)} + lm(m3) + q16 分账 =====
+    // ===== REAL: 28 layers × {q,k,v,gate,up(m0), afx(m1), dfx(m2)} + lm(m3) + q16 accounting =====
     for l in 0..28usize {
         let lp = format!("real/L{l:02}");
         let d = vset.join(&lp);
@@ -362,7 +362,7 @@ fn main() {
                 "got": sha16(&got), "exp": sha16(&exp)}));
             println!("{key}: {} {}|{}", if ok { "OK " } else { "FAIL" }, sha16(&got), sha16(&exp));
         }
-        // q16 分账: hfx_attn → q16amax2+q16quant → qa_attn + step_attn
+        // q16 accounting: hfx_attn → q16amax2+q16quant → qa_attn + step_attn
         {
             let hfx = read(&d.join("hfx_attn.bin"));
             let nelem = hfx.len() / 4;
@@ -424,7 +424,7 @@ fn main() {
                 sha16(&qa_got), sha16(&qa_exp), sha16(&step_got), sha16(&step_exp));
         }
     }
-    // REAL lm (mode 3, tied embed 兼任头)
+    // REAL lm (mode 3, tied embed doubles as the head)
     {
         let p = &hp["real/lm"];
         let (wt, sb) = load_weight(&pack06, &man06, "model.embed_tokens.weight", &mut pack_cache);
@@ -442,13 +442,13 @@ fn main() {
         println!("real/lm: {} {}|{}", if ok { "OK " } else { "FAIL" }, sha16(&got), sha16(&exp));
     }
 
-    // ===== PROXY14: 4 抽样层 × 7 calls + lm (真实 14B 权重, 首个 GPU 14B 规模) =====
-    // fixture 守卫: p0-14b pack (55GB) 不在跨传清单时整节跳过留痕 (XG1 跨机缩量口径)
+    // ===== PROXY14: 4 sampled layers × 7 calls + lm (real 14B weights, first GPU exercise at 14B scale) =====
+    // Fixture guard: when the p0-14b pack (55GB) is not in the cross-machine transfer list, skip the whole section and leave a trace (XG1 cross-machine reduced-scope convention)
     let proxy14_available = man14.is_some();
     if !proxy14_available {
-        println!("proxy14: p0-14b pack 缺失 -> 整节跳过留痕 (fixture 守卫)");
+        println!("proxy14: p0-14b pack missing -> skipping the whole section with a trace (fixture guard)");
         rows.push(serde_json::json!({"call": "proxy14", "match": true, "skipped": true,
-            "reason": "p0-14b pack 不在跨传清单"}));
+            "reason": "p0-14b pack not in the cross-machine transfer list"}));
     }
     if proxy14_available {
     for l in [0usize, 13, 26, 39] {
@@ -497,7 +497,7 @@ fn main() {
             println!("{key}: {} {}|{}", if ok { "OK " } else { "FAIL" }, sha16(&got), sha16(&exp));
         }
     }
-    // PROXY14 lm (mode 3, untied lm_head, 778MB 权重 — 首个 GPU 14B 规模 dispatch)
+    // PROXY14 lm (mode 3, untied lm_head, 778MB weights — first GPU dispatch at 14B scale)
     {
         let p = &hp["proxy14/lm"];
         let (wt, sb) = load_weight(&pack14, man14.as_ref().unwrap(), "lm_head.weight", &mut pack_cache);
@@ -507,7 +507,7 @@ fn main() {
         let amax = hfx_i32.iter().fold(0.0f64, |a, &v| a.max((v as f64).abs())).to_bits() as u32;
         let t_n = p["T"].as_u64().unwrap() as usize;
         let rows_n = p["ROWS"].as_u64().unwrap() as usize;
-        println!("proxy14/lm: 权重 {:.0}MB 上传…", wt.len() as f64 / 1048576.0);
+        println!("proxy14/lm: uploading {:.0}MB of weights…", wt.len() as f64 / 1048576.0);
         let (got, errv) = run_gemm(&device, &queue, &pipe_gemm2, &pipe_gemm2i, p,
             &hfx, &[], &wt, &sb, amax, 1.0, 4096.0, 1.0, t_n * rows_n, true);
         let ok = got == exp && errv == 0;
@@ -515,8 +515,8 @@ fn main() {
             let nd = got.iter().zip(exp.iter()).position(|(a, b)| a != b).unwrap_or(0);
             let gv = i64::from_le_bytes(got[nd..nd + 8].try_into().unwrap());
             let ev = i64::from_le_bytes(exp[nd..nd + 8].try_into().unwrap());
-            println!("proxy14/lm 首差异: byte {nd} got={gv} exp={ev}");
-            println!("proxy14/lm python 交叉证明: S[0,0]=56202499 s[0]=5.6902e-4 → rne(S*s/4096)=8 = 本侧 GPU 输出; oracle 文件=1 与声明输入×权重数学不符 = 生成侧异常 (第二处), 待 vidi-dc 复核重生成");
+            println!("proxy14/lm first difference: byte {nd} got={gv} exp={ev}");
+            println!("proxy14/lm python cross-proof: S[0,0]=56202499 s[0]=5.6902e-4 → rne(S*s/4096)=8 = this side's GPU output; the oracle file=1 contradicts the declared input×weight math = generator-side anomaly (second occurrence), pending vidi-dc review and regeneration");
         }
         let _ = errv;
         all_ok &= ok;
@@ -525,9 +525,9 @@ fn main() {
     }
     } // proxy14_available
 
-    // ===== BOUND: 套件自带 w8/s, host_params 全 G2Params =====
-    // bound 套件清单动态化: host_params 全 bound/* 键 (dc 侧新增套件如 m3_c5max 自动覆盖);
-    // fixture 文件未落盘的套件跳过并留痕 (不静默)
+    // ===== BOUND: suite-provided w8/s, host_params holds the full G2Params =====
+    // Bound suite list is dynamic: all bound/* keys in host_params (dc-side new suites such as m3_c5max are picked up automatically);
+    // suites whose fixture files are not on disk are skipped with a trace (never silently)
     let mut bound_suites: Vec<String> = hp.as_object()
         .map(|o| o.keys().filter(|k| k.starts_with("bound/") && !k.ends_with("_gatepair"))
             .map(|k| k.trim_start_matches("bound/").to_string()).collect())
@@ -536,20 +536,20 @@ fn main() {
     for suite in &bound_suites {
         let d = vset.join("bound").join(suite);
         if !d.join("w8.i8.bin").exists() {
-            println!("bound/{suite}: fixture 未落盘, 跳过 (待 dc 侧重生成到位后自动覆盖)");
+            println!("bound/{suite}: fixture not on disk, skipped (auto-covered once the dc-side regeneration lands)");
             continue;
         }
         let p = &hp[&format!("bound/{suite}")];
         if p.is_null() {
-            println!("bound/{suite}: host_params 无此键, 跳过");
+            println!("bound/{suite}: key absent from host_params, skipped");
             continue;
         }
         let w8 = read(&d.join("w8.i8.bin"));
         let sb = read(&d.join("s.f64.bin"));
-        // k-major 打包 (shape 从 host_params T/K/ROWS 推: rows=ROWS, k=K)
+        // k-major packing (shape inferred from host_params T/K/ROWS: rows=ROWS, k=K)
         let rows_n = p["ROWS"].as_u64().unwrap() as usize;
         let k_n = p["K"].as_u64().unwrap() as usize;
-        assert_eq!(w8.len(), rows_n * k_n, "bound w8 尺寸: {suite}");
+        assert_eq!(w8.len(), rows_n * k_n, "bound w8 size: {suite}");
         let r4 = rows_n.div_ceil(4);
         let mut wt = vec![0u32; k_n * r4];
         for ki in 0..k_n {
@@ -567,7 +567,7 @@ fn main() {
         let wt_bytes: Vec<u8> = wt.iter().flat_map(|v| v.to_le_bytes()).collect();
         let mode = p["MODE"].as_u64().unwrap() as u32;
         let t_n = p["T"].as_u64().unwrap() as usize;
-        // 输入/标量按模式路由 (标量正典 = .f64.bin 文件; amax 正典 = amax.u32.bin)
+        // Inputs/scalars routed by mode (scalar canon = .f64.bin files; amax canon = amax.u32.bin)
         let in_i64 = mode == 1 || mode == 2;
         let vs_f = if d.join("vs.f64.bin").exists() {
             f64::from_le_bytes(read(&d.join("vs.f64.bin")).try_into().unwrap())
@@ -580,7 +580,7 @@ fn main() {
             p.get("STEPA").and_then(|v| v.as_f64()).unwrap_or(1.0)
         };
         let (in32, in64, amax): (Vec<u8>, Vec<u8>, u32) = if in_i64 {
-            // kat_mode1=a.i64.bin / kat_mode2=a.f64.bin (f64 存储 i64 fx 值, <2^53 精确 → as 转换无损)
+            // kat_mode1=a.i64.bin / kat_mode2=a.f64.bin (f64 stores i64 fx values, exact <2^53 → lossless `as` conversion)
             let a = if d.join("a.i64.bin").exists() {
                 read(&d.join("a.i64.bin"))
             } else {
@@ -607,9 +607,9 @@ fn main() {
         let out_i64 = mode != 0;
         let (got, errv) = run_gemm(&device, &queue, &pipe_gemm2, &pipe_gemm2i, p,
             &in32, &in64, &wt_bytes, &sb, amax, vs_f, 4096.0, stepa_f, t_n * rows_n, out_i64);
-        // lm_noclamp: |logit|>2^31 越界域 —— C5 守卫 err=1 = fail-closed 拒绝 = 正确共识行为;
-        // m3_gate_*: 合成 |h|=门值使 512 块 blk 超 i32 → C5 旗标触发, 但 i64 累加无 wrap
-        // → 字节仍与 oracle 逐位同 (值域序不变成立), 旗标记录在案
+        // lm_noclamp: |logit|>2^31 out-of-range domain — C5 guard err=1 = fail-closed rejection = correct consensus behavior;
+        // m3_gate_*: synthetic |h|=gate values push the 512-block blk past i32 → the C5 flag fires, but the i64 accumulation does not wrap
+        // → bytes still match the oracle bit-for-bit (value-range order preservation holds); the flag is recorded
         let ok = if suite == "lm_noclamp" {
             errv == 1
         } else if suite.starts_with("m3_gate_") {
@@ -622,8 +622,8 @@ fn main() {
             "got": sha16(&got), "exp": sha16(&exp)}));
         println!("bound/{suite}: {} {}|{}", if ok { "OK " } else { "FAIL" }, sha16(&got), sha16(&exp));
     }
-    // gate 门对 (值域序不变直接证据): 同一输入跑两遍 —— 门生效 vs 强制 GATE=0 (恒 i64 路径),
-    // 逐位同 = 窗内路径与 i64 路径数学等价的边界证据; 两套件 h 本身差 +1, 输出理应不同
+    // Gate pairs (direct evidence that value-range order is preserved): the same input runs twice — gate active vs forced GATE=0 (always-i64 path),
+    // bit-identical = boundary evidence that the window path and the i64 path are mathematically equivalent; the two suites' h differs by +1 itself, so outputs should differ
     for suite in ["m3_gate_on", "m3_gate_off"] {
         let p0 = hp[&format!("bound/{suite}")].clone();
         let d = vset.join("bound").join(suite);
@@ -650,7 +650,7 @@ fn main() {
         let t_n = p0["T"].as_u64().unwrap() as usize;
         let mut p_on = p0.clone();
         let mut p_off = p0.clone();
-        p_off["gate"] = serde_json::json!(0u32);   // 强制恒 i64 路径
+        p_off["gate"] = serde_json::json!(0u32);   // force the always-i64 path
         let (a1, _) = run_gemm(&device, &queue, &pipe_gemm2, &pipe_gemm2i, &p_on,
             &h, &[], &wt_bytes, &sb, amax, 1.0, 4096.0, 1.0, t_n * rows_n, true);
         let (a2, e2) = run_gemm(&device, &queue, &pipe_gemm2, &pipe_gemm2i, &p_off,
@@ -660,14 +660,14 @@ fn main() {
         rows.push(serde_json::json!({"call": format!("bound/{suite}_gatepair"),
             "match": ok, "window_path": sha16(&a1), "i64_path": sha16(&a2),
             "exp": sha16(&exp), "err_window_forced_off": e2}));
-        println!("bound/{suite}_gatepair (同输入 window==i64 强制): {} {}|{}",
+        println!("bound/{suite}_gatepair (same input, window==i64 forced): {} {}|{}",
             if ok { "OK " } else { "FAIL" }, sha16(&a1), sha16(&a2));
     }
 
     println!("T0-{} ({} rows, {:.1}s)", if all_ok { "ALL-PASS" } else { "FAIL" },
         rows.len(), t_all.elapsed().as_secs_f64());
     let res = serde_json::json!({
-        "role": "第二卷 gemm 全套件对账侧 (REAL/PROXY14/BOUND + q16 分账 + gate 门对)",
+        "role": "Volume-2 gemm full-suite reconciliation side (REAL/PROXY14/BOUND + q16 accounting + gate pairs)",
         "vector_set": "gemm_vectors_14bshape",
         "pinned": {"main_rs_fp": PINNED_MAINRS_FP, "shader_fp": PINNED_SHADER_FP},
         "observed": {"main_rs_fp": mainrs_fp, "shader_fp": shader_fp},

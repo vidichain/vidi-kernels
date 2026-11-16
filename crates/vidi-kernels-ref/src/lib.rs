@@ -1,15 +1,15 @@
-//! vidi-kernels-ref — W2 kernel 语义规范的 Rust CPU 参考实现 (P0)
+//! vidi-kernels-ref — Rust CPU reference implementation (P0) of the W2 kernel semantic spec
 //! =========================================================================
-//! 语义唯一来源: 《W2 kernel 语义规范 v0.1.1》（规范文档随内部运营档）
-//! 对照物: oracle（内部工程档 w2_kernel/oracle_w2kernel_v01.py） (a413eb14ae7e6a51)
-//! 通过线: 与 oracle 生成的向量集逐位一致 (tests/conformance.rs)。
+//! Sole semantic source: "W2 Kernel Semantic Spec v0.1.1" (spec document ships with the internal ops archive)
+//! Cross-check target: oracle (internal engineering archive w2_kernel/oracle_w2kernel_v01.py) (a413eb14ae7e6a51)
+//! Pass line: bit-identical against the oracle-generated vector set (tests/conformance.rs).
 //!
-//! 模块:
-//!   tables — fx_tables 常量 + 运行时指纹校验 (fail-closed)
-//!   fx     — 整数定点基元 (norma_fx 逐字移植, 全整数全平台一致)
-//!   quant  — q16 动态步长量化 (fp32 陷阱①) + f64 重定标 + round-half-to-even
-//!   pack   — 权重包构建期量化 (规范 §2) + 指纹
-//!   engine — 前向引擎 (规范 §4/§5/§7; oracle forward 1:1)
+//! Modules:
+//!   tables — fx_tables constants + runtime fingerprint check (fail-closed)
+//!   fx     — integer fixed-point primitives (verbatim port of norma_fx, all-integer, identical on every platform)
+//!   quant  — q16 dynamic-scale quantization (fp32 trap #1) + f64 rescaling + round-half-to-even
+//!   pack   — build-time weight-pack quantization (spec §2) + fingerprints
+//!   engine — forward engine (spec §4/§5/§7; 1:1 with oracle forward)
 
 // Copyright 2026 The VIDI Project Authors
 // SPDX-License-Identifier: Apache-2.0

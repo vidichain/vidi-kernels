@@ -9,10 +9,10 @@ description = "Bit-exact Rust port of NumPy's PCG64 bit generator and SeedSequen
 keywords = ["pcg64", "prng", "numpy", "bit-exact"]
 categories = ["algorithms", "science"]
 
-# pow2 = numpy PCG64 + SeedSequence 位精确 Rust 移植（测试网 charter G1 门；POW2 提前行使）
-# 算法权威 = numpy 2.4.6 源码（bit_generator.pyx / pcg64.h / pcg64.c / distributions.c）+
-# 官方 numpy 跑出的 KAT vectors/pow2-pcg64/kat.txt（生成器 verify_pow2_gen_trace.py，内部工程档）。
-# KAT 运行: cargo run -p pow2-pcg64 --bin kat
+# pow2 = bit-exact Rust port of numpy's PCG64 + SeedSequence (testnet charter G1 gate; POW2 exercised early)
+# Algorithm authority = the numpy 2.4.6 sources (bit_generator.pyx / pcg64.h / pcg64.c / distributions.c) +
+# the KAT vectors/pow2-pcg64/kat.txt produced by official numpy (generator verify_pow2_gen_trace.py, internal engineering archive).
+# Run the KAT: cargo run -p pow2-pcg64 --bin kat
 [dependencies]
 sha2 = "0.10"
 serde_json = "1"

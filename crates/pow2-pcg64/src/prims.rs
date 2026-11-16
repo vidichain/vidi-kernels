@@ -1,6 +1,7 @@
-//! 测试网 v0 共享基元 — mine_8b.rs 移植段逐字复制（冻结件
-//! `crates/kernels-wgsl/src/bin/mine_8b.rs`，2026-11-16 指纹在册），仅域串字节替换，
-//! 每处替换注记。charter 测试网 §3 纪律：判定环代码逐字，域串替换逐处注记。
+//! Testnet v0 shared primitives — verbatim copies of the ported sections of mine_8b.rs (frozen
+//! artifact `crates/kernels-wgsl/src/bin/mine_8b.rs`, fingerprint registered 2026-11-16), with
+//! byte-for-byte domain-string substitution only, each substitution annotated. charter testnet
+//! §3 discipline: judge-loop code verbatim, every domain-string substitution annotated.
 
 // Copyright 2026 The VIDI Project Authors
 // SPDX-License-Identifier: Apache-2.0
@@ -9,11 +10,11 @@
 // compliance with the License.
 use sha2::{Digest, Sha256};
 
-/// 测试网 v0 域分隔串（charter §1；生产 `vidi/*` 归创世拍板，spike `norma/*` 冻结不碰）
+/// Testnet v0 domain-separation strings (charter §1; production `vidi/*` awaits genesis sign-off, spike `norma/*` is frozen and untouched)
 pub const DOM_SEED_TEST: &[u8] = b"vidi/test/v0/pow/seed/v1";
 pub const DOM_DRAWS_TEST: &[u8] = b"vidi/test/v0/draws/v1";
 pub const DOM_FX_TEST: &[u8] = b"vidi/test/v0/fx/v1|";
-/// G2 对账用：官方 spike 域（KAT 的 norma 孪生列）
+/// For G2 reconciliation: the official spike domains (the norma twin columns of the KAT)
 pub const DOM_SEED_NORMA: &[u8] = b"norma/pow/seed/v1";
 pub const DOM_FX_NORMA: &[u8] = b"norma/fx/v1|";
 
@@ -21,8 +22,8 @@ fn hex64(out: [u8; 32]) -> String {
     out.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// 【域串替换注记】mine_8b.rs:1230 `pow_seed`，b"norma/pow/seed/v1" → `domain` 参数
-/// （= mining.py::pow_seed 逐字结构：prev|miner|nonce u64LE|tx_root|height u64LE）。
+/// [domain-string substitution note] mine_8b.rs:1230 `pow_seed`, b"norma/pow/seed/v1" → `domain` parameter
+/// (= mining.py::pow_seed verbatim structure: prev|miner|nonce u64LE|tx_root|height u64LE).
 pub fn pow_seed_with_domain(
     domain: &[u8],
     prev: &[u8],
@@ -41,12 +42,12 @@ pub fn pow_seed_with_domain(
     h.finalize().into()
 }
 
-/// 测试网 v0 形态包装（charter §1 pow_seed 域串）
+/// Testnet v0 shape wrapper (charter §1 pow_seed domain string)
 pub fn pow_seed_test(prev: &[u8], miner: &[u8], nonce: u64, height: u64) -> [u8; 32] {
     pow_seed_with_domain(DOM_SEED_TEST, prev, miner, nonce, height, &[0u8; 32])
 }
 
-/// mine_8b.rs:1242 `chacha20_block`【逐字复制，零改动】（DRAW1 已对账；RFC 8439 结构）
+/// mine_8b.rs:1242 `chacha20_block` [verbatim copy, zero changes] (reconciled in DRAW1; RFC 8439 structure)
 pub fn chacha20_block(key: &[u8; 32], nonce: &[u8; 12], counter: u32) -> [u8; 64] {
     const C: [u32; 4] = [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574];
     let mut st = [0u32; 16];
@@ -94,7 +95,7 @@ pub fn chacha20_block(key: &[u8; 32], nonce: &[u8; 12], counter: u32) -> [u8; 64
     out
 }
 
-/// mine_8b.rs:1283 `draws_bytes`【逐字复制，零改动】（domain 由调用方传入）。
+/// mine_8b.rs:1283 `draws_bytes` [verbatim copy, zero changes] (domain passed in by the caller).
 pub fn draws_bytes(seed: &[u8], n: usize, domain: &[u8]) -> Vec<u8> {
     let mut h = Sha256::new();
     h.update(domain);
@@ -118,8 +119,8 @@ pub fn draws_bytes(seed: &[u8], n: usize, domain: &[u8]) -> Vec<u8> {
     buf
 }
 
-/// norma_fx.digest 序列化语义逐字（dtype|shape|LE bytes|';' 拼接）。
-/// 【域串替换注记】前缀 b"norma/fx/v1|" → `domain` 参数（测试网 = DOM_FX_TEST）。
+/// Verbatim serialization semantics of norma_fx.digest (dtype|shape|LE bytes joined with ';').
+/// [domain-string substitution note] prefix b"norma/fx/v1|" → `domain` parameter (testnet = DOM_FX_TEST).
 pub struct DigestArray<'a> {
     pub dtype: &'a str,
     pub shape: &'a str,
@@ -142,14 +143,14 @@ pub fn fx_digest(domain: &[u8], tag: &[u8], arrays: &[DigestArray]) -> String {
     hex64(h.finalize().into())
 }
 
-/// mine_8b.rs:2362 / mining.py::check_target【逐字语义】：hex 前 bits/4 位全 '0'
-/// （floor 语义——不比大小，只看前缀）。
+/// mine_8b.rs:2362 / mining.py::check_target [verbatim semantics]: the first bits/4 hex
+/// digits must all be '0' (floor semantics — no magnitude comparison, prefix check only).
 pub fn check_target(digest_hex: &str, target_bits: usize) -> bool {
     let n = target_bits / 4;
     digest_hex.chars().take(n).all(|c| c == '0')
 }
 
-/// u64 LE 值 hex（16 字符，MSB 书写）——fixtures.json draws 表示法。
+/// u64 LE value as hex (16 chars, MSB-first spelling) — the fixtures.json draws notation.
 pub fn u64_le_hex(v: u64) -> String {
     format!("{v:016x}")
 }

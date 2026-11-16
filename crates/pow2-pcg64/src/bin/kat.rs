@@ -1,8 +1,9 @@
-//! pow2 KAT 门（charter G1）：逐条对账 vectors/pow2-pcg64/kat.txt（110 条）。
+//! pow2 KAT gate (charter G1): case-by-case reconciliation against vectors/pow2-pcg64/kat.txt (110 cases).
 //!
-//! 每条校验 9 层：entropy 词组 / mixed pool / generate_state 8×u32 / 4×u64 /
-//! u64↔u32 LE 配对自洽 / PCG64 初始 state+inc / 原始 next_u64 流×6 /
-//! tokens 前 8 / prompt(384×i64 LE) sha256 全量。任一层失配即 fail-closed 退出 1。
+//! Each case checks 9 layers: entropy words / mixed pool / generate_state 8×u32 / 4×u64 /
+//! u64↔u32 LE pairing self-consistency / PCG64 initial state+inc / raw next_u64 stream ×6 /
+//! first 8 tokens / full sha256 of the prompt (384×i64 LE). Any layer mismatch fails closed
+//! with exit code 1.
 
 // Copyright 2026 The VIDI Project Authors
 // SPDX-License-Identifier: Apache-2.0
@@ -159,7 +160,7 @@ fn main() {
         let c = parse_case(b);
         let seed_hex: String = c.seed.iter().map(|x| format!("{x:02x}")).collect();
 
-        // 1) entropy 词组
+        // 1) entropy words
         let entropy = u64::from_le_bytes(c.seed[0..8].try_into().unwrap());
         let ew_calc = entropy_to_words_u32(entropy);
         let ok = ew_calc == c.ew;
@@ -174,19 +175,19 @@ fn main() {
         let ok = g4_calc == c.g4;
         check(if ok { "" } else { &seed_hex }, i, "g4", &mut fail);
 
-        // 5) u64↔u32 LE 配对自洽（generate_state uint64 = uint32×2 LE view）
+        // 5) u64↔u32 LE pairing self-consistency (generate_state uint64 = uint32×2 LE view)
         let pair_ok = (0..4).all(|k| {
             g4_calc[k] == (g8_calc[2 * k] as u64) | ((g8_calc[2 * k + 1] as u64) << 32)
         });
         check(if pair_ok { "" } else { &seed_hex }, i, "g4_le_pairing", &mut fail);
 
-        // 6) PCG64 初始 state/inc
+        // 6) PCG64 initial state/inc
         let mut pcg = Pcg64::from_seedseq_words(g4_calc);
         let (st, inc) = pcg.state_words();
         let ok = st == c.pcg_state && inc == c.pcg_inc;
         check(if ok { "" } else { &seed_hex }, i, "pcg_state", &mut fail);
 
-        // 7) 原始 next_u64 流 ×6（独立实例，避免消耗 8/9 层的初始态）
+        // 7) raw next_u64 stream ×6 (separate instance, so layers 8/9 still see the initial state)
         let mut pcg2 = Pcg64::from_seedseq_words(g4_calc);
         let mut ok = true;
         for k in 0..6 {
@@ -197,7 +198,7 @@ fn main() {
         n_raw_checked += 6;
         check(if ok { "" } else { &seed_hex }, i, "raw_stream", &mut fail);
 
-        // 8-9) prompt tokens + sha256 全量
+        // 8-9) prompt tokens + full sha256
         let toks = prompt_from_seed(&c.seed, 151936, 384);
         let ok = toks[..8] == c.tok[..];
         check(if ok { "" } else { &seed_hex }, i, "tok_head", &mut fail);
@@ -209,7 +210,8 @@ fn main() {
         let ok = sha_calc == c.sha;
         check(if ok { "" } else { &seed_hex }, i, "prompt_sha256", &mut fail);
         if i == 0 {
-            // u0 锚：首条还须对上 fixtures.json 记录的 prompt_sha16（生成器已锚定，这里复核输出可见）
+            // u0 anchor: case #0 must also match the prompt_sha16 recorded in fixtures.json
+            // (the generator already anchors it; printed here for a visible re-check)
             println!(
                 "anchor#0 seed={} prompt_sha16={}",
                 &seed_hex[..16],

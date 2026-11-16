@@ -1,20 +1,20 @@
-//! S2W 向量集对账侧 8B 卷 (scores2 + wsum) —— 与 recon_s2w.rs 逐字同构 (2026-11-15)
+//! S2W vector-set reconciliation side, 8B volume (scores2 + wsum) — verbatim-isomorphic to recon_s2w.rs (2026-11-15)
 //! =========================================================================
-//! D12 修订案 §6 #4。对账对象 = 生产 kernel 字节: 运行时从 src/main.rs 提取
-//! COMMON/SHADERS 字面量, sha256 指纹断言 = `79aa8d7c4f25ea79`(shader)/
-//! `066f5f0e492c72c4`(main.rs) 才放行 —— **kernel 栈零改动** 的直接证据:
-//! 本 bin 与 14B recon 断言同一 pin, 任何 kernel 改动两边同时 fail-closed。
+//! D12 amendment §6 #4. Object under reconciliation = production kernel bytes: the COMMON/SHADERS literals
+//! are extracted from src/main.rs at runtime and the sha256 fingerprints must equal `34a664a257aecaac` (shader)
+//! / `00fa130e307ffdef` (main.rs) to proceed — direct evidence that the **kernel stack is untouched**: this bin
+//! asserts the same pin as the 14B recon, so any kernel change fails closed on both sides at once.
 //!
-//! 向量集: 内部工程档 attn_vectors_s2w_8bshape/ (vidi-dc 8B 卷 PROXY8, 2026-11-15,
-//! manifest fe9a8d4b070ac42c)。**NH=32/KVH=8/HD=128/REP=4** —— 0.6B(REP=2)/
-//! 14B 代理(REP=5) 均未行使的第三种 GQA 展开模式, 8B 创世模型真实参数面。
-//! 对账 = scores2 输出 sc32 与 wsum 输出 attn i64 与期望文件**字节级全等**
-//! (wsum 映射 kh=h//4 经 wsum_prm_u32=[T,32,8,128] 参数面行使, kernel 零改动)。
+//! Vector set: internal engineering archive attn_vectors_s2w_8bshape/ (vidi-dc 8B volume PROXY8, 2026-11-15,
+//! manifest fe9a8d4b070ac42c). **NH=32/KVH=8/HD=128/REP=4** — a third GQA expansion mode exercised by neither
+//! 0.6B (REP=2) nor the 14B proxy (REP=5); the real parameter surface of the 8B genesis model.
+//! Reconciliation = scores2 output sc32 and wsum output attn i64 must be **byte-identical** to the expected files
+//! (wsum mapping kh=h//4 exercised through wsum_prm_u32=[T,32,8,128], kernel untouched).
 //!
-//! 运行: cargo run --release --bin recon_s2w_8b
-//! 产出: verify_s2w_recon_8b_result.json (输出目录 = VIDI_VECTOR_ROOT 或向量集所在目录)
+//! Run: cargo run --release --bin recon_s2w_8b
+//! Output: verify_s2w_recon_8b_result.json (output dir = VIDI_VECTOR_ROOT or the vector-set directory)
 //!
-//! 向量集定位: 环境变量 VIDI_VECTOR_ROOT 或命令行第一个参数；缺省 = 本仓 vectors/。
+//! Vector-set location: env var VIDI_VECTOR_ROOT or the first CLI argument; default = this repo's vectors/.
 
 // Copyright 2026 The VIDI Project Authors
 // SPDX-License-Identifier: Apache-2.0
@@ -24,10 +24,10 @@
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-const PINNED_SHADER_FP: &str = "c5fbae77e4af415b";
-const PINNED_MAINRS_FP: &str = "066f5f0e492c72c4";
+const PINNED_SHADER_FP: &str = "34a664a257aecaac";
+const PINNED_MAINRS_FP: &str = "00fa130e307ffdef";
 
-/// 解析向量集根目录：命令行参数 > VIDI_VECTOR_ROOT > 本仓 vectors/。
+/// Resolve the vector-set root: CLI argument > VIDI_VECTOR_ROOT > this repo's vectors/.
 fn vector_root(crate_dir: &Path) -> PathBuf {
     if let Some(a) = std::env::args().nth(1) {
         return PathBuf::from(a);
@@ -48,15 +48,15 @@ fn read(p: &Path) -> Vec<u8> {
     std::fs::read(p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()))
 }
 
-/// 从 main.rs 源文本提取 r#"..."# 字面量 (锚点固定)
+/// Extract the r#"..."# literal from the main.rs source text (anchors fixed)
 fn extract_literal(src: &str, anchor: &str) -> String {
     let i = src.find(anchor).unwrap_or_else(|| panic!("anchor not found: {anchor}")) + anchor.len();
     let j = src[i..].find("\"#;").expect("terminator not found") + i;
     src[i..j].to_string()
 }
 
-/// f64 上传字节: bits 字符串优先 (逐字节精确); bits 与 JSON 十进制若差 ulp 不硬断言,
-/// 由调用方降级重试并记录
+/// f64 upload bytes: prefer the bits string (byte-exact); if bits and the JSON decimal differ by an ulp, do not hard-assert,
+/// the caller downgrades, retries, and records
 fn f64_upload(val: &serde_json::Value, bits: Option<&serde_json::Value>) -> (Vec<u8>, bool) {
     match bits {
         Some(serde_json::Value::String(hx)) => {
@@ -102,7 +102,7 @@ fn main() {
     let tdir = vector_root(&crate_dir);
     let vset = tdir.join("attn_vectors_s2w_8bshape");
 
-    // ---- 0. 生产 kernel 字节锚定 (与 14B recon 同一 pin) ----
+    // ---- 0. Production kernel byte anchoring (same pin as the 14B recon) ----
     let src_bytes = read(&mainrs);
     let mainrs_fp = sha16(&src_bytes);
     let src = String::from_utf8(src_bytes.clone()).expect("utf8");
@@ -111,8 +111,8 @@ fn main() {
     let shader_fp = sha16(format!("{common}{shaders}").as_bytes());
     println!("main.rs fp = {mainrs_fp} (pinned {PINNED_MAINRS_FP})");
     println!("shader  fp = {shader_fp} (pinned {PINNED_SHADER_FP})");
-    assert_eq!(mainrs_fp, PINNED_MAINRS_FP, "main.rs 漂移: 对账基线失效, 须更新指纹重跑");
-    assert_eq!(shader_fp, PINNED_SHADER_FP, "SHADER 源漂移: kernel 字节与对账基线不符");
+    assert_eq!(mainrs_fp, PINNED_MAINRS_FP, "main.rs drifted: reconciliation baseline invalidated, update the fingerprint and re-run");
+    assert_eq!(shader_fp, PINNED_SHADER_FP, "SHADER source drifted: kernel bytes no longer match the reconciliation baseline");
     let man_fp = sha16(&read(&vset.join("manifest.json")));
     let hp_fp = sha16(&read(&vset.join("host_params.json")));
     println!("manifest fp = {man_fp} | host_params fp = {hp_fp}");
@@ -122,7 +122,7 @@ fn main() {
     let hp: serde_json::Value =
         serde_json::from_slice(&read(&vset.join("host_params.json"))).expect("host_params json");
 
-    // ---- 1. 设备 (fail-closed 特性检查, 同 main.rs 口径) ----
+    // ---- 1. Device (fail-closed feature checks, same convention as main.rs) ----
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
@@ -133,7 +133,7 @@ fn main() {
     let feats = adapter.features();
     assert!(
         feats.contains(wgpu::Features::SHADER_F64 | wgpu::Features::SHADER_INT64),
-        "fail-closed: 缺 SHADER_F64/SHADER_INT64"
+        "fail-closed: missing SHADER_F64/SHADER_INT64"
     );
     let al = adapter.limits();
     let (device, queue) = pollster::block_on(adapter.request_device(
@@ -202,7 +202,7 @@ fn main() {
         out
     }
 
-    // ---- 2. suites: 8B 卷只产 PROXY8 (NH=32/KVH=8/REP=4) ----
+    // ---- 2. suites: the 8B volume only produces PROXY8 (NH=32/KVH=8/REP=4) ----
     let suites: Vec<(&str, &str, &str, Vec<String>)> = vec![
         ("proxy8", "proxy8", "proxy8",
          ["L00", "L09", "L19", "L27"].iter().map(|s| s.to_string()).collect()),
@@ -227,13 +227,13 @@ fn main() {
             let nh = t_m["NH"].as_u64().unwrap() as usize;
             let hd = t_m["HD"].as_u64().unwrap() as usize;
             let ntot = t * nh * t;
-            // 逐文件指纹校验 (fail-closed)
+            // Per-file fingerprint checks (fail-closed)
             for f in ["qa.i32.bin", "ka.i32.bin", "va.i32.bin", "probs.i64.bin",
                       "sc32.i32.bin", "attn.i64.bin"] {
                 let full = format!("{sub}/{f}");
                 let fp = man["files"][*dir][full.as_str()]["sha16"].as_str().expect("sha16");
                 let got = sha16(&read(&subd.join(f)));
-                assert_eq!(got, fp, "向量指纹不符: {sub}/{f}");
+                assert_eq!(got, fp, "vector fingerprint mismatch: {sub}/{f}");
             }
             let qa = read(&subd.join("qa.i32.bin"));
             let ka = read(&subd.join("ka.i32.bin"));
@@ -242,7 +242,7 @@ fn main() {
             let sc_exp = read(&subd.join("sc32.i32.bin"));
             let attn_exp = read(&subd.join("attn.i64.bin"));
 
-            // ---- scores2 (缓冲序同 main.rs: qa,ka,qs,ks,sc,prm,scst) ----
+            // ---- scores2 (buffer order same as main.rs: qa,ka,qs,ks,sc,prm,scst) ----
             let bits_on = *metakey != "proxy14";
             let (qs_bytes, qm_ok) = f64_upload(&t_m["qs"], bits_on.then(|| t_m["qs_bits"].as_str()).map(serde_json::Value::from).as_ref());
             let (ks_bytes, km_ok) = f64_upload(&t_m["ks"], bits_on.then(|| t_m["ks_bits"].as_str()).map(serde_json::Value::from).as_ref());
@@ -298,7 +298,7 @@ fn main() {
                 s2_source = if s2_ok { "json" } else { "neither" };
             }
 
-            // ---- wsum (缓冲序同 main.rs: probs,va,attn,prm) ----
+            // ---- wsum (buffer order same as main.rs: probs,va,attn,prm) ----
             let probs_b = storage_buf(&device, &probs);
             let va_b = storage_buf(&device, &va);
             let attn_b = storage_buf(&device, &vec![0u8; t * nh * hd * 8]);
@@ -333,7 +333,7 @@ fn main() {
 
             all_ok &= s2_ok && ws_ok;
             if !qm_ok || !km_ok {
-                println!("{sub}: [anomaly] manifest bits vs json ulp 差 (qs_ok={qm_ok} ks_ok={km_ok}, scores2 来源={s2_source})");
+                println!("{sub}: [anomaly] manifest bits vs json ulp difference (qs_ok={qm_ok} ks_ok={km_ok}, scores2 source={s2_source})");
                 anomalies.push(serde_json::json!({
                     "layer": sub, "qs_bits_match": qm_ok, "ks_bits_match": km_ok,
                     "scores2_source": s2_source,
@@ -361,7 +361,7 @@ fn main() {
         suites.len(), rows.len(), t_all.elapsed().as_secs_f64()
     );
     let res = serde_json::json!({
-        "role": "S2W 向量集对账侧 8B 卷 (scores2+wsum, PROXY8 REP=4, kernel 一字不动)",
+        "role": "S2W vector-set reconciliation side, 8B volume (scores2+wsum, PROXY8 REP=4, kernel untouched)",
         "vector_set": "attn_vectors_s2w_8bshape",
         "pinned": {"main_rs_fp": PINNED_MAINRS_FP, "shader_fp": PINNED_SHADER_FP},
         "observed": {"main_rs_fp": mainrs_fp, "shader_fp": shader_fp,

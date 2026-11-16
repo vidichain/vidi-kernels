@@ -1,7 +1,7 @@
-//! 前向引擎 — oracle (a413eb14…) forward 1:1 移植 (规范 §4/§5/§7)
+//! Forward engine — 1:1 port of the oracle (a413eb14…) forward (spec §4/§5/§7)
 //! =========================================================================
-//! 位精确要点: 重定标 f64 序从左到右逐字; GEMM 核心全 K 精确 i64 累加 (R 口径,
-//! 与 oracle 的分块 f64 精确同值); 站点公式见 quant.rs/pack.rs 注释与规范 §4.2。
+//! Bit-exactness notes: rescaling f64 sequences verbatim left-to-right; the GEMM core does exact full-K i64 accumulation
+//! (the R convention, exactly equal in value to the oracle's chunked f64); per-site formulas in the quant.rs/pack.rs comments and spec §4.2.
 
 // Copyright 2026 The VIDI Project Authors
 // SPDX-License-Identifier: Apache-2.0
@@ -41,7 +41,7 @@ fn widen32(v: &[i32]) -> Vec<i64> {
     v.iter().map(|&x| x as i64).collect()
 }
 
-/// np.repeat_interleave(heads, rep): 重复头 h ← 原头 h/rep
+/// np.repeat_interleave(heads, rep): repeated head h ← original head h/rep
 fn repeat_heads(src: &[i32], t: usize, heads: usize, hd: usize, rep: usize) -> Vec<i32> {
     let mut out = vec![0i32; t * heads * rep * hd];
     for i in 0..t {
@@ -58,8 +58,8 @@ fn repeat_heads(src: &[i32], t: usize, heads: usize, hd: usize, rep: usize) -> V
 pub struct Engine<'p> {
     pack: &'p Pack,
     dims: Dims,
-    wt: HashMap<&'p str, Vec<i8>>, // w8 转置 (k_in, rows) —— 仅内存布局优化, 位中性
-    sqrt_hd: f64,                  // 烘焙位模式 (规范 §5: sqrt/pow 平台差零容忍)
+    wt: HashMap<&'p str, Vec<i8>>, // w8 transposed (k_in, rows) — memory-layout optimization only, bit-neutral
+    sqrt_hd: f64,                  // baked bit pattern (spec §5: zero tolerance for sqrt/pow platform differences)
 }
 
 impl<'p> Engine<'p> {
@@ -82,8 +82,8 @@ impl<'p> Engine<'p> {
         }
     }
 
-    /// 精确整数 matmul 核心: src [T,k_in] × w8^T [k_in,rows] → [T,rows], i64 全 K 精确。
-    /// 零跳过 = 整数加法单位元, 位中性。各站点乘积/部分和界见规范 §4.2 表 (<2^63)。
+    /// Exact integer matmul core: src [T,k_in] × w8^T [k_in,rows] → [T,rows], exact full-K i64.
+    /// Skipping zeros = additive identity for integer adds, bit-neutral. Per-site product/partial-sum bounds in the spec §4.2 table (<2^63).
     fn gemm_acc(&self, src: &[i64], t_rows: usize, k_in: usize, name: &str) -> Vec<i64> {
         let tq = self
             .pack
@@ -112,7 +112,7 @@ impl<'p> Engine<'p> {
         acc
     }
 
-    /// q/k/v/gate/up 站点 (规范 §4.2): q16(陷阱①) → acc → round((S·step)·s) → clamp32
+    /// q/k/v/gate/up site (spec §4.2): q16(trap #1) → acc → round((S·step)·s) → clamp32
     fn gemm(&self, src_fx32: &[i32], t_rows: usize, k_in: usize, name: &str) -> Vec<i32> {
         let src = widen32(src_fx32);
         let (a, step) = q16(&src);
@@ -122,8 +122,8 @@ impl<'p> Engine<'p> {
         gemm_out(&acc, step, &tq.s, tq.rows)
     }
 
-    /// (t, heads, hd) i32 → 逐头 RMSNorm(gain[heads,hd]) → RoPE(Q30, rotate_half)
-    /// → repeat=true 时 GQA repeat 到 heads×rep 头 (V24 顺序: norm 先 rope 后)
+    /// (t, heads, hd) i32 → per-head RMSNorm(gain[heads,hd]) → RoPE(Q30, rotate_half)
+    /// → GQA repeat to heads×rep heads when repeat=true (V24 order: norm first, then rope)
     fn norm_rope_repeat(
         &self,
         src: &[i32],
@@ -141,8 +141,8 @@ impl<'p> Engine<'p> {
         for i in 0..t {
             for hh in 0..heads {
                 let base = (i * heads + hh) * hd;
-                // V24 语义 = expand_as 广播: gain len==hd 为单头共享 (参考 npz 链);
-                // len==heads·hd 为逐头。两者都兼容 expand 语义。
+                // V24 semantics = expand_as broadcast: gain len==hd is a single shared head (reference npz chain);
+                // len==heads·hd is per-head. Both are compatible with expand semantics.
                 let gslice: &[i64] = if g.len() == hd {
                     g
                 } else {
@@ -169,8 +169,8 @@ impl<'p> Engine<'p> {
         }
     }
 
-    /// 前向: 返回 (逐层 tape — sha256(x_i int64 LE)[:16] 链, int64 logits)。
-    /// 规范 §8: 挖矿消费 int64 logits (可哈希); 实数 logits 仅为对账用途, 不出本接口。
+    /// Forward: returns (per-layer tape — chain of sha256(x_i int64 LE)[:16], int64 logits).
+    /// Spec §8: mining consumes int64 logits (hashable); real-valued logits are for reconciliation only and never leave this interface.
     pub fn forward(&self, ids: &[i64]) -> (Vec<String>, Vec<i64>) {
         let d = self.dims;
         let t = ids.len();
@@ -179,7 +179,7 @@ impl<'p> Engine<'p> {
         self.run_layers_head(x, t, 0)
     }
 
-    /// embed 查表: round((w8·s)·GAIN) → i64 (规范 §4.2, 运算序逐字)
+    /// embed table lookup: round((w8·s)·GAIN) → i64 (spec §4.2, operation order verbatim)
     fn embed(&self, ids: &[i64], t: usize) -> Vec<i64> {
         let d = self.dims;
         let gain_f = GAIN as f64;
@@ -198,10 +198,10 @@ impl<'p> Engine<'p> {
         x
     }
 
-    /// 层循环 from..L + final norm + lm_head。forward / replay_tail 共用, 零语义分叉。
+    /// Layer loop from..L + final norm + lm_head. Shared by forward / replay_tail, zero semantic divergence.
     fn run_layers_head(&self, mut x: Vec<i64>, t: usize, from: usize) -> (Vec<String>, Vec<i64>) {
         let d = self.dims;
-        assert_eq!(x.len(), t * d.h, "x 尺寸");
+        assert_eq!(x.len(), t * d.h, "x size");
         let pos: Vec<i64> = (0..t as i64).collect();
         let mut tape = Vec::with_capacity(d.l);
         let mut g_buf = vec![0i32; t * d.h];
@@ -212,16 +212,16 @@ impl<'p> Engine<'p> {
         (tape, logits)
     }
 
-    /// 层界快照重放 (路线 1 spot-check bench 入口): x_init = 第 from-1 层后的层界
-    /// 快照 (forward_snapshots 的 xs[from-1]), 重放层 from..L + head; from = L 时
-    /// 只跑 head (lm_head 精确重算代价)。与 forward 逐字同一层实现, 零语义分叉。
+    /// Layer-boundary snapshot replay (route 1 spot-check bench entry): x_init = the layer-boundary
+    /// snapshot after layer from-1 (forward_snapshots' xs[from-1]); replays layers from..L + head; from = L
+    /// runs head only (exact lm_head recomputation cost). Same layer implementation verbatim as forward, zero semantic divergence.
     pub fn replay_tail(&self, x_init: &[i64], from: usize) -> (Vec<String>, Vec<i64>) {
         assert!(from >= 1 && from <= self.dims.l, "from ∈ [1, L]");
-        assert_eq!(x_init.len() % self.dims.h, 0, "x_init 尺寸");
+        assert_eq!(x_init.len() % self.dims.h, 0, "x_init size");
         self.run_layers_head(x_init.to_vec(), x_init.len() / self.dims.h, from)
     }
 
-    /// forward 快照变体: 额外返回每层后的层界快照 xs[j] = 第 j 层后的 x (i64)。
+    /// Forward snapshot variant: additionally returns layer-boundary snapshots xs[j] = x after layer j (i64).
     pub fn forward_snapshots(&self, ids: &[i64]) -> (Vec<String>, Vec<i64>, Vec<Vec<i64>>) {
         let d = self.dims;
         let t = ids.len();
@@ -239,8 +239,8 @@ impl<'p> Engine<'p> {
         (tape, logits, xs)
     }
 
-    /// 单层前向 (第 li 层), 返回该层 tape 哈希。forward 系列共用;
-    /// 语义与原大循环体逐字一致 (含 P0_TRACE 锚点)。
+    /// Single-layer forward (layer li), returns that layer's tape hash. Shared by the forward family;
+    /// semantics verbatim identical to the original monolithic loop body (P0_TRACE anchors included).
     fn layer(&self, li: usize, pos: &[i64], x: &mut Vec<i64>, g_buf: &mut Vec<i32>) -> String {
         let d = self.dims;
         let t = x.len() / d.h;
@@ -290,7 +290,7 @@ impl<'p> Engine<'p> {
                 eprintln!("L0 v_fx {}", dig32(&v_fx));
             }
 
-            // QK-Norm + RoPE + GQA repeat (V24 顺序: norm → rope → repeat)
+            // QK-Norm + RoPE + GQA repeat (V24 order: norm → rope → repeat)
             let q_fx = self.norm_rope_repeat(
                 &q_raw,
                 t,
@@ -320,8 +320,8 @@ impl<'p> Engine<'p> {
                 eprintln!("L0 v_rep {}", dig32(&v_rep));
             }
 
-            // scores: q16 → 每 head int64 精确 acc → ((acc·qs)·ks)/2^24/sqrt_hd
-            // → mask(严格上三角 −1e30) → round(·GAIN) clamp32 (规范 §5)
+            // scores: q16 → per-head exact int64 acc → ((acc·qs)·ks)/2^24/sqrt_hd
+            // → mask (strict upper triangle −1e30) → round(·GAIN) clamp32 (spec §5)
             let (q16m, qs) = q16(&widen32(&q_fx));
             let (k16m, ks) = q16(&widen32(&k_fx_rep));
             let q16i: Vec<i64> = q16m.iter().map(|&v| v as i64).collect();
@@ -351,8 +351,8 @@ impl<'p> Engine<'p> {
                 }
             }
 
-            // probs = softmax_fx(sc32, ACT_Q) int64; 加权和 T = Σ probs·v16 (v 先 int16 量化,
-            // vs 标量 —— 规范 §5 第 7 条)
+            // probs = softmax_fx(sc32, ACT_Q) int64; weighted sum T = Σ probs·v16 (v quantized to int16 first,
+            // vs scalar — spec §5 item 7)
             let (v16, vs) = q16(&widen32(&v_rep));
             let v16i: Vec<i64> = v16.iter().map(|&v| v as i64).collect();
             let mut attn_t = vec![0i64; t * d.qdim()];
@@ -418,7 +418,7 @@ impl<'p> Engine<'p> {
                 eprintln!("L0 vs {vs:.17e}");
             }
 
-            // o_proj: round((S_o·vs)·o_s/GAIN) —— 陷阱②单次 /GAIN; 残差加 (i64)
+            // o_proj: round((S_o·vs)·o_s/GAIN) — trap #2, a single /GAIN; residual add (i64)
             let o_acc = self.gemm_acc(&attn_t, t, d.qdim(), &(p.clone() + "self_attn.o_proj.weight"));
             let o_s = &self.pack.tensors.get(&(p.clone() + "self_attn.o_proj.weight")).expect("o_proj").s;
             let mut x_attn = x.clone();
@@ -434,7 +434,7 @@ impl<'p> Engine<'p> {
                 eprintln!("L0 x_attn {}", dig64(&x));
             }
 
-            // post_attention_layernorm + gate/up + silu·up + down(陷阱②无除法) + 残差加
+            // post_attention_layernorm + gate/up + silu·up + down (trap #2, no division) + residual add
             for i in 0..t {
                 let out = fx::rmsnorm_fx(
                     &x[i * d.h..(i + 1) * d.h],
@@ -483,7 +483,7 @@ impl<'p> Engine<'p> {
         hex[..16].to_string()
     }
 
-    /// final norm + lm_head: round(S_lm·lm_s/GAIN) → int64 (规范 §4.2/§8)
+    /// final norm + lm_head: round(S_lm·lm_s/GAIN) → int64 (spec §4.2/§8)
     fn head(&self, x: &[i64], t: usize) -> Vec<i64> {
         let d = self.dims;
         let gain_f = GAIN as f64;

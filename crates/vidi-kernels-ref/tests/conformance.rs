@@ -1,8 +1,8 @@
-//! P0 一致性对账: 与 oracle 生成的向量集 (vectors/p0-06b) 逐位比对
+//! P0 conformance: bit-exact comparison against the oracle-generated vector set (vectors/p0-06b)
 //! =========================================================================
-//! 通过线: 权重包逐张量字节一致 + tape 逐层 sha256 链一致 + int64 logits 字节一致。
-//! 运行: cargo test --release -p vidi-kernels-ref  (debug 下跳过——纯 i64 大循环太慢)
-//! 向量缺失时先跑: 内部工程档再生脚本 w2_kernel/gen_vectors_p0.py
+//! Pass line: weight pack byte-identical per tensor + tape per-layer sha256 chain identical + int64 logits byte-identical.
+//! Run: cargo test --release -p vidi-kernels-ref  (skipped in debug — the pure-i64 mega-loops are too slow)
+//! If the vectors are missing, first run: the internal engineering archive regeneration script w2_kernel/gen_vectors_p0.py
 
 // Copyright 2026 The VIDI Project Authors
 // SPDX-License-Identifier: Apache-2.0
@@ -37,7 +37,7 @@ fn load_f64(bin: &[u8], count: usize) -> Vec<f64> {
     }
 }
 
-/// 加载向量集 raw 输入 (manifest/raw2d/gains/freqs/sqrt_bits)——conformance 与 A2 共用
+/// Loads the vector set's raw inputs (manifest/raw2d/gains/freqs/sqrt_bits) — shared by conformance and A2
 fn load_raw_inputs(
     dir: &PathBuf,
 ) -> (
@@ -79,14 +79,14 @@ fn load_raw_inputs(
             gains_raw.push((name.clone(), data));
         }
     }
-    // ---- freqs / sqrt_hd 位模式 (烘焙, 运行时零 pow)
+    // ---- freqs / sqrt_hd bit patterns (baked, zero pow at runtime)
     let freqs: Vec<i64> = man["freqs_q"]
         .as_array()
         .unwrap()
         .iter()
         .map(|v| v.as_i64().unwrap())
         .collect();
-    // sqrt_hd: manifest 存 f64 的小端字节 hex 序列 —— 先解字节再按 LE 组 u64
+    // sqrt_hd: the manifest stores the f64's little-endian bytes as a hex string — decode the bytes first, then assemble the u64 as LE
     let hexs = man["sqrt_hd_bits"].as_str().unwrap();
     let hd_bytes: Vec<u8> = (0..hexs.len() / 2)
         .map(|i| u8::from_str_radix(&hexs[2 * i..2 * i + 2], 16).unwrap())
@@ -95,9 +95,9 @@ fn load_raw_inputs(
     (man, raw2d, gains_raw, freqs, sqrt_hd_bits)
 }
 
-/// A2 (W2 测试矩阵): untied 头解析回归第二向量——0.6B 断 tie 场景:
-/// 声明 untied (tied=false) 但 raw 中无任何 lm_head 键 → Pack::build 必须
-/// fail-closed 拒绝 (Err), 绝不允许静默回退 embed。
+/// A2 (W2 test matrix): untied head-resolution regression, second vector — the 0.6B broken-tie scenario:
+/// declared untied (tied=false) but no lm_head key anywhere in raw → Pack::build must
+/// reject fail-closed (Err); a silent fallback to embed is never allowed.
 #[test]
 fn a2_untied_missing_lm_key_rejects() {
     if cfg!(debug_assertions) {
@@ -110,12 +110,12 @@ fn a2_untied_missing_lm_key_rejects() {
     let src_f32 = dtype == "float32";
     assert!(
         !raw2d.iter().any(|t| t.name.contains("lm_head")),
-        "p0-06b 向量集应为 tied (无 lm_head 键) —— 前提检查"
+        "p0-06b vector set should be tied (no lm_head key) — precondition check"
     );
     let r = vk::pack::Pack::build(&raw2d, &gains_raw, false, &freqs, sqrt_hd_bits, src_f32);
     assert!(
         r.is_err(),
-        "fail-closed: untied 声明 + 缺 lm_head 键必须拒构建 (静默回退 = V24 事故重演)"
+        "fail-closed: untied declared + lm_head key missing must reject the build (silent fallback = a repeat of the V24 incident)"
     );
 }
 
@@ -126,7 +126,7 @@ fn conformance_p0_06b() {
         return;
     }
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/p0-06b");
-    vk::tables::verify_tables().expect("fx_tables 指纹校验 fail-closed");
+    vk::tables::verify_tables().expect("fx_tables fingerprint check fail-closed");
     let (man, raw2d, gains_raw, freqs, sqrt_hd_bits) = load_raw_inputs(&dir);
 
     // ---- ids
@@ -142,9 +142,9 @@ fn conformance_p0_06b() {
     let src_f32 = dtype == "float32";
     let pack = vk::pack::Pack::build(&raw2d, &gains_raw, tied, &freqs, sqrt_hd_bits, src_f32)
         .expect("pack build");
-    assert_eq!(pack.lm_key, man["pack"]["lm_key"].as_str().unwrap(), "lm_key 解析");
+    assert_eq!(pack.lm_key, man["pack"]["lm_key"].as_str().unwrap(), "lm_key resolution");
 
-    // ---- 权重包逐张量字节比对 (先于 wq 断言 —— 内容证据优先)
+    // ---- weight pack byte comparison per tensor (before the wq assertion — content evidence first)
     let mut tensor_checks = 0usize;
     let mut tensor_bad = 0usize;
     for (name, t) in &pack.tensors {
@@ -154,14 +154,14 @@ fn conformance_p0_06b() {
         assert_eq!(got_w8.len(), exp_w8.len(), "{name}: w8 size");
         let bad = got_w8.iter().zip(exp_w8.iter()).filter(|(a, b)| a != b).count();
         if bad > 0 {
-            eprintln!("{name}: w8 字节不一致 {bad}/{}", got_w8.len());
+            eprintln!("{name}: w8 byte mismatch {bad}/{}", got_w8.len());
             tensor_bad += 1;
             if tensor_bad == 1 {
-                // 元素级诊断: s 差异行 + w8 首个差异位 + 原始权重值
+                // element-level diagnostics: differing s rows + first differing w8 position + raw weight values
                 let exp_s = read(&dir.join(format!("expected/pack/{sani}.s.bin")));
                 let got_s: Vec<u8> = t.s.iter().flat_map(|v| v.to_le_bytes()).collect();
                 let s_bad = got_s.iter().zip(exp_s.iter()).filter(|(a, b)| a != b).count();
-                eprintln!("  [diag] s 差异字节 = {s_bad}/{}", got_s.len());
+                eprintln!("  [diag] s differing bytes = {s_bad}/{}", got_s.len());
                 let mut s_row_diff = None;
                 for (r, chunk) in exp_s.chunks(8).enumerate() {
                     let e = f64::from_le_bytes(chunk.try_into().unwrap());
@@ -172,9 +172,9 @@ fn conformance_p0_06b() {
                     }
                 }
                 if let Some((r, gv, e)) = s_row_diff {
-                    eprintln!("  [diag] s 首个差异行 = {r}: got {gv:.17e} exp {e:.17e}");
+                    eprintln!("  [diag] first differing s row = {r}: got {gv:.17e} exp {e:.17e}");
                 } else {
-                    eprintln!("  [diag] s 全等 —— 差异纯在 w8 舍入");
+                    eprintln!("  [diag] s identical — differences are purely w8 rounding");
                     let tq = pack.tensors.get(name).unwrap();
                     let rawt = raw2d.iter().find(|x| x.name == *name).unwrap();
                     let cols = tq.cols;
@@ -203,15 +203,15 @@ fn conformance_p0_06b() {
         }
         let exp_s = read(&dir.join(format!("expected/pack/{sani}.s.bin")));
         let got_s: Vec<u8> = t.s.iter().flat_map(|v| v.to_le_bytes()).collect();
-        assert_eq!(got_s, exp_s, "{name}: s 字节不一致");
+        assert_eq!(got_s, exp_s, "{name}: s byte mismatch");
         tensor_checks += 1;
     }
-    assert_eq!(tensor_bad, 0, "{tensor_bad} 个张量 w8 不一致 (共 {})", pack.tensors.len());
+    assert_eq!(tensor_bad, 0, "{tensor_bad} tensors with w8 mismatches (out of {})", pack.tensors.len());
     for (name, g) in &pack.gains {
         let sani = name.replace('/', "__");
         let exp_g = read(&dir.join(format!("expected/gains/{sani}.bin")));
         let got_g: Vec<u8> = g.iter().flat_map(|v| v.to_le_bytes()).collect();
-        assert_eq!(got_g, exp_g, "{name}: gain 字节不一致");
+        assert_eq!(got_g, exp_g, "{name}: gain byte mismatch");
     }
     assert_eq!(
         pack.freqs_q,
@@ -223,9 +223,9 @@ fn conformance_p0_06b() {
             .collect::<Vec<_>>(),
         "freqs"
     );
-    assert_eq!(pack.wq_digest(), man["pack"]["wq"].as_str().unwrap(), "wq 指纹");
+    assert_eq!(pack.wq_digest(), man["pack"]["wq"].as_str().unwrap(), "wq fingerprint");
 
-    // ---- 前向
+    // ---- forward
     let cfg = &man["config"];
     let dims = vk::engine::Dims {
         h: cfg["h"].as_u64().unwrap() as usize,
@@ -242,7 +242,7 @@ fn conformance_p0_06b() {
     let (tape, logits) = eng.forward(&ids);
     let dt = t0.elapsed().as_secs_f64();
 
-    // tape: 逐层 sha256 链
+    // tape: per-layer sha256 chain
     let exp_tape: Vec<String> = man["expected"]["tape"]
         .as_array()
         .unwrap()
@@ -253,17 +253,17 @@ fn conformance_p0_06b() {
     for (i, (a, b)) in tape.iter().zip(exp_tape.iter()).enumerate() {
         if a != b {
             mismatch_layer = Some(i);
-            eprintln!("tape 首个分歧层 = {i}: got {a} vs exp {b}");
+            eprintln!("first diverging tape layer = {i}: got {a} vs exp {b}");
             break;
         }
     }
     assert!(
         mismatch_layer.is_none(),
-        "tape 逐层 sha256 链不一致 (首个分歧层 = {:?})",
+        "per-layer sha256 tape chain mismatch (first diverging layer = {:?})",
         mismatch_layer
     );
 
-    // logits: 字节级
+    // logits: byte level
     let exp_logits = read(&dir.join("expected/logits.bin"));
     let got_logits: Vec<u8> = logits.iter().flat_map(|v| v.to_le_bytes()).collect();
     assert_eq!(got_logits.len(), exp_logits.len(), "logits size");
@@ -272,11 +272,11 @@ fn conformance_p0_06b() {
         .zip(exp_logits.iter())
         .filter(|(a, b)| a != b)
         .count();
-    assert_eq!(bad, 0, "logits 字节不一致 {bad} 个");
+    assert_eq!(bad, 0, "logits byte mismatch: {bad} bytes");
 
     println!(
-        "P0 conformance PASS: pack_tensors={tensor_checks} gains={} tape={}/{} 逐层位等  \
-         logits={} 元素字节级一致  engine {dt:.0}s",
+        "P0 conformance PASS: pack_tensors={tensor_checks} gains={} tape={}/{} layers bit-identical  \
+         logits={} elements byte-identical  engine {dt:.0}s",
         pack.gains.len(),
         tape.len(),
         exp_tape.len(),

@@ -1,19 +1,19 @@
-//! [decode_8b — p0-8b 真实 8B 权重 (Qwen3-8B-Base 创世模型, 36L/4096/NH32/KVH8/REP4); D8_M1=主口径 M=1 / D8_TIMED=计时遍跳过逐层回读; decode_14b.rs v2 精确克隆零语义改动, 2026-11-15 D12 §6 #5]
-//! kernels-wgsl — W2 C6 P1: WGSL/wgpu 原型 (Vulkan) — 0.6B prefill 端到端
+//! [decode_8b — p0-8b real 8B weights (Qwen3-8B-Base genesis model, 36L/4096/NH32/KVH8/REP4); D8_M1=primary mode M=1 / D8_TIMED=timed pass skips per-layer readback; decode_14b.rs v2 is an exact clone with zero semantic changes, 2026-11-15 D12 §6 #5]
+//! kernels-wgsl — W2 C6 P1: WGSL/wgpu prototype (Vulkan) — 0.6B prefill end-to-end
 //! =========================================================================
-//! 语义锚: 《W2 kernel 语义规范 v0.1.2》§3-§8 + oracle/P0 位精确对账。
-//! P1a (embed) 已 PASS; 本文件 = 全管线: norm/q16/gemm(4 模式)/rope/scores/softmax/
-//! wsum/silu, 28 层循环 + tape/logits 对账。
-//! naga 0.20 约束: 无 enable/64 位字面量; u64 移位量须 u32; uniform 不收 f64 → 全 storage。
+//! Semantic anchor: "W2 kernel semantics spec v0.1.2" §3-§8 + oracle/P0 bit-exact reconciliation.
+//! P1a (embed) already PASS; this file = full pipeline: norm/q16/gemm(4 modes)/rope/scores/softmax/
+//! wsum/silu, 28-layer loop + tape/logits reconciliation.
+//! naga 0.20 constraints: no enable/64-bit literals; u64 shift amounts must be u32; uniform does not take f64 → all storage.
 
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-// ---------------------------------------------------------------- WGSL 源
+// ---------------------------------------------------------------- WGSL source
 
 const COMMON: &str = r#"
-// ---- round-half-to-even f64: u64 位域分解 (naga f64 加法模拟丢精度, 禁魔数技巧)
+// ---- round-half-to-even f64: u64 bit-field decomposition (naga f64 add emulation loses precision, no magic-number tricks)
 fn rne_f64(x: f64) -> f64 {
     let b: u64 = bitcast<u64>(x);
     let NEG0: u64 = u64(0x80000000u) << 32u;
@@ -22,9 +22,9 @@ fn rne_f64(x: f64) -> f64 {
     let e: u32 = u32((b >> 52u) & u64(0x7ff));
     if (e == 0x7ffu) { return x; }
     if (e == 0u) { return bitcast<f64>(b & NEG0); }
-    if (e >= 1075u) { return x; }                        // |x| ≥ 2^52: 整数值域 (u32 下溢防护)
+    if (e >= 1075u) { return x; }                        // |x| ≥ 2^52: integral value range (u32 underflow guard)
     let shift: u32 = 1075u - e;
-    if (shift >= 64u) { return bitcast<f64>(b & NEG0); } // 移位 ≥ 位宽: naga 环绕 → 显式归零 (|x| < 2^−2 域)
+    if (shift >= 64u) { return bitcast<f64>(b & NEG0); } // shift ≥ width: naga wraps → explicit zero (|x| < 2^−2 domain)
     let intpart: u64 = (b & FRAC) | IMPL;
     let q: u64 = intpart >> shift;
     let r: u64 = intpart - (q << shift);
@@ -40,8 +40,8 @@ fn rne_f64(x: f64) -> f64 {
     return bitcast<f64>(new_bits);
 }
 
-// ---- IEEE 正确舍入 f32 除法 (Vulkan FDiv 容差 ~2.5ulp 不合规, 实证 q32 偏 1ulp → 平局翻转)
-// 位域实现: 有效数字 u64 整除 + guard/sticky 半偶。域约束: b 正常数, a 非零正常数或 0。
+// ---- IEEE correctly-rounded f32 division (Vulkan FDiv tolerance ~2.5ulp is out of spec, observed q32 off by 1ulp → tie flips)
+// Bit-field implementation: u64 integer division of significands + guard/sticky half-to-even. Domain constraints: b a positive normal, a a nonzero normal or 0.
 fn div_f32(a: f32, b: f32) -> f32 {
     let ba: u32 = bitcast<u32>(a);
     let bb: u32 = bitcast<u32>(b);
@@ -51,15 +51,15 @@ fn div_f32(a: f32, b: f32) -> f32 {
     let ma: u32 = ba & 0x7fffffu;
     let mb: u32 = bb & 0x7fffffu;
     if (ea == 0) { return bitcast<f32>(sign); }            // a == ±0 → ±0
-    if (ea == 0xff || eb == 0xff || eb == 0) { return a; } // 域外: 原样 (q16 域不触)
-    let anum: i64 = i64(ma | 0x800000u) << 24u;               // i64 算术 (u64 除法/乘法在 naga 存疑)
+    if (ea == 0xff || eb == 0xff || eb == 0) { return a; } // out of domain: return as-is (never hit in the q16 domain)
+    let anum: i64 = i64(ma | 0x800000u) << 24u;               // i64 arithmetic (u64 division/multiplication is questionable in naga)
     let bden: i64 = i64(mb | 0x800000u);
-    let qv: i64 = anum / bden;                                    // 精确整除 (正数, i64 除法已实证)
+    let qv: i64 = anum / bden;                                    // exact integer division (positive operands, i64 division verified)
     let rrem: i64 = anum - qv * bden;
     var qh: u32 = 0u;
     var eadj: i32 = 0;
     if (qv >= 16777216) {
-        // 商 25 位: 丢 guard=qv&1, sticky=rrem≠0, 半偶 → 24 位有效数字; E=ea-eb+127
+        // 25-bit quotient: drop guard=qv&1, sticky=rrem≠0, half-to-even → 24-bit significand; E=ea-eb+127
         qh = u32(qv >> 1u);
         eadj = ea - eb + 127;
         let g: u32 = u32(qv & 1);
@@ -67,7 +67,7 @@ fn div_f32(a: f32, b: f32) -> f32 {
         let up: bool = (g == 1u) & (st | ((qh & 1u) == 1u));
         if (up) { qh = qh + 1u; }
     } else {
-        // 商 24 位: 有效数字 = round(qv + rrem/bden) (2R≥B 半偶); E=ea-eb+126
+        // 24-bit quotient: significand = round(qv + rrem/bden) (2R≥B half-to-even); E=ea-eb+126
         qh = u32(qv);
         eadj = ea - eb + 126;
         let twoR: i64 = rrem << 1u;
@@ -76,26 +76,26 @@ fn div_f32(a: f32, b: f32) -> f32 {
         let up: bool = ge & (gt | ((qh & 1u) == 1u));
         if (up) { qh = qh + 1u; }
     }
-    if (qh == 2147483648u) { qh = 1073741824u; eadj = eadj + 1i; }  // 舍入进位归一
+    if (qh == 2147483648u) { qh = 1073741824u; eadj = eadj + 1i; }  // normalize on rounding carry
     return bitcast<f32>(sign | (u32(eadj) << 23u) | (qh & 0x7fffffu));
 }
 
-// ---- f64→f32 正确舍入转换 (naga 内建 f64→f32 为截断, 实证 step32 偏 1ulp → 平局翻转)
-// IEEE 就近偶舍入: guard/sticky/LSB 规则, 纯位操作
+// ---- correctly-rounded f64→f32 conversion (naga builtin f64→f32 truncates, observed step32 off by 1ulp → tie flips)
+// IEEE round-to-nearest-even: guard/sticky/LSB rules, pure bit operations
 fn cvt_f64_f32(x: f64) -> f32 {
     let b: u64 = bitcast<u64>(x);
     let sign: u32 = u32((b >> 32u) & u64(0x80000000u));
     let e64: i32 = i32((b >> 52u) & u64(0x7ff));
     let m64: u64 = b & 0x000fffffffffffff;
-    if (e64 == 0x7ff) { return bitcast<f32>(sign | u32(0x7f800000u)); }  // inf/nan: 域外
+    if (e64 == 0x7ff) { return bitcast<f32>(sign | u32(0x7f800000u)); }  // inf/nan: out of domain
     if (e64 == 0) { return bitcast<f32>(sign); }           // subnormal → ±0
     var E32: i32 = e64 - 1023 + 127;
-    if (E32 >= 255) { return bitcast<f32>(sign | u32(0x7f800000u)); }  // 溢出 → ±inf
-    if (E32 <= 0) { return bitcast<f32>(sign); }           // 下溢 → ±0 (q16 域外)
+    if (E32 >= 255) { return bitcast<f32>(sign | u32(0x7f800000u)); }  // overflow → ±inf
+    if (E32 <= 0) { return bitcast<f32>(sign); }           // underflow → ±0 (outside the q16 domain)
     let guard: u32 = u32((b >> 28u) & u64(1));
     let round_bits: u64 = b & ((u64(1) << 28u) - 1);
     let sticky: u32 = select(0u, 1u, round_bits != 0);
-    var m32: u32 = u32((b & 0x000fffffffffffff) >> 29u);   // 23 位尾数 (mask 后右移)
+    var m32: u32 = u32((b & 0x000fffffffffffff) >> 29u);   // 23-bit mantissa (right-shift after mask)
     let up: bool = (guard == 1u) & ((sticky == 1u) | ((m32 & 1u) == 1u));
     if (up) {
         m32 = m32 + 1u;
@@ -104,16 +104,16 @@ fn cvt_f64_f32(x: f64) -> f32 {
     return bitcast<f32>(sign | (u32(E32) << 23u) | m32);
 }
 
-// ---- round-half-to-even f32: u32 位域分解 (q16 fp32 陷阱路径)
+// ---- round-half-to-even f32: u32 bit-field decomposition (q16 fp32 trap path)
 fn rne_f32(x: f32) -> f32 {
     let b: u32 = bitcast<u32>(x);
     let sign: u32 = b & 0x80000000u;
     let e: u32 = (b >> 23u) & 0xffu;
     if (e == 0xffu) { return x; }
     if (e == 0u) { return bitcast<f32>(sign); }
-    if (e >= 150u) { return x; }                         // |x| ≥ 2^23 防护
+    if (e >= 150u) { return x; }                         // |x| ≥ 2^23 guard
     let shift: u32 = 150u - e;
-    if (shift >= 32u) { return bitcast<f32>(sign); }     // 移位 ≥ 位宽: |x| < 2^−9 → 整数舍入为 0
+    if (shift >= 32u) { return bitcast<f32>(sign); }     // shift ≥ width: |x| < 2^−9 → rounds to integer 0
     let intpart: u32 = (b & 0x7fffffu) | 0x800000u;
     let q: u32 = intpart >> shift;
     let r: u32 = intpart - (q << shift);
@@ -129,9 +129,9 @@ fn rne_f32(x: f32) -> f32 {
     return bitcast<f32>(new_bits);
 }
 
-// ---- i64 整数基元 (norma_fx 逐字; b>0 的 floor 除)
+// ---- i64 integer primitives (verbatim from norma_fx; floor division for b>0)
 fn fdiv(a: i64, b: i64) -> i64 {
-    // floor 除 —— 不用 % (naga i64 % 负数语义存疑), 用截断除法构造余数
+    // floor division — not using % (naga i64 % semantics for negatives are questionable); build the remainder from truncated division
     let q0 = a / b;
     let r = a - q0 * b;
     var q = q0;
@@ -146,7 +146,7 @@ fn rne_div(a: i64, b: i64) -> i64 {
     return q + select(i64(0), i64(1), up);
 }
 fn ashr(x: i64, sh: u32) -> i64 {
-    // 算术右移 (floor) —— naga i64 >> 疑似逻辑移位, 显式除法定义实现
+    // arithmetic right shift (floor) — naga i64 >> is suspected to be a logical shift; implemented via explicit division
     let p = i64(1) << sh;
     if (x >= 0) { return x / p; }
     return -((-x + p - i64(1)) / p);
@@ -171,7 +171,7 @@ fn isqrt(n: i64) -> i64 {
     return res;
 }
 
-// ---- fx_exp2_neg (Q=30 固定; chain 30 值 = 构建期 isqrt 递推, host 烘焙上传) — group 1
+// ---- fx_exp2_neg (Q=30 fixed; chain of 30 values = build-time isqrt recurrence, baked on host and uploaded) — group 1
 @group(1) @binding(0) var<storage, read> CHAIN: array<i64>;
 fn exp2_neg(xq: i64) -> i64 {
     let n: i64 = min(max(xq >> 30u, i64(0)), i64(62));
@@ -226,7 +226,7 @@ fn cordic(theta: i64, PI: i64, TWO_PI: i64, CGAIN: i64) -> vec2<i64> {
 "#;
 
 const SHADERS: &str = r#"
-// ================= norm: 每行 RMSNorm (输入 i64 残差或 i32 中间态; gain 共享或逐头)
+// ================= norm: per-row RMSNorm (input i64 residual or i32 intermediate; gain shared or per-head)
 struct NParams { T: u32, N: u32, IN_I64: u32, SHARED: u32 }
 @group(0) @binding(0) var<storage, read> nin32: array<i32>;
 @group(0) @binding(1) var<storage, read> nin64: array<i64>;
@@ -256,8 +256,8 @@ fn norm(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 }
 
-// ================= q16 两相: 全张量 amax (atomicMax) → f32 detour 量化 (规范 §3)
-// oracle 语义: step 为全张量单一标量 (非逐行!) —— 两相实现
+// ================= q16 two-phase: whole-tensor amax (atomicMax) → quantize via f32 detour (spec §3)
+// oracle semantics: step is a single whole-tensor scalar (not per-row!) — hence the two-phase implementation
 @group(0) @binding(0) var<storage, read> qin: array<i32>;
 @group(0) @binding(1) var<storage, read_write> qamax: atomic<u32>;
 @group(0) @binding(2) var<storage, read> qprm: array<u32>;   // [T, K]
@@ -281,7 +281,7 @@ fn q16amax(@builtin(global_invocation_id) gid: vec3<u32>) {
 @group(0) @binding(2) var<storage, read_write> qout: array<i32>;
 @group(0) @binding(3) var<storage, read_write> qstep: array<f64>;
 @group(0) @binding(4) var<storage, read> qprm2: array<u32>;  // [NELEM]
-@group(0) @binding(5) var<storage, read_write> qdbg: array<u32>; // 诊断
+@group(0) @binding(5) var<storage, read_write> qdbg: array<u32>; // diagnostics
 
 @compute @workgroup_size(256)
 fn q16quant(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -290,14 +290,14 @@ fn q16quant(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (idx >= NE) { return; }
     let step: f64 = max(f64(bitcast<i32>(qamax2[0])) / 32767.0, f64(1e-12));
     if (idx == 0u) { qstep[0] = step; }
-    let step32 = cvt_f64_f32(step);   // 内建 f64→f32 截断, 必须用正确舍入转换 (陷阱①补)
-    let q32 = div_f32(f32(qqin[idx]), step32);   // IEEE 精确除法 (陷阱① + Vulkan FDiv 容差双陷阱)
+    let step32 = cvt_f64_f32(step);   // builtin f64→f32 truncates; must use the correctly-rounded conversion (trap-1 fix)
+    let q32 = div_f32(f32(qqin[idx]), step32);   // IEEE-exact division (dual trap: trap 1 + Vulkan FDiv tolerance)
     if (idx == 3446u) { qdbg[0] = bitcast<u32>(q32); qdbg[1] = bitcast<u32>(rne_f32(q32)); qdbg[2] = bitcast<u32>(step32); qdbg[3] = bitcast<u32>(f32(qqin[idx])); }
     let a32 = clamp(rne_f32(q32), f32(-32767.0), f32(32767.0));
     qout[idx] = i32(a32);
 }
 
-// ================= gemm: 块 512 int32 累加 (越界拒绝) + 4 模式重定标
+// ================= gemm: 512-block int32 accumulation (reject on overflow) + 4-mode rescaling
 struct GParams { T: u32, K: u32, ROWS: u32, MODE: u32, IN_I64: u32, VS: f64, GAINF: f64, PAD: u32 }
 @group(0) @binding(0) var<storage, read> ga32: array<i32>;
 @group(0) @binding(1) var<storage, read> ga64: array<i64>;
@@ -310,7 +310,7 @@ struct GParams { T: u32, K: u32, ROWS: u32, MODE: u32, IN_I64: u32, VS: f64, GAI
 @group(0) @binding(8) var<storage, read> gsc0: array<f64>;    // [VS]
 @group(0) @binding(9) var<storage, read> gsc1: array<f64>;    // [GAINF]
 @group(0) @binding(10) var<storage, read> gsc2: array<f64>;   // [STEPA]
-@group(0) @binding(11) var<storage, read_write> gdbg: array<f64>;  // 诊断: v 位模式
+@group(0) @binding(11) var<storage, read_write> gdbg: array<f64>;  // diagnostics: v bit patterns
 
 @compute @workgroup_size(256)
 fn gemm(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -336,7 +336,7 @@ fn gemm(@builtin(global_invocation_id) gid: vec3<u32>) {
                 let av = select(i64(ga32[t * K + k]), ga64[t * K + k], IN_I64 == 1u);
                 blk = blk + av * i64(gw8[r * K + k]);
             }
-            // C5 块界守卫: i32 口径块 |blk| ≤ 2^31-1, 越界 → 置错拒绝
+            // C5 block-bound guard: i32-scheme blocks must satisfy |blk| ≤ 2^31-1; on overflow set the error flag and reject
             if ((IN_I64 == 0u) && ((blk > 2147483647) || (blk < -2147483648))) {
                 atomicStore(&gerr, 1u);
             }
@@ -346,10 +346,10 @@ fn gemm(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (MODE == 0u) {
             // q/k/v/gate/up: round((S·step)·s)
             let v = (f64(total) * stepa) * gs[r];
-            // (mode0 debug 已移除)
+            // (mode0 debug removed)
             gout32[idx] = i32(min(max(rne_f64(v), f64(-2147483648.0)), f64(2147483647.0)));
         } else if (MODE == 1u) {
-            // o_proj: round((S·vs)·s/GAIN) —— 陷阱②单次 /GAIN
+            // o_proj: round((S·vs)·s/GAIN) — trap 2: single /GAIN
             let v = ((f64(total) * vs) * gs[r]) / gainf;
             gout64[idx] = i64(min(max(rne_f64(v), f64(-2147483648.0)), f64(2147483647.0)));
             if (idx == 180467u) {
@@ -357,11 +357,11 @@ fn gemm(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if (dbg_on) { gdbg[0] = f64(total); gdbg[1] = vs; gdbg[2] = gs[r]; gdbg[3] = v; }
             }
         } else if (MODE == 2u) {
-            // down: round(S·s) —— 陷阱②无除法
+            // down: round(S·s) — trap 2: no division
             let v = f64(total) * gs[r];
             gout64[idx] = i64(min(max(rne_f64(v), f64(-2147483648.0)), f64(2147483647.0)));
         } else {
-            // lm: round(S·s/GAIN) → int64 (规范 §8, 无 clamp)
+            // lm: round(S·s/GAIN) → int64 (spec §8, no clamp)
             let v = (f64(total) * gs[r]) / gainf;
             gout64[idx] = i64(rne_f64(v));
         }
@@ -369,26 +369,26 @@ fn gemm(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 }
 
-// ================= gemm2: 生产优化主 kernel (W2 第一靶, 2026-11-12) =================
-// 语义依据: 规范 §4.1 等价性条款「块界内整数精确 → 任意块长/任意序累加结果位不变」。
-// 三项优化 (数学路径与 v1 逐位同):
-//   ① 权重布局: v1 行主 i32 展宽 (r*K+k, warp 级 32x sector 放大 + 4x 字节放大)
-//      → k-major 4x i8 打包 u32 (word[k*ROWSP4 + r>>2], byte j = row 4q+j, LE);
-//   ② 乘加域: v1 全 i64 乘加 (GPU 模拟实现) → 契约域内 i32 乘加 + i64 窗口 flush:
-//      mode 0 (q16 激活, 域 |a|≤32767): 全 512 块 i32 累加, 块内 |Σ|≤512·32767·127<2^31
-//        零溢出 (§4.1 块界证明), 单次 flush, C5 守卫语义不变;
-//      mode 3 (h_fx 全 i32 域): WIN=8 窗口 + amax 门 (管线 lm 前占位 q16 已算 amax_b,
-//        零额外开销): max|h|≤2^31/(WIN·127)=2,113,664 走窗口 (窗内 Σ|p|≤8·2,113,664·127
-//        =2,147,482,624<2^31), 否则回退纯 i64 —— 两路各自精确, 并集=规范全域, 零语义边界;
-//      mode 1/2 (i64 fx 激活, 域 ≤2^31): 乘积保持 i64, 只吃布局红利;
-//   ③ 网格映射: rb-major / t-minor (tile=rb*T+t) —— lm 场景同 r-block 跨 t 共享权重字
-//      (L2 复用), 激活按 epoch 流式 (594 epoch × 1.5MB);
-// 块界守卫: 与 v1 同式 (blk i64 越界 → atomicStore err), 块长恒 512。
+// ================= gemm2: production-optimized main kernel (W2 target no. 1, 2026-11-12) =================
+// Semantic basis: spec §4.1 equivalence clause "integer-exact within block bounds → accumulating with any block length / any order leaves every bit unchanged".
+// Three optimizations (math path bitwise identical to v1):
+//   1. Weight layout: v1 row-major i32 widening (r*K+k; warp-level 32x sector amplification + 4x byte amplification)
+//      → k-major 4x i8 packed u32 (word[k*ROWSP4 + r>>2], byte j = row 4q+j, LE);
+//   2. Multiply-add domain: v1 all-i64 multiply-add (GPU-emulated) → i32 multiply-add inside the contract domain + i64 windowed flush:
+//      mode 0 (q16 activations, domain |a|≤32767): full 512-block i32 accumulation with in-block |Σ|≤512·32767·127<2^31
+//        (zero overflow, §4.1 block-bound proof), single flush, C5 guard semantics unchanged;
+//      mode 3 (h_fx all-i32 domain): WIN=8 window + amax gate (the pipeline's placeholder q16 before lm already computed amax_b,
+//        zero extra cost): max|h|≤2^31/(WIN·127)=2,113,664 takes the window (in-window Σ|p|≤8·2,113,664·127
+//        =2,147,482,624<2^31), otherwise fall back to pure i64 — each path exact on its own, union = the spec's full domain, zero semantic boundary;
+//      mode 1/2 (i64 fx activations, domain ≤2^31): products stay i64, only the layout win is kept;
+//   3. Grid mapping: rb-major / t-minor (tile=rb*T+t) — in the lm scenario all t share weight words within the same r-block
+//      (L2 reuse); activations stream per epoch (594 epoch × 1.5MB);
+// Block-bound guard: same formula as v1 (i64 blk overflow → atomicStore err); block length always 512.
 struct G2Params { T: u32, K: u32, ROWS: u32, MODE: u32, IN_I64: u32, D: u32, RB: u32, ROWSP4: u32, WIN: u32, GATE: u32 }
 @group(0) @binding(0) var<storage, read> h_a32: array<i32>;
 @group(0) @binding(1) var<storage, read> h_a64: array<i64>;
 @group(0) @binding(2) var<storage, read> h_wt: array<u32>;
-@group(0) @binding(3) var<storage, read> h_amax: array<u32>;   // q16amax bitcast 口径 (|max|, 直接 u32 比较)
+@group(0) @binding(3) var<storage, read> h_amax: array<u32>;   // q16amax bitcast convention (|max|, direct u32 compare)
 @group(0) @binding(4) var<storage, read> h_s: array<f64>;
 @group(0) @binding(5) var<storage, read_write> h_out32: array<i32>;
 @group(0) @binding(6) var<storage, read_write> h_out64: array<i64>;
@@ -410,19 +410,19 @@ fn gemm2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) li
     let gainf = h_sc1[0];
     let stepa = h_sc2[0];
     let ntile = T * RB;
-    // i32 路径开关: IN_I64==0 且 (mode 0 恒真=契约域; mode 3 看 amax 门)
+    // i32 path switch: IN_I64==0 && (mode 0 always true = contract domain; mode 3 consults the amax gate)
     let use32 = (IN_I64 == 0u) && ((MODE != 3u) || (h_amax[0] <= GATE));
-    // m0 4-t 批处理: host 旗标 h_prm[10] (P1_M0T4=0 回退旧路径) + 契约域 + 全块窗 + T%4==0
+    // m0 4-t batching: host flag h_prm[10] (P1_M0T4=0 falls back to the old path) + contract domain + full-block window + T%4==0
     let fast4t = (IN_I64 == 0u) && (MODE == 0u) && (WIN == 512u) && ((T & 3u) == 0u) && (h_prm[10] == 1u);
     var tile = wid.x;
     loop {
         if (tile >= ntile) { break; }
         if (fast4t) {
-            // ---- m0 4-t 批处理 (2026-11-13): tile = rb*(T/4) + tb, 每工作组分摊同 rb 的
-            // 连续 4 t —— 权重字每 k 载入一次供 4 t 复用 (L2 重读 ÷4: v0 路径同 rb 块被
-            // T=384 个工作组各重读 384×); 16 输出/lane (4t×4j) i32 契约域全块 acc + 块尾
-            // flush i64 tot (mode 0 §4.1 契约域零溢出不变, per-acc 块界守卫保持)。
-            // T%4!=0 时守卫回退旧路径 (fast4t 含 (T&3)==0)。
+            // ---- m0 4-t batching (2026-11-13): tile = rb*(T/4) + tb; each workgroup covers the same rb's
+            // next 4 consecutive t — weight words load once per k and are reused by 4 t (L2 re-reads ÷4: in the v0 path the same rb block was
+            // re-read 384x by each of T=384 workgroups); 16 outputs/lane (4t×4j) i32 contract-domain full-block acc + block-end
+            // flush to i64 tot (mode 0 §4.1 contract-domain zero-overflow unchanged, per-acc block-bound guard retained).
+            // When T%4!=0 the guard falls back to the old path (fast4t includes (T&3)==0).
             let T4 = T / 4u;
             let rb = tile / T4;
             let tb = tile % T4;
@@ -464,7 +464,7 @@ fn gemm2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) li
                         acc[11] = acc[11] + b3 * a2; acc[15] = acc[15] + b3 * a3;
                     }
                 }
-                // 块界守卫 + flush (全常量索引展开 —— 动态索引会令 naga 降级数组到函数内存)
+                // Block-bound guard + flush (fully constant-index unrolled — dynamic indexing would make naga demote the array to function memory)
                 if ((acc[0] > 2147483647) || (acc[0] < -2147483648)) { atomicStore(&h_err, 1u); }
                 if ((acc[1] > 2147483647) || (acc[1] < -2147483648)) { atomicStore(&h_err, 1u); }
                 if ((acc[2] > 2147483647) || (acc[2] < -2147483648)) { atomicStore(&h_err, 1u); }
@@ -495,7 +495,7 @@ fn gemm2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) li
                 acc[12] = 0; acc[13] = 0; acc[14] = 0; acc[15] = 0;
                 k0 = k1;
             }
-            // 输出 (全常量索引): q = tt*4 + j ↔ t0+tt, r0+j
+            // Output (all-constant indexing): q = tt*4 + j ↔ t0+tt, r0+j
             if (r0 + 0u < ROWS) {
                 let v0 = (f64(tot[0]) * stepa) * h_s[r0];      let v1 = (f64(tot[1]) * stepa) * h_s[r0 + 1u];
                 let v2 = (f64(tot[2]) * stepa) * h_s[r0 + 2u]; let v3 = (f64(tot[3]) * stepa) * h_s[r0 + 3u];
@@ -532,9 +532,9 @@ fn gemm2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) li
         let rb = tile / T;
         let t = tile % T;
         if (use32) {
-            // ---- v3: 4 输出/lane (r = rb*1024 + lane*4 + j), 权重字=lane 自有, warp 载入
-            // 128B 连续; mode 0 全块 acc 单 flush (§4.1 块界零溢出); mode 3 无计数器展开窗
-            // (8 乘积定块 + 尾循环, 窗界 8·32767·127<2^31 / 8·GATE·127<2^31)
+            // ---- v3: 4 outputs/lane (r = rb*1024 + lane*4 + j), weight word owned per lane, warp loads
+            // 128B contiguous; mode 0 full-block acc with single flush (§4.1 block-bound zero overflow); mode 3 counter-unrolled window
+            // (8 products per block + tail loop, window bounds 8·32767·127<2^31 / 8·GATE·127<2^31)
             let r0 = rb * 1024u + lane * 4u;
             let wcol = rb * 256u + lane;
             let s0 = 24u; let s1 = 16u; let s2 = 8u; let s3 = 0u;
@@ -557,7 +557,7 @@ fn gemm2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) li
                         }
                         blk0 = i64(acc0); blk1 = i64(acc1); blk2 = i64(acc2); blk3 = i64(acc3);
                     } else {
-                        // 无计数器展开窗: 每 8 乘积 flush (mode 3; 块长恒 512 → 主循环无尾)
+                        // Window without counter unrolling: flush every 8 products (mode 3; block length always 512 → no tail in the main loop)
                         var kk: u32 = k0;
                         loop {
                             if (kk + 8u > k1) { break; }
@@ -606,7 +606,7 @@ fn gemm2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) li
                             acc0 = 0; acc1 = 0; acc2 = 0; acc3 = 0;
                             kk = kk + 8u;
                         }
-                        // 标量尾 (K 非 8 倍数模型)
+                        // Scalar tail (models where K is not a multiple of 8)
                         loop {
                             if (kk >= k1) { break; }
                             let w = bitcast<i32>(h_wt[kk * ROWSP4 + wcol]);
@@ -639,15 +639,15 @@ fn gemm2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) li
                 if (r0 + 2u < ROWS) { let v = (f64(tot2) * stepa) * h_s[r0 + 2u]; h_out32[t * ROWS + r0 + 2u] = i32(min(max(rne_f64(v), f64(-2147483648.0)), f64(2147483647.0))); }
                 if (r0 + 3u < ROWS) { let v = (f64(tot3) * stepa) * h_s[r0 + 3u]; h_out32[t * ROWS + r0 + 3u] = i32(min(max(rne_f64(v), f64(-2147483648.0)), f64(2147483647.0))); }
             } else {
-                // mode 3 (i32 门路径)
+                // mode 3 (i32 gated path)
                 if (r0 + 0u < ROWS) { let v = (f64(tot0) * h_s[r0 + 0u]) / gainf; h_out64[t * ROWS + r0 + 0u] = i64(rne_f64(v)); }
                 if (r0 + 1u < ROWS) { let v = (f64(tot1) * h_s[r0 + 1u]) / gainf; h_out64[t * ROWS + r0 + 1u] = i64(rne_f64(v)); }
                 if (r0 + 2u < ROWS) { let v = (f64(tot2) * h_s[r0 + 2u]) / gainf; h_out64[t * ROWS + r0 + 2u] = i64(rne_f64(v)); }
                 if (r0 + 3u < ROWS) { let v = (f64(tot3) * h_s[r0 + 3u]) / gainf; h_out64[t * ROWS + r0 + 3u] = i64(rne_f64(v)); }
             }
         } else {
-            // ---- i64 路径 (mode 3 门回退专用): 1 输出/lane × 4 子块 (低寄存器, 保 lm 占用率;
-            // modes 1/2 走独立 entry gemm2i —— 寄存器分配按 entry 隔离)
+            // ---- i64 path (mode 3 gate fallback only): 1 output/lane × 4 sub-blocks (low registers, preserves lm occupancy;
+            // modes 1/2 use the separate gemm2i entry — register allocation is isolated per entry)
             for (var q = 0u; q < 4u; q++) {
                 let r = rb * 1024u + q * 256u + lane;
                 if (r < ROWS) {
@@ -687,9 +687,9 @@ fn gemm2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) li
     }
 }
 
-// ================= gemm2i: modes 1/2 (i64 fx 激活) 专用 entry —— 4 输出/lane, 乘积 i64 =================
-// 与 gemm2 分离 entry: 寄存器分配按 entry 隔离 (4-out i64 的重寄存器压力不外溢到 lm 的
-// i32 路径)。IN_I64 恒 1 (host 按 mode 选 entry), 无 amax 门/窗口。
+// ================= gemm2i: dedicated entry for modes 1/2 (i64 fx activations) — 4 outputs/lane, i64 products =================
+// Separate entry from gemm2: register allocation is isolated per entry (the heavy register pressure of 4-out i64 does not spill into the lm
+// i32 path). IN_I64 is always 1 (host picks the entry by mode); no amax gate/window.
 @compute @workgroup_size(256)
 fn gemm2i(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
     let T = h_prm[0]; let K = h_prm[1]; let ROWS = h_prm[2];
@@ -740,7 +740,7 @@ fn gemm2i(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) l
     }
 }
 
-// ================= rope: QK-norm 后输入 → CORDIC 旋转 → GQA 输出头映射
+// ================= rope: post-QK-norm input → CORDIC rotation → GQA output-head mapping
 struct RParams { T: u32, HEADS_SRC: u32, HD: u32, REP: u32, PI: i64, TWO_PI: i64, CGAIN: i64, PAD: u32 }
 @group(0) @binding(0) var<storage, read> rsrc: array<i32>;
 @group(0) @binding(1) var<storage, read_write> rout: array<i32>;
@@ -774,7 +774,7 @@ fn rope(@builtin(global_invocation_id) gid: vec3<u32>) {
     rout[obase + half + j] = i32(min(max(o1, i64(-2147483648)), i64(2147483647)));
 }
 
-// ================= scores: 每 head int64 acc → f64 公式 → mask → sc32
+// ================= scores: per-head int64 acc → f64 formula → mask → sc32
 @group(0) @binding(0) var<storage, read> sqa: array<i32>;
 @group(0) @binding(1) var<storage, read> ska: array<i32>;
 @group(0) @binding(2) var<storage, read> sqs: array<f64>;
@@ -796,10 +796,10 @@ fn scores(@builtin(global_invocation_id) gid: vec3<u32>) {
     _ = KVH;
     var acc: i64 = 0;
     let qbase = (qi * NH + hh) * HD;
-    let kbase = (ki * NH + hh) * HD;   // ka 为 rope 已重复的 NH 布局
-    // scores2 (W2 第二靶): 契约域内 i32 乘加 + 双乘积窗口 i64 flush —— 单乘积 32767²
-    // =1,073,676,289 < 2^31, 窗内 Σ≤2×32767²=2,147,352,578 < 2^31−1 (qa/ka 均为 q16
-    // 输出, 契约 |·|≤32767; HD 奇数模型走尾部 flush)。乘积路径 i64 乘 → i32 乘。
+    let kbase = (ki * NH + hh) * HD;   // ka is already in the rope-replicated NH layout
+    // scores2 (W2 target no. 2): i32 multiply-add inside the contract domain + i64 flush every two products — a single product 32767²
+    // =1,073,676,289 < 2^31; in-window Σ≤2×32767²=2,147,352,578 < 2^31−1 (qa/ka are both q16
+    // outputs, contract |·|≤32767; HD-odd models take the tail flush). Product path: i64 mul → i32 mul.
     var p32: i32 = 0;
     var nw: u32 = 0u;
     for (var d: u32 = 0u; d < HD; d++) {
@@ -816,12 +816,12 @@ fn scores(@builtin(global_invocation_id) gid: vec3<u32>) {
     ssc[idx] = i32(min(max(v, f64(-2147483648.0)), f64(2147483647.0)));
 }
 
-// ================= scores2: 16x16 tile/工作组 共享内存分块 (W2 2026-11-12) =================
-// 病灶: v1 每线程整点积 (HD=128 串行), warp 每条载入指令触 32 个不同 qa/ka 行 = 32 路
-// sector 重放。v2: 每工作组 16qi×16ki tile, 协作载入 qa/ka 到共享内存 (行距 129 words:
-// 33 mod 32 =1 → 固定 d 时 tx 0..15 bank 全异, 零冲突), 点积读共享零重放 + 4 路 ILP
-// 分块和 (chunk i64; acc 界 32767²·128=1.37e14 < 2^63 → 树序与串行序值域内逐位同,
-// 与 gemm2 同类边界)。HD==128 硬契约 (host 侧守卫, 否则回退 v1)。
+// ================= scores2: 16x16 per-workgroup tile in shared memory (W2 2026-11-12) =================
+// Problem: v1 computes the full dot product per thread (HD=128 serial); each warp load instruction touches 32 different qa/ka rows = 32-way
+// sector replay. v2: one 16qi×16ki tile per workgroup, cooperatively loads qa/ka into shared memory (row pitch 129 words:
+// 33 mod 32 =1 → for a fixed d the tx 0..15 banks are all distinct, zero conflicts); dot product reads shared memory with zero replay + 4-way ILP
+// chunked sums (chunk i64; acc bound 32767²·128=1.37e14 < 2^63 → tree order and serial order are bitwise identical within the value range,
+// same class of bound as gemm2). HD==128 is a hard contract (host-side guard; otherwise fall back to v1).
 var<workgroup> sq_sh: array<i32, 2064>;   // 16 × 129
 var<workgroup> sk_sh: array<i32, 2064>;
 
@@ -843,7 +843,7 @@ fn scores2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) 
         let kblk = tt % QB;
         let qi0 = qblk * 16u;
         let ki0 = kblk * 16u;
-        // 协作载入: 每线程 2×8 连续元素 (qa/ka 各一), 行内 8×16 线程 = 128 ✓
+        // Cooperative load: 2x8 contiguous elements per thread (one each of qa/ka); 8x16 threads per row = 128 ✓
         let lr = tx;
         let lo = ty * 8u;
         let qbase = ((qi0 + lr) * NH + hh) * HD;
@@ -874,11 +874,11 @@ fn scores2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) 
             ssc[(qi * NH + hh) * T + ki] = i32(min(max(v, f64(-2147483648.0)), f64(2147483647.0)));
         }
         tile = tile + D;
-        workgroupBarrier();   // 下一 tile 共享覆写前的必要同步
+        workgroupBarrier();   // necessary sync before the next tile overwrites shared memory
     }
 }
 
-// ================= softmax: 每行 (qi,hh) 整数 softmax (Q=12 输出 fx)
+// ================= softmax: per-row (qi,hh) integer softmax (Q=12, fx output)
 @group(0) @binding(0) var<storage, read> sin32: array<i32>;
 @group(0) @binding(1) var<storage, read_write> sprobs: array<i64>;
 @group(0) @binding(2) var<storage, read> sxprm: array<u32>;   // [T, NH, LOG2E_lo, LOG2E_hi]
@@ -911,13 +911,13 @@ fn softmax(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 }
 
-// ================= norm2 / softmax2 / q16amax2: 工作组并行版 (W2 第二靶, 2026-11-12) =================
-// 病灶: v1 每线程串行整行 (norm 1024 元素 i64 乘除链 / softmax 384 次 exp2 链+rne_div /
-// q16amax 1024 次串行 max) —— 延迟瓶颈非带宽。v2 = 每工作组分摊一行 (256 lane 跨步) +
-// workgroup 树归约; 串行深度 ÷~百。
-// 位精确依据: max/atomicMax 结合律与序无关 (零边界); ss/Σev 的 i64 加法树序与 v1 串行序
-// 在真实值域内无 wrap (Σev≤2^38.3; ss 规范 §6 注记 wrap 语义「实践界内不触」) —— 与
-// gemm2 同类的已文档化边界, 越界 wrap 语义按规范原文 (不触) 处理。
+// ================= norm2 / softmax2 / q16amax2: workgroup-parallel versions (W2 target no. 2, 2026-11-12) =================
+// Problem: v1 walks each row serially per thread (norm: 1024-element i64 mul/div chain / softmax: 384 exp2 calls chained with rne_div /
+// q16amax: 1024 serial maxes) — a latency bottleneck, not bandwidth. v2 = one row per workgroup (256-lane stride) +
+// workgroup tree reduction; serial depth cut ~100x.
+// Bit-exact basis: max/atomicMax are order-independent under associativity (zero boundary); the i64 addition tree order of ss/Σev vs the v1 serial order
+// has no wrap within the real value range (Σev≤2^38.3; spec §6 notes ss's wrap semantics as "not reached in practice") — same class of
+// documented boundary as gemm2; out-of-range wrap semantics are handled per the spec text (not reached).
 var<workgroup> n2red: array<i64, 256>;
 @compute @workgroup_size(256)
 fn norm2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
@@ -963,7 +963,7 @@ fn softmax2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id)
     if (row >= T * NH) { return; }
     let base = row * T;
     let LOG2E = slog2e[0];
-    // pass A: max (i32 比较; 序无关零边界)
+    // pass A: max (i32 compare; order-independent, zero boundary)
     var m: i32 = -2147483648;
     for (var j = lid.x; j < T; j += 256u) {
         let v = sin32[base + j];
@@ -980,7 +980,7 @@ fn softmax2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id)
     }
     let mx = i64(s2m[0]);
     workgroupBarrier();
-    // pass B: 每 lane 1-2 个 exp2 (串行深度 ÷128) + Σev 部分和
+    // pass B: 1-2 exp2 per lane (serial depth ÷128) + partial Σev sums
     var s: i64 = 0;
     for (var j = lid.x; j < T; j += 256u) {
         let d = i64(sin32[base + j]) - mx;
@@ -1002,7 +1002,7 @@ fn softmax2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id)
     if (lid.x == 0u) { s2s[0] = max(s2s[0], i64(1)); }
     workgroupBarrier();
     let den = s2s[0];
-    // pass C: 归一化 (每 lane 1-2 个 rne_div)
+    // pass C: normalization (1-2 rne_div per lane)
     for (var j = lid.x; j < T; j += 256u) {
         sprobs[base + j] = rne_div(sprobs[base + j] << 12u, den);
     }
@@ -1032,7 +1032,7 @@ fn q16amax2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id)
     if (lid.x == 0u) { atomicMax(&qamax, bitcast<u32>(q2red[0])); }
 }
 
-// ================= wsum: T = Σ probs·v16 (int64 精确; GQA 头映射)
+// ================= wsum: T = Σ probs·v16 (exact int64; GQA head mapping)
 @group(0) @binding(0) var<storage, read> wprobs: array<i64>;
 @group(0) @binding(1) var<storage, read> wv16: array<i32>;
 @group(0) @binding(2) var<storage, read_write> wout: array<i64>;
@@ -1058,15 +1058,15 @@ fn wsum(@builtin(global_invocation_id) gid: vec3<u32>) {
     wout[idx] = acc;
 }
 
-// ================= wsum2: W2 小件 (2026-11-13) —— i32 契约域乘加 + 窗口 flush + 4 路 ILP =================
-// 病灶 (v1): 每线程整 T 串行 i64 mul-add —— i64 乘法 GPU 仿真 (多 i32 操作) 是吞吐
-// 瓶颈, 依赖链 ILP=0, 逐乘积 pv!=0 分支行间发散 (同 m3 计数器病)。
-// v2 (同 gemm2 m0/scores2 值域纪律): 乘加进 i32 契约域 —— probs=softmax fx 输出
-// |p|≤GAIN=4096, |v16|≤32767 → 单乘积 ≤ 4096·32767 = 1.34e8 < 2^31; 8 乘积窗
-// Σ|·| ≤ 8·4096·32767 = 1,073,725,776 < 2^31−1 (2× 余量), 窗尾 flush 进 i64 链
-// (总 acc ≤ 4096·32767·384 = 5.2e10 ≪ 2^63, manifest wsum acc_bound 同式; 全程
-// 无 wrap → 整数精确任意分组位不变 = 与 v1 逐位同)。4 路 ILP (ki 交织) 藏延迟;
-// 零值乘法本身精确零 → 去分支零语义差。
+// ================= wsum2: W2 small item (2026-11-13) — i32 contract-domain multiply-add + windowed flush + 4-way ILP =================
+// Problem (v1): per-thread serial i64 mul-add over the whole T — GPU-emulated i64 multiplication (multiple i32 ops) is the throughput
+// bottleneck, the dependency chain has ILP=0, and the per-product pv!=0 branches diverge across rows (same ailment as the m3 counter).
+// v2 (same value-range discipline as gemm2 m0/scores2): multiply-add moves into the i32 contract domain — probs are the softmax fx output
+// with |p|≤GAIN=4096 and |v16|≤32767 → a single product ≤ 4096·32767 = 1.34e8 < 2^31; an 8-product window
+// gives Σ|·| ≤ 8·4096·32767 = 1,073,725,776 < 2^31−1 (2x headroom), flushed into the i64 chain at window end
+// (total acc ≤ 4096·32767·384 = 5.2e10 ≪ 2^63; the manifest's wsum acc_bound uses the same formula; no
+// wrap anywhere → integer-exact for any grouping, bit-identical = bitwise same as v1). 4-way ILP (ki interleaving) hides latency;
+// zero products are exactly zero anyway → removing the branch has zero semantic difference.
 @group(0) @binding(0) var<storage, read> w2probs: array<i64>;
 @group(0) @binding(1) var<storage, read> w2v16: array<i32>;
 @group(0) @binding(2) var<storage, read_write> w2out: array<i64>;
@@ -1159,7 +1159,7 @@ fn embed(@builtin(global_invocation_id) gid: vec3<u32>) {
     ex[idx] = i64(rne_f64(v));
 }
 
-// ================= addres: 残差加 x[i] += d[i] (i64)
+// ================= addres: residual add x[i] += d[i] (i64)
 @group(0) @binding(0) var<storage, read> ax: array<i64>;
 @group(0) @binding(1) var<storage, read> ad: array<i64>;
 @group(0) @binding(2) var<storage, read_write> aout: array<i64>;
@@ -1232,14 +1232,14 @@ fn main() {
     let vocab = man["config"]["vocab"].as_u64().unwrap() as usize;
     let inter = man["config"]["inter"].as_u64().unwrap() as usize;
     let n = man["n_tokens"].as_u64().unwrap() as usize;
-    // D8_M1: 主口径 M=1 单 token (ids 首令牌截断; 期望 logits 只读前 n 行)
+    // D8_M1: primary mode M=1 single token (ids truncated to the first token; expected logits only read the first n rows)
     let m1 = std::env::var("D8_M1").is_ok();
     let n = if m1 { 1usize } else { n };
     let timed = std::env::var("D8_TIMED").is_ok();
     let qdim = nh * hd;
     let kvdim = kvh * hd;
 
-    // ---- 侧载: 期望包全部张量 + gains + ids
+    // ---- side-load: all expected-pack tensors + gains + ids
     let index = man["weights"]["index"].as_object().unwrap();
     let mut gains_host: HashMap<String, Vec<u8>> = HashMap::new();
     for (name, ent) in index {
@@ -1267,7 +1267,7 @@ fn main() {
         .map(|v| v.as_str().unwrap().to_string())
         .collect();
 
-    // ---- 常量
+    // ---- constants
     let freqs: Vec<i64> = man["freqs_q"]
         .as_array()
         .unwrap()
@@ -1292,7 +1292,7 @@ fn main() {
             .unwrap(),
     ));
 
-    // ---- 设备
+    // ---- device
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
@@ -1303,7 +1303,7 @@ fn main() {
     let feats = adapter.features();
     assert!(
         feats.contains(wgpu::Features::SHADER_F64 | wgpu::Features::SHADER_INT64),
-        "fail-closed: 缺 SHADER_F64/SHADER_INT64"
+        "fail-closed: SHADER_F64/SHADER_INT64 missing"
     );
     let al = adapter.limits();
     let limits = wgpu::Limits {
@@ -1342,14 +1342,14 @@ fn main() {
     for e in ["norm", "norm2", "q16amax", "q16amax2", "q16quant", "gemm", "gemm2", "gemm2i", "rope", "scores", "scores2", "softmax", "softmax2", "wsum", "wsum2", "silumul", "embed", "addres"] {
         pipelines.insert(e, mk_pipe(&device, &module, e));
     }
-    // P1_PROFILE 按 mode 拆分 gemm2/gemm2i 剖析名（同一 entry 多键注册；仅剖析口径，语义零变化）
+    // P1_PROFILE splits gemm2/gemm2i profiling names by mode (multiple keys registered per entry; profiling-only, zero semantic change)
     for m in 0..4u32 {
         let key: &'static str = Box::leak(format!("gemm2_m{m}").into_boxed_str());
         pipelines.insert(key, mk_pipe(&device, &module, "gemm2"));
         let key2: &'static str = Box::leak(format!("gemm2i_m{m}").into_boxed_str());
         pipelines.insert(key2, mk_pipe(&device, &module, "gemm2i"));
     }
-    // m0 深挖取证键: 按 site 形状 (q=nh·hd / k·v=kvh·hd / gate·up=inter) 注册
+    // m0 deep-dive forensics keys: registered by site shape (q=nh·hd / k·v=kvh·hd / gate·up=inter)
     for r in [nh * hd, kvh * hd, inter] {
         let key: &'static str = Box::leak(format!("gemm2_m0_r{r}").into_boxed_str());
         pipelines.insert(key, mk_pipe(&device, &module, "gemm2"));
@@ -1403,17 +1403,17 @@ fn main() {
     }
     let _ = &dev;
 
-    // ---- P1_PROFILE: 每 dispatch 设备钟计时 (compute-pass 级时间戳; 每 dispatch=单 pass)。
-    // 只进相对占比 (优化优先级), 绝对值受时钟态影响 —— 与 CUDA 侧 P3_PROFILE 同口径。
+    // ---- P1_PROFILE: per-dispatch device-clock timing (compute-pass-level timestamps; each dispatch = one pass).
+    // Only for relative shares (optimization priority); absolute values depend on clock state — same convention as the CUDA-side P3_PROFILE.
     struct Prof {
         qs: wgpu::QuerySet,
         counter: std::cell::Cell<u32>,
         names: std::cell::RefCell<Vec<&'static str>>,
     }
-    const PROF_SLOTS: u32 = 2048; // 1024 对; 单遍 513 dispatch（512 槽会静默吞掉最后的 lm gemm2_m3）
+    const PROF_SLOTS: u32 = 2048; // 1024 pairs; 513 dispatches in one pass (512 slots would silently swallow the final lm gemm2_m3)
     let profiling = profiling_env;
-    // QuerySet 需要 TIMESTAMP_QUERY 特性 (仅 profiling 时请求) —— 非 profiling 时为 None,
-    // 保证无剖析路径与历史行为逐字节一致
+    // The QuerySet needs the TIMESTAMP_QUERY feature (requested only when profiling) — None otherwise,
+    // guaranteeing the non-profiling path stays byte-identical to historical behavior
     let prof = if profiling_env {
         Some(Prof {
             qs: gpu.device.create_query_set(&wgpu::QuerySetDescriptor {
@@ -1541,7 +1541,7 @@ fn main() {
     let trace = std::env::var("P1_TRACE").is_ok();
     let dbg_layer_now: std::cell::Cell<u32> = std::cell::Cell::new(u32::MAX);
 
-    // ---- 上传常量与包
+    // ---- upload constants and packs
     let freqs_b = storage_buf(&device, &freqs.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::empty());
     let chain_b = storage_buf(&device, &chain.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::empty());
     let atan_b = storage_buf(&device, &atan.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::empty());
@@ -1549,12 +1549,12 @@ fn main() {
     let emb_sb = storage_buf(&device, &s_bytes, wgpu::BufferUsages::empty());
     let idsb = storage_buf(&device, &ids_i32_bytes, wgpu::BufferUsages::empty());
 
-    // 每层张量 buffers (w8 i32 展宽 + s f64 + gains i64)
-    // fastgemm: 改建 k-major 4x i8 打包转置布局 (gemm2 用, 字节量 = i32 展宽的 1/4);
-    // 两布局互斥上传, v1/v2 kernel 各自可跑 (P1_GEMM2=0 回退 v1 基线)
+    // Per-layer tensor buffers (w8 i32-widened + s f64 + gains i64)
+    // fastgemm: rebuilt as a k-major 4x i8 packed transposed layout (used by gemm2; 1/4 the bytes of the i32-widened layout);
+    // the two layouts are uploaded exclusively, so either the v1 or v2 kernel can run (P1_GEMM2=0 falls back to the v1 baseline)
     let fastgemm = std::env::var("P1_GEMM2").map(|v| v != "0").unwrap_or(true);
-    // m0 4-t 批处理开关 (默认 OFF —— 实测比 v0 慢 ~1.4×: 16 acc 寄存器压占用率,
-    // 权重 LSU 摊销不抵; 排雷记录保留代码, P1_M0T4=1 复测用)
+    // m0 4-t batching switch (default OFF — measured ~1.4x slower than v0: the 16 acc registers hurt occupancy and the
+    // weight-LSU amortization does not pay for it; kept as a landmine note, retest with P1_M0T4=1)
     let m0t4 = std::env::var("P1_M0T4").map(|v| v != "0").unwrap_or(false);
     let mut tb_w8: HashMap<String, wgpu::Buffer> = HashMap::new();
     let mut tb_wt: HashMap<String, wgpu::Buffer> = HashMap::new();
@@ -1571,11 +1571,11 @@ fn main() {
         let wb = read(&dir.join(format!("expected/pack/{sani}.w8.bin")));
         let sb = read(&dir.join(format!("expected/pack/{sani}.s.bin")));
         if fastgemm {
-            // k-major 打包: word[k*ROWSP4 + (r>>2)], byte j = row 4q+j 的 int8 (LE)
+            // k-major packing: word[k*ROWSP4 + (r>>2)], byte j = the int8 of row 4q+j (LE)
             let shp = index.get(name).unwrap()["shape"].as_array().unwrap().clone();
             let rows = shp[0].as_u64().unwrap() as usize;
             let kk = shp[1].as_u64().unwrap() as usize;
-            assert_eq!(wb.len(), rows * kk, "pack w8 尺寸与 manifest shape 不符: {name}");
+            assert_eq!(wb.len(), rows * kk, "pack w8 size mismatch vs manifest shape: {name}");
             let r4 = rows.div_ceil(4);
             let mut wt = vec![0u32; kk * r4];
             for ki in 0..kk {
@@ -1608,14 +1608,14 @@ fn main() {
     }
     println!("tensors uploaded: {tcount}");
 
-    // 工作区 buffers (全部可读回)
-    // x0 host 侧位精确复刻 embed kernel (8B embed i32 展宽 2.49GB > 2GB binding 上限 →
-    // host 计算: x = rne(f64(w8[i8]) * s[row]) * gain, 乘序与 kernel 一致; rne=half-to-even)
+    // Workspace buffers (all read back)
+    // x0 replicates the embed kernel bit-exactly on the host (8B embed i32-widened is 2.49GB > the 2GB binding limit →
+    // host computes: x = rne(f64(w8[i8]) * s[row]) * gain, multiply order identical to the kernel; rne=half-to-even)
     let w8_i8: Vec<i8> = w8_i8.iter().map(|&b| b as i8).collect();
     let s_emb: Vec<f64> = s_bytes.chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect();
     let gain_emb = 4096.0f64;
     let mut x0_bytes = Vec::with_capacity(n * h_dim * 8);
-    // p0-8b embed = 逐张量量化 (CLAUDE.md 口径): s.bin 单标量; 0.6B 逐行时为 per-row 表
+    // p0-8b embed = per-tensor quantization (CLAUDE.md convention): s.bin is a single scalar; the 0.6B per-row case uses a per-row table
     for t in 0..n {
         let row = ids[t] as usize;
         let s_row = if s_emb.len() == 1 { s_emb[0] } else { s_emb[row] };
@@ -1633,8 +1633,8 @@ fn main() {
     let mut x2_b = empty_buf(&device, (n * h_dim * 8) as u64, wgpu::BufferUsages::empty());
     let h_b = empty_buf(&device, (n * h_dim * 4) as u64, wgpu::BufferUsages::empty());
     let a_b = empty_buf(&device, (n * h_dim * 4) as u64, wgpu::BufferUsages::empty());
-    let step_b = empty_buf(&device, 8, wgpu::BufferUsages::empty());      // q16 输出 step 标量
-    let amax_b = empty_buf(&device, 4, wgpu::BufferUsages::empty());      // atomicMax 工作区
+    let step_b = empty_buf(&device, 8, wgpu::BufferUsages::empty());      // q16 output step scalar
+    let amax_b = empty_buf(&device, 4, wgpu::BufferUsages::empty());      // atomicMax workspace
     let q_raw_b = empty_buf(&device, (n * qdim * 4) as u64, wgpu::BufferUsages::empty());
     let k_raw_b = empty_buf(&device, (n * kvdim * 4) as u64, wgpu::BufferUsages::empty());
     let v_b = empty_buf(&device, (n * kvdim * 4) as u64, wgpu::BufferUsages::empty());
@@ -1666,15 +1666,15 @@ fn main() {
     {
         let eprm_b = storage_buf(&device, &u32p(&[h_dim as u32, n as u32, 0, 0]), wgpu::BufferUsages::empty());
         let egain_b = storage_buf(&device, &4096f64.to_le_bytes(), wgpu::BufferUsages::empty());
-        // embed kernel 不跑 (x0 已 host 侧位精确填充; 8B embed 展宽超 binding 上限)
+        // embed kernel not run (x0 is already filled bit-exactly on the host; 8B embed widening exceeds the binding limit)
     }
     let x_bytes = readback(&device, &queue, &x_b, (n * h_dim * 8) as u64);
     println!("L0 x_in {}", sha16(&x_bytes));
     if trace {
-        assert_eq!(sha16(&x_bytes), "127da75c5951a3ec", "x_in 与 oracle 不符");
+        assert_eq!(sha16(&x_bytes), "127da75c5951a3ec", "x_in mismatch vs oracle");
     }
 
-    // ---- 每层阶段封装
+    // ---- per-layer stage closures
     let q16 = |input: &wgpu::Buffer, nelem: usize, trows: usize, k: usize, out: &wgpu::Buffer, step: &wgpu::Buffer| {
         let p1 = storage_buf(&device, &u32p(&[trows as u32, k as u32]), wgpu::BufferUsages::empty());
         queue.write_buffer(&amax_b, 0, &0u32.to_le_bytes());
@@ -1687,29 +1687,29 @@ fn main() {
                 gsc0: &wgpu::Buffer, gsc1: &wgpu::Buffer, gsc2: &wgpu::Buffer| {
         let sb = tb_s.get(wname).unwrap();
         if fastgemm {
-            // gemm2 v3: tile=rb*T+t (rb-major/t-minor), RB=ceil(ROWS/1024) (4 输出/lane),
-            // grid-stride 上限 65535 workgroups
+            // gemm2 v3: tile=rb*T+t (rb-major/t-minor), RB=ceil(ROWS/1024) (4 outputs/lane),
+            // grid-stride capped at 65535 workgroups
             let rb = rows.div_ceil(1024);
             let d = ((trows * rb) as u32).min(65535);
             let rowsp4 = rows.div_ceil(4) as u32;
             let win: u32 = if mode == 0 { 512 } else { 8 };
-            let gate: u32 = 2113664; // floor(2^31/(8*127)): mode 3 amax 门界 (域内窗口/域外 i64, 并集=全域)
-            let f4t: u32 = if mode == 0 && m0t4 { 1 } else { 0 }; // m0 4-t 批处理旗标 (P1_M0T4=0 回退旧路径)
+            let gate: u32 = 2113664; // floor(2^31/(8*127)): mode 3 amax gate bound (in-domain window / out-of-domain i64, union = full domain)
+            let f4t: u32 = if mode == 0 && m0t4 { 1 } else { 0 }; // m0 4-t batching flag (P1_M0T4=0 falls back to the old path)
             let wt = tb_wt.get(wname).unwrap();
             let prm = storage_buf(&device, &u32p(&[trows as u32, k as u32, rows as u32, mode, in_i64, d, rb as u32, rowsp4, win, gate, f4t]), wgpu::BufferUsages::empty());
-            // 剖析名按 mode 拆；IN_I64=1 (modes 1/2) 走 gemm2i entry（寄存器分配隔离）
+            // Profiling names split by mode; IN_I64=1 (modes 1/2) uses the gemm2i entry (register allocation isolation)
             let ename: &'static str = if in_i64 == 1 {
                 if profiling { Box::leak(format!("gemm2i_m{mode}").into_boxed_str()) } else { "gemm2i" }
             } else if profiling {
-                // mode 0 按 site 形状拆剖析键 (rows 2048=q / 1024=k·v·gate·up —— m0 深挖取证:
-                // 同 mode 不同 rows/调用的耗时分布决定 staging 设计靶点; 仅剖析口径零语义变化)
+                // mode 0 splits profiling keys by site shape (rows 2048=q / 1024=k·v·gate·up — m0 deep-dive forensics:
+                // the timing distribution across rows/calls within the same mode decides the staging design targets; profiling-only, zero semantic change)
                 if mode == 0 {
                     Box::leak(format!("gemm2_m0_r{rows}").into_boxed_str())
                 } else {
                     Box::leak(format!("gemm2_m{mode}").into_boxed_str())
                 }
             } else { "gemm2" };
-            // gemm2i 死绑定被 naga 剪除 → 引用绑定索引={1,2,4,6,8,9,10}, 用 dispatch2 显式映射
+            // gemm2i's dead bindings are pruned by naga → referenced binding indices={1,2,4,6,8,9,10}; map them explicitly with dispatch2
             if in_i64 == 1 {
                 dispatch2(&gpu, ename, &[(0, vec![(1u32, in64), (2u32, wt), (4u32, sb), (6u32, out64), (8u32, &prm), (9u32, gsc0), (10u32, gsc1)])], d as usize * 256, 256);
             } else {
@@ -1729,14 +1729,14 @@ fn main() {
     let sqrt_hd_b = storage_buf(&device, &sqrt_hd.to_le_bytes(), wgpu::BufferUsages::empty());
     let log2e_b = storage_buf(&device, &log2e.to_le_bytes(), wgpu::BufferUsages::empty());
 
-    // ---- 28 层循环
+    // ---- 28-layer loop
     let t0 = std::time::Instant::now();
     let mut tape: Vec<String> = Vec::new();
     for li in 0..layers {
         let pfx = format!("model.layers.{li}.");
 dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
         let tag = if li == 0 { "L0" } else if li == 10 { "L10" } else { "L?" };
-        // 1. input_layernorm (x i64 → h i32, gain 共享)
+        // 1. input_layernorm (x i64 → h i32, shared gain)
         {
             let prm = storage_buf(&device, &u32p(&[n as u32, h_dim as u32, 1, 1]), wgpu::BufferUsages::empty());
             let gb = gain_bufs.get(&(pfx.clone() + "input_layernorm.weight")).unwrap();
@@ -1749,7 +1749,7 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
                 assert_eq!(sha16(&hb), "2098dc4e225f0cc9", "h_fx");
             }
         }
-        // 2. q16(h) → a + step (全张量 amax 语义)
+        // 2. q16(h) → a + step (whole-tensor amax semantics)
         q16(&h_b, n * h_dim, n, h_dim, &a_b, &step_b);
         // 3. q/k/v gemm (mode 0)
         for (wname, outb, rows) in [
@@ -1818,7 +1818,7 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
             let vb = readback(&device, &queue, &v_b, (n * kvdim * 4) as u64);
             println!("{tag} v_fx {}", sha16(&vb));
         }
-        // 4. QK-Norm (i32 输入, 单头共享 gain, 逐头行)
+        // 4. QK-Norm (i32 input, single-head shared gain, per-head rows)
         for (wname, inb, rows, outb) in [
             (pfx.clone() + "self_attn.q_norm.weight", &q_raw_b, n * nh, &qn_b),
             (pfx.clone() + "self_attn.k_norm.weight", &k_raw_b, n * kvh, &kn_b),
@@ -1827,7 +1827,7 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
             let gb = gain_bufs.get(&wname).unwrap();
             if fastgemm { dispatch(&gpu, "norm2", &[inb, inb, gb, outb, &prm], rows * 256, 256, 0); } else { dispatch(&gpu, "norm", &[inb, inb, gb, outb, &prm], rows, 64, 0); }
         }
-        // 5. rope (q: REP=1; k: REP=rep → NH 布局)
+        // 5. rope (q: REP=1; k: REP=rep → NH layout)
         {
             let cst = storage_buf(&device, &[pi, two_pi, cgain].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::empty());
             let prmq = storage_buf(&device, &u32p(&[n as u32, nh as u32, hd as u32, 1]), wgpu::BufferUsages::empty());
@@ -1845,14 +1845,14 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
                 if li == 0 { assert_eq!(sha16(&rb), exp, "{nm}"); }
             }
         }
-        // 6. q16(q_fx/k_fx/v) → qa/ka/va + qs/ks/vs 标量
+        // 6. q16(q_fx/k_fx/v) → qa/ka/va + qs/ks/vs scalars
         q16(&q_fx_b, n * qdim, n, qdim, &qa_b, &qs_b);
         q16(&k_fx_b, n * qdim, n, qdim, &ka_b, &ks_b);
         q16(&v_b, n * kvdim, n, kvdim, &va_b, &vs_b);
         if trace && (li == 0 || li == 10) {
             std::fs::write("p1_qa_gpu.bin", &readback(&device, &queue, &qa_b, (n * qdim * 4) as u64)).unwrap();
             for (nm, b, sz, exp) in [
-                ("q16m", &qa_b, n * qdim * 4, "e020563a5286fcd6"),   // i32 字节粒度哈希 (oracle 探针同口径)
+                ("q16m", &qa_b, n * qdim * 4, "e020563a5286fcd6"),   // i32 byte-granularity hash (same convention as the oracle probes)
                 ("k16m", &ka_b, n * qdim * 4, "bca08d94eb4dc7d2"),
             ] {
                 let rb = readback(&device, &queue, b, sz as u64);
@@ -1864,7 +1864,7 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
         {
             let scst = storage_buf(&device, &[sqrt_hd, 4096.0f64].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::empty());
             if fastgemm && hd == 128 {
-                // scores2: 16x16 tile/workgroup, 共享内存 staging (pad 防 bank 冲突) + 4 路 ILP 分块和; HD==128 硬契约
+                // scores2: 16x16 tile/workgroup, shared-memory staging (padded to avoid bank conflicts) + 4-way ILP chunked sums; HD==128 hard contract
                 let qb = n.div_ceil(16);
                 let ntile = nh * qb * qb;
                 let d = (ntile as u32).min(65535);
@@ -1875,7 +1875,7 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
                 dispatch(&gpu, "scores", &[&qa_b, &ka_b, &qs_b, &ks_b, &sc_b, &prm, &scst], n * nh * n, 256, 0);
             }
         }
-        // 8. softmax (group0 参数+log2e; group1 chain+atan)
+        // 8. softmax (group0 params+log2e; group1 chain+atan)
         {
             let prm = storage_buf(&device, &u32p(&[n as u32, nh as u32]), wgpu::BufferUsages::empty());
             if fastgemm { dispatch2(&gpu, "softmax2", &[(0, vec![(0u32, &sc_b), (1u32, &probs_b), (2u32, &prm), (3u32, &log2e_b)]), (1, vec![(0u32, &chain_b)])], n * nh * 256, 256); } else { dispatch2(&gpu, "softmax", &[(0, vec![(0u32, &sc_b), (1u32, &probs_b), (2u32, &prm), (3u32, &log2e_b)]), (1, vec![(0u32, &chain_b)])], n * nh, 64); }
@@ -1892,7 +1892,7 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
             println!("{tag} probs_q0h0 {}", sha16(&pr));
             if li == 0 { assert_eq!(sha16(&pr), "d14dd99905bc1986", "probs_q0h0"); }
         }
-        // 9. wsum → attn_T (i64) —— wsum2 (4 路 ILP 分块+无分支) 默认走, P1_WSUM2=0 回退 v1 基线
+        // 9. wsum → attn_T (i64) — wsum2 (4-way ILP chunked, branchless) is the default; P1_WSUM2=0 falls back to the v1 baseline
         {
             let prm = storage_buf(&device, &u32p(&[n as u32, nh as u32, kvh as u32, hd as u32]), wgpu::BufferUsages::empty());
             let fastwsum = std::env::var("P1_WSUM2").map(|v| v != "0").unwrap_or(true);
@@ -1907,7 +1907,7 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
             println!("{tag} attn_t {}", sha16(&ab));
             if li == 0 { assert_eq!(sha16(&ab), "61bb80fd9f73b3b6", "attn_t"); }
         }
-        // 10. o_proj gemm (mode 1, i64 输入) → 残差加
+        // 10. o_proj gemm (mode 1, i64 input) → residual add
         gemm(&v_b, &attn_b, n, qdim, h_dim, 1, 1, &(pfx.clone() + "self_attn.o_proj.weight"), &dummy_b, &o_out_b, &vs_b, &gain_f_b, &zero_f_b);
         {
             let prm = storage_buf(&device, &u32p(&[(n * h_dim) as u32]), wgpu::BufferUsages::empty());
@@ -1929,7 +1929,7 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
             println!("{tag} x_attn {}", sha16(&xb));
             if li == 0 { assert_eq!(sha16(&xb), "37ecaf603b2810f9", "x_attn"); }
         }
-        // 11. post_attention_layernorm → gate/up gemm → silu·up → down → 残差加
+        // 11. post_attention_layernorm → gate/up gemm → silu·up → down → residual add
         {
             let prm = storage_buf(&device, &u32p(&[n as u32, h_dim as u32, 1, 1]), wgpu::BufferUsages::empty());
             let gb = gain_bufs.get(&(pfx.clone() + "post_attention_layernorm.weight")).unwrap();
@@ -1978,8 +1978,8 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
     device.poll(wgpu::Maintain::Wait);
     let secs = t0.elapsed().as_secs_f64();
 
-    // ---- final norm + lm_head (mode 3: 输入 h_fx i32 不量化, S·s/GAIN → int64)
-    // lm 权重名 fail-closed 解析 (CLAUDE.md V24 教训): untied 必须 lm_head.weight
+    // ---- final norm + lm_head (mode 3: input h_fx i32 is not quantized, S·s/GAIN → int64)
+    // lm weight name resolved fail-closed (CLAUDE.md V24 lesson): untied must be lm_head.weight
     let lm_wname = if man["tied"].as_bool().unwrap_or(false) {
         "model.embed_tokens.weight"
     } else {
@@ -1989,14 +1989,14 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
         let prm = storage_buf(&device, &u32p(&[n as u32, h_dim as u32, 1, 1]), wgpu::BufferUsages::empty());
         let gb = gain_bufs.get("model.norm.weight").unwrap();
         if fastgemm { dispatch(&gpu, "norm2", &[&x_b, &x_b, gb, &h_b, &prm], n * 256, 256, 0); } else { dispatch(&gpu, "norm", &[&x_b, &x_b, gb, &h_b, &prm], n, 64, 0); }
-        q16(&h_b, n * h_dim, n, h_dim, &a_b, &step_b); // 占位 (lm 不消费 step; 保持管线形状一致)
+        q16(&h_b, n * h_dim, n, h_dim, &a_b, &step_b); // placeholder (lm does not consume step; keeps the pipeline shape consistent)
         gemm(&h_b, &h_b, n, h_dim, vocab, 3, 0, lm_wname, &dummy_b, &logits_b, &zero_f_b, &gain_f_b, &zero_f_b);
     }
     let lg = readback(&device, &queue, &logits_b, (n * vocab * 8) as u64);
     let exp_full = read(&dir.join("expected/logits.bin"));
     let exp_logits = exp_full[..(n * vocab * 8)].to_vec();
 
-    // ---- P1_PROFILE 报表 (全部提交已被 readback 同步; 相对占比口径)
+    // ---- P1_PROFILE report (all submissions already synced by readbacks; relative-share convention)
     if profiling {
         let used = prof.as_ref().map(|p| p.counter.get()).unwrap_or(0);
         if used > 0 {
@@ -2023,8 +2023,8 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
             });
             let _ = device.poll(wgpu::Maintain::Wait);
             rch.recv().unwrap().expect("map");
-            // wgpu 0.20 回传 ns/tick (Vulkan timestampPeriod=1.0; 修正案口径: ms = ticks×1e-6。
-            // sanity: 修正后 gemm ~632ms/遍、kernel_sum < 1s 墙钟即对)
+            // wgpu 0.20 returns ns/tick (Vulkan timestampPeriod=1.0; amendment convention: ms = ticks×1e-6.
+            // sanity: after the correction, gemm ~632ms/pass and kernel_sum < 1s wall clock line up)
             let period = queue.get_timestamp_period() as f64 * 1e-6; // ns → ms/tick
             let data: Vec<u64> = sl
                 .get_mapped_range()
@@ -2045,7 +2045,7 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
             }
             let mut rows: Vec<_> = acc.into_iter().map(|(k, (t, c))| (k, t, c)).collect();
             rows.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
-            println!("P1 profile (device event clock, 1 pass, {used} 时间戳):");
+            println!("P1 profile (device event clock, 1 pass, {used} timestamps):");
             for (k, t, c) in &rows {
                 println!("  {k:<10} {t:>8.2} ms  {c:>4} calls  {:>5.1}%", 100.0 * t / ksum);
             }
@@ -2055,20 +2055,20 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
     println!("elapsed {secs:.3}s");
     let tokps = if m1 { 1.0 / secs } else { n as f64 / secs };
     println!("D8-PASS-SECS {secs:.3} tok/s {tokps:.2} (mode={})", if m1 { "M1" } else { "WIN384" });
-    // 模式感知校验 (2026-11-13 执行修正):
-    // - timed 模式 tape 不回读 (设计如此), 比对交由 D8_VALIDATE=1 的 384 全量遍负责;
-    // - M1 模式 logits 无逐位期望——激活 q16amax2 步长全张量耦合 (KV1 结论: 定标耦合因果),
-    //   单 token 前向 ≠ 384 fixture 首行, 故 M1 = 计时-only; 位精确门全在 384 遍。
+    // Mode-aware validation (2026-11-13 execution correction):
+    // - in timed mode the tape is not read back (by design); comparison is delegated to the full 384 pass with D8_VALIDATE=1;
+    // - M1 mode logits have no bitwise expectation — the activation q16amax2 step couples across the whole tensor (KV1 finding: scale coupling is causal),
+    //   so a single-token forward ≠ the first row of the 384 fixture; hence M1 = timing-only; all bit-exact gates live in the 384 pass.
     if timed {
-        println!("tape: skipped (D8_TIMED 计时遍, 校验在 D8_VALIDATE=1 384 全量遍)");
+        println!("tape: skipped (D8_TIMED timed pass; validation happens in the D8_VALIDATE=1 full 384 pass)");
     } else {
-        println!("tape {}/{} 层逐位: {}", tape.iter().zip(exp_tape.iter()).filter(|(a, b)| a == b).count(), exp_tape.len(),
-            if tape == exp_tape { "一致" } else { "分叉" });
+        println!("tape {}/{} layers bitwise: {}", tape.iter().zip(exp_tape.iter()).filter(|(a, b)| a == b).count(), exp_tape.len(),
+            if tape == exp_tape { "match" } else { "diverge" });
     }
     if m1 {
-        println!("logits: n/a (M1 计时-only; q16amax2 全张量步长耦合——KV1 定标耦合语义, 见 charter §6)");
+        println!("logits: n/a (M1 timing-only; q16amax2 whole-tensor step coupling — KV1 scale-coupling semantics, see charter §6)");
     } else {
-        println!("logits 字节级: {}", if lg == exp_logits { "一致" } else { "分叉" });
+        println!("logits byte-level: {}", if lg == exp_logits { "match" } else { "diverge" });
     }
     println!("logits_top1[:4] = {}",
         {
@@ -2086,7 +2086,7 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
         }
     );
     let ok = (timed || tape == exp_tape) && (m1 || lg == exp_logits);
-    println!("P1 8B 端到端: {}", if ok { "PASS (位精确)" } else if timed || m1 { "PASS (计时遍——位精确门在 D8_VALIDATE=1)" } else { "FAIL" });
+    println!("P1 8B end-to-end: {}", if ok { "PASS (bit-exact)" } else if timed || m1 { "PASS (timed pass — bit-exact gate lives in D8_VALIDATE=1)" } else { "FAIL" });
     if !ok {
         std::process::exit(1);
     }

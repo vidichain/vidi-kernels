@@ -1,6 +1,6 @@
-//! 测试网基元 G2 门：逐条对账 vectors/tnet-prims/g2_kat.txt +
-//! fixtures.json norma 冻结链锚（charter G2：pow_seed 域串两版 / check_target /
-//! ChaCha20 / fx.digest 全 PASS 必须）。
+//! Testnet primitives G2 gate: case-by-case reconciliation against vectors/tnet-prims/g2_kat.txt
+//! plus the fixtures.json norma frozen-chain anchors (charter G2: both pow_seed domain-string
+//! versions / check_target / ChaCha20 / fx.digest must all PASS).
 
 // Copyright 2026 The VIDI Project Authors
 // SPDX-License-Identifier: Apache-2.0
@@ -38,7 +38,7 @@ fn hex_bytes(h: &str) -> Vec<u8> {
 fn main() {
     let mut fail = 0usize;
 
-    // ================= fixtures.json norma 冻结链锚（pow_seed 域串两版之 norma 侧）
+    // ================= fixtures.json norma frozen-chain anchors (norma side of the two pow_seed domain-string versions)
     let fx_text = std::fs::read_to_string(fixtures_path()).expect("fixtures.json");
     let fx: serde_json::Value = serde_json::from_str(&fx_text).expect("parse fixtures");
     let g = &fx["global"];
@@ -68,7 +68,7 @@ fn main() {
         } else {
             n_seed_ok += 1;
         }
-        // prompt sha16 锚（kind=anchor 用 prompts.bin 固定 prompt，不走 seed 派生——跳过）
+        // prompt sha16 anchor (kind=anchor units use a fixed prompt from prompts.bin, not seed derivation — skipped)
         if u["kind"] == "anchor" {
             continue;
         }
@@ -83,7 +83,7 @@ fn main() {
             fail += 1;
         }
     }
-    // u0 draws 锚：norma 域 draws_bytes → u64 LE 值 hex（MSB 书写）
+    // u0 draws anchor: norma-domain draws_bytes → u64 LE value hex (MSB-first spelling)
     let u0 = units.iter().find(|u| u["id"] == "u0").unwrap();
     let u0_seed = hex_bytes(u0["seed_hex"].as_str().unwrap());
     let dr = draws_bytes(&u0_seed, 4, b"norma/draws/v1");
@@ -95,7 +95,7 @@ fn main() {
         }
     }
     println!(
-        "fixtures anchor: pow_seed {n_seed_ok}/106, prompt_sha16 105/105 (anchor 单元走固定 prompt 不查), draws u0 4/4"
+        "fixtures anchor: pow_seed {n_seed_ok}/106, prompt_sha16 105/105 (anchor units use a fixed prompt, not checked), draws u0 4/4"
     );
 
     // ================= g2_kat.txt
@@ -169,7 +169,7 @@ fn main() {
                 fx += 1;
             }
             "DR" => {
-                // DR seed n buffer_hex  (test 域)
+                // DR seed n buffer_hex  (test domain)
                 let seed = hex_bytes(t[1]);
                 let n: usize = t[2].parse().unwrap();
                 let got = draws_bytes(&seed, n, DOM_DRAWS_TEST);

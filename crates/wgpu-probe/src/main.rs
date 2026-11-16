@@ -1,6 +1,7 @@
-//! P1 前置探测: 本机 wgpu adapter 可用性 (4090, DX12/Vulkan)
-//! 输出: 每个 adapter 的后端/名称/驱动 + compute workgroup 限制 + 时间戳查询/ shader_int64 特性。
-//! 通过线: 至少一个 adapter 能实际 request_device。结果决定 P1 实装用的 wgpu 版本与后端。
+//! P1 prerequisite probe: local wgpu adapter availability (4090, DX12/Vulkan)
+//! Output: per-adapter backend/name/driver + compute workgroup limits + timestamp-query / shader_int64 features.
+//! Pass criteria: at least one adapter can actually request_device. The result decides the wgpu version
+//! and backend used for the P1 implementation.
 
 // Copyright 2026 The VIDI Project Authors
 // SPDX-License-Identifier: Apache-2.0
@@ -15,7 +16,7 @@ fn main() {
     let adapters = instance.enumerate_adapters(wgpu::Backends::all());
     println!("adapters found: {}", adapters.len());
     if adapters.is_empty() {
-        println!("PROBE FAIL: no wgpu adapters (检查驱动/DX12/Vulkan)");
+        println!("PROBE FAIL: no wgpu adapters (check driver/DX12/Vulkan)");
         return;
     }
     for (i, adapter) in adapters.iter().enumerate() {
@@ -42,7 +43,7 @@ fn main() {
             f.contains(wgpu::Features::TIMESTAMP_QUERY)
         );
     }
-    // fail-closed: 实际拿一次设备
+    // fail-closed: actually acquire a device once
     let adapter = adapters.first().unwrap().clone();
     match pollster::block_on(adapter.request_device(
         &wgpu::DeviceDescriptor {
