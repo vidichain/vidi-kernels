@@ -1,0 +1,9 @@
+[package]
+name = "wgpu-probe"
+version = "0.1.0"
+edition = "2021"
+description = "P1 前置探测: 本机 wgpu adapter 可用性 (4090 / DX12+Vulkan / compute 限制)"
+
+[dependencies]
+wgpu = "0.20"
+pollster = "0.3"

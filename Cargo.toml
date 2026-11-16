@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["crates/vidi-kernels-ref", "crates/wgpu-probe", "crates/kernels-wgsl", "crates/kernels-cuda", "crates/pow2-pcg64"]
+
+[profile.release]
+opt-level = 3
+
+# vidi-kernels: int8 GEMM 参考实现 + GPU 实现 + 定点非线性算子 + 一致性测试向量
+# 语义规范 = W2-kernel 语义规范（内部工程档分发；现行版本指纹见 README.md 头注）
+# P0 = crates/vidi-kernels-ref (CPU 参考实现, 与 oracle a413eb14… 位精确对账)
+# P1/P2 预留成员: kernels-wgsl (wgpu) / kernels-cuda

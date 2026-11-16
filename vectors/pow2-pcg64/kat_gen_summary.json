@@ -1,0 +1,9 @@
+{
+  "n": 110,
+  "anchor": "fixtures.json u0..u99 prompt_sha16 100/100",
+  "fixtures_sha16": "b20055ac23f4d291",
+  "vocab": 151936,
+  "seq": 384,
+  "generator": "verify_pow2_gen_trace.py",
+  "kat_sha16": "0fe4d21845862cff"
+}

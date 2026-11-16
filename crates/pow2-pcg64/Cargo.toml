@@ -1,0 +1,24 @@
+[package]
+name = "pow2-pcg64"
+version = "0.1.0"
+edition = "2021"
+
+# pow2 = numpy PCG64 + SeedSequence 位精确 Rust 移植（测试网 charter G1 门；POW2 提前行使）
+# 算法权威 = numpy 2.4.6 源码（bit_generator.pyx / pcg64.h / pcg64.c / distributions.c）+
+# 官方 numpy 跑出的 KAT vectors/pow2-pcg64/kat.txt（生成器 verify_pow2_gen_trace.py，内部工程档）。
+# KAT 运行: cargo run -p pow2-pcg64 --bin kat
+[dependencies]
+sha2 = "0.10"
+serde_json = "1"
+
+[[bin]]
+name = "kat"
+path = "src/bin/kat.rs"
+
+[[bin]]
+name = "g2"
+path = "src/bin/g2.rs"
+
+[lib]
+name = "pow2_pcg64"
+path = "src/lib.rs"

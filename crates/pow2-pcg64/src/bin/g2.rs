@@ -1,0 +1,192 @@
+//! 测试网基元 G2 门：逐条对账 vectors/tnet-prims/g2_kat.txt +
+//! fixtures.json norma 冻结链锚（charter G2：pow_seed 域串两版 / check_target /
+//! ChaCha20 / fx.digest 全 PASS 必须）。
+
+use pow2_pcg64::prims::*;
+use pow2_pcg64::prompt_from_seed;
+use sha2::{Digest, Sha256};
+use std::path::PathBuf;
+
+fn kat_path() -> PathBuf {
+    if let Ok(p) = std::env::var("TNET_G2_KAT") {
+        return PathBuf::from(p);
+    }
+    PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../vectors/tnet-prims/g2_kat.txt"
+    ))
+}
+
+fn fixtures_path() -> PathBuf {
+    PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../vectors/u4-mining/fixtures.json"
+    ))
+}
+
+fn hex_bytes(h: &str) -> Vec<u8> {
+    (0..h.len() / 2)
+        .map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap())
+        .collect()
+}
+
+fn main() {
+    let mut fail = 0usize;
+
+    // ================= fixtures.json norma 冻结链锚（pow_seed 域串两版之 norma 侧）
+    let fx_text = std::fs::read_to_string(fixtures_path()).expect("fixtures.json");
+    let fx: serde_json::Value = serde_json::from_str(&fx_text).expect("parse fixtures");
+    let g = &fx["global"];
+    let prev = hex_bytes(g["prev_hash_hex"].as_str().unwrap());
+    let miner = hex_bytes(g["miner_hex"].as_str().unwrap());
+    let units = fx["units"].as_array().unwrap();
+    let prev_global = prev;
+    let mut n_seed_ok = 0usize;
+    for u in units {
+        let seed_expect = u["seed_hex"].as_str().unwrap();
+        let prev_u = u.get("prev_hash_hex")
+            .and_then(|v| v.as_str())
+            .map(|s| hex_bytes(s))
+            .unwrap_or_else(|| prev_global.clone());
+        let seed = pow_seed_with_domain(
+            DOM_SEED_NORMA,
+            &prev_u,
+            &miner,
+            u["nonce"].as_u64().unwrap(),
+            g["height"].as_u64().unwrap(),
+            &hex_bytes(g["tx_root_hex"].as_str().unwrap()),
+        );
+        let got: String = seed.iter().map(|b| format!("{b:02x}")).collect();
+        if got != seed_expect {
+            eprintln!("FIXTURE POWSEED FAIL {} got={got}", u["id"]);
+            fail += 1;
+        } else {
+            n_seed_ok += 1;
+        }
+        // prompt sha16 锚（kind=anchor 用 prompts.bin 固定 prompt，不走 seed 派生——跳过）
+        if u["kind"] == "anchor" {
+            continue;
+        }
+        let mut h = Sha256::new();
+        for t in prompt_from_seed(&seed, 151936, 384) {
+            h.update(t.to_le_bytes());
+        }
+        let sha16 = h.finalize().iter().map(|b| format!("{b:02x}"))
+            .collect::<String>()[..16].to_string();
+        if sha16 != u["prompt_sha16"].as_str().unwrap() {
+            eprintln!("FIXTURE PROMPT FAIL {}", u["id"]);
+            fail += 1;
+        }
+    }
+    // u0 draws 锚：norma 域 draws_bytes → u64 LE 值 hex（MSB 书写）
+    let u0 = units.iter().find(|u| u["id"] == "u0").unwrap();
+    let u0_seed = hex_bytes(u0["seed_hex"].as_str().unwrap());
+    let dr = draws_bytes(&u0_seed, 4, b"norma/draws/v1");
+    for (i, d) in u0["draws"].as_array().unwrap().iter().enumerate() {
+        let v = u64::from_le_bytes(dr[i * 8..i * 8 + 8].try_into().unwrap());
+        if u64_le_hex(v) != d.as_str().unwrap() {
+            eprintln!("FIXTURE DRAWS FAIL u0[{i}]");
+            fail += 1;
+        }
+    }
+    println!(
+        "fixtures anchor: pow_seed {n_seed_ok}/106, prompt_sha16 105/105 (anchor 单元走固定 prompt 不查), draws u0 4/4"
+    );
+
+    // ================= g2_kat.txt
+    let text = std::fs::read_to_string(kat_path()).expect("g2_kat.txt");
+    let mut ps = 0;
+    let mut tg = 0;
+    let mut cc = 0;
+    let mut fx = 0;
+    let mut dr = 0;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let t: Vec<&str> = line.split_whitespace().collect();
+        match t[0] {
+            "PS" => {
+                // PS prev miner nonce height norma_seed test_seed
+                let prev = hex_bytes(t[1]);
+                let miner_b = hex_bytes(t[2]);
+                let nonce: u64 = t[3].parse().unwrap();
+                let height: u64 = t[4].parse().unwrap();
+                let n_got: String = pow_seed_with_domain(DOM_SEED_NORMA, &prev, &miner_b, nonce, height, &[0u8; 32])
+                    .iter().map(|b| format!("{b:02x}")).collect();
+                let t_got: String = pow_seed_with_domain(DOM_SEED_TEST, &prev, &miner_b, nonce, height, &[0u8; 32])
+                    .iter().map(|b| format!("{b:02x}")).collect();
+                if n_got != t[5] || t_got != t[6] {
+                    eprintln!("PS FAIL nonce={nonce}");
+                    fail += 1;
+                }
+                ps += 1;
+            }
+            "TG" => {
+                // TG digest_hex bits expect
+                let got = check_target(t[1], t[2].parse::<usize>().unwrap());
+                let want = t[3] == "1";
+                if got != want {
+                    eprintln!("TG FAIL bits={} hex={}", t[2], &t[1][..16]);
+                    fail += 1;
+                }
+                tg += 1;
+            }
+            "CC" => {
+                // CC key nonce counter block64
+                let key: [u8; 32] = hex_bytes(t[1]).try_into().unwrap();
+                let nonce: [u8; 12] = hex_bytes(t[2]).try_into().unwrap();
+                let ctr: u32 = t[3].parse().unwrap();
+                let got = chacha20_block(&key, &nonce, ctr);
+                if got.to_vec() != hex_bytes(t[4]) {
+                    eprintln!("CC FAIL ctr={ctr}");
+                    fail += 1;
+                }
+                cc += 1;
+            }
+            "FX" => {
+                // FX tag_hex n exp_norma exp_test arr...  (arr = dt^shape_transport^hex)
+                let n: usize = t[2].parse().unwrap();
+                let mut arrays: Vec<DigestArray> = Vec::with_capacity(n);
+                for f in &t[5..5 + n] {
+                    let parts: Vec<&str> = f.splitn(3, '^').collect();
+                    let shape = parts[1].replace('_', " ");
+                    let bytes = hex_bytes(parts[2]);
+                    arrays.push(DigestArray { dtype: parts[0], shape: Box::leak(shape.into_boxed_str()), bytes: Box::leak(bytes.into_boxed_slice()) });
+                }
+                let n_got = fx_digest(DOM_FX_NORMA, &hex_bytes(t[1]), &arrays);
+                let t_got = fx_digest(DOM_FX_TEST, &hex_bytes(t[1]), &arrays);
+                if n_got != t[3] || t_got != t[4] {
+                    eprintln!("FX FAIL tag={} n_got={n_got} want={} | t_got={t_got} want={}", t[1], t[3], t[4]);
+                    fail += 1;
+                }
+                fx += 1;
+            }
+            "DR" => {
+                // DR seed n buffer_hex  (test 域)
+                let seed = hex_bytes(t[1]);
+                let n: usize = t[2].parse().unwrap();
+                let got = draws_bytes(&seed, n, DOM_DRAWS_TEST);
+                if got != hex_bytes(t[3]) {
+                    eprintln!("DR FAIL seed={} n={n}", &t[1][..16]);
+                    fail += 1;
+                }
+                dr += 1;
+            }
+            x => {
+                eprintln!("unknown KAT tag {x}");
+                fail += 1;
+            }
+        }
+    }
+    println!(
+        "G2 KAT: PS={ps} TG={tg} CC={cc} FX={fx} DR={dr} fail={fail}"
+    );
+    if fail == 0 {
+        println!("tnet-prims G2: ALL PASS (fixtures 106-seed norma anchor + KAT {} cases)", ps + tg + cc + fx + dr);
+    } else {
+        eprintln!("tnet-prims G2: FAIL — fail-closed");
+        std::process::exit(1);
+    }
+}

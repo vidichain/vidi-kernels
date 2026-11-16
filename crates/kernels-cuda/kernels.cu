@@ -1,0 +1,350 @@
+// kernels.cu -- W2 C6 P2: CUDA prototype (CUDA C++, no host code)
+// =========================================================================
+// Semantic anchor: "W2 Kernel Semantics Spec v0.1.2" Sec.3-8; bitwise-exact
+// reconciliation against P0/oracle.
+// Key difference vs the WGSL side (P1): CUDA floating point follows IEEE 754
+// (--fmad=false, --prec-div=true default, --ftz=false default) -- rint() is
+// round-half-even, f32 division and f64->f32 conversion are correctly rounded.
+// No bit-domain emulation needed (naga's six traps do not apply here).
+// Each kernel does exactly the same work as its WGSL twin; indices truncate
+// at the same places (u32 semantics).
+// All kernels are launched from the Rust host via the driver API
+// (cuLaunchKernel). NOTE: this file must stay pure ASCII -- nvcc reads it
+// with the active codepage (936 here); UTF-8 multibyte chars whose trailing
+// byte is 0x5C get misread as backslashes and swallow newlines.
+
+typedef long long i64;
+
+// ------------------------------------------------------------- primitives
+
+__device__ __forceinline__ i64 fdiv_i64(i64 a, i64 b) {
+    i64 q = a / b;            // C++ truncated division
+    i64 r = a - q * b;
+    if (r < 0) q -= 1;        // floor division (b > 0)
+    return q;
+}
+
+__device__ __forceinline__ i64 rne_div_i64(i64 a, i64 b) {
+    i64 q = fdiv_i64(a, b);
+    i64 r = a - q * b;
+    i64 twice = r * 2;
+    bool up = (twice > b) || ((twice == b) && ((q & 1) == 1));
+    return q + (up ? 1 : 0);
+}
+
+__device__ __forceinline__ i64 rne_shift_i64(i64 x, unsigned sh) {
+    if (sh == 0) return x;
+    i64 q = x >> sh;          // arithmetic shift (nvcc: signed >> is arithmetic)
+    i64 r = x - (q << sh);
+    i64 half = 1LL << (sh - 1);
+    bool up = (r > half) || ((r == half) && ((q & 1) == 1));
+    return q + (up ? 1 : 0);
+}
+
+__device__ __forceinline__ i64 isqrt_i64(i64 n) {
+    i64 res = 0;
+    i64 bit = 1LL << 30;
+    while (bit > 0) {
+        i64 t = res + bit;
+        if (t * t <= n) res = t;
+        bit >>= 1;
+    }
+    return res;
+}
+
+__device__ __forceinline__ i64 abs_i64(i64 x) { return x < 0 ? -x : x; }
+
+// 2^(-x) fixed point (Q30 out, x in Q30); chain of 30 values built on host
+__device__ __forceinline__ i64 exp2_neg(i64 xq, const i64* chain) {
+    i64 n = xq >> 30;
+    if (n < 0) n = 0;
+    if (n > 62) n = 62;
+    i64 frac = xq - (n << 30);
+    i64 out = (1LL << 30) >> (unsigned)n;
+    for (unsigned kk = 0; kk < 30; ++kk) {
+        if (((frac >> (29 - kk)) & 1LL) == 1LL) out = rne_shift_i64(out * chain[kk], 30);
+    }
+    return out < 0 ? 0 : out;
+}
+
+__device__ __forceinline__ i64 sigmoid_fx(i64 x, i64 LOG2E, const i64* chain) {
+    bool neg = x < 0;
+    i64 a = neg ? -x : x;
+    i64 t = rne_shift_i64(a * LOG2E, 12);
+    if (t < 0) t = 0;
+    if (t > (62LL << 30)) t = (62LL << 30);
+    i64 ee = exp2_neg(t, chain);
+    i64 spos = rne_div_i64(1LL << 42, (1LL << 30) + ee);
+    return neg ? (1LL << 12) - spos : spos;
+}
+
+__device__ __forceinline__ i64 silu_fx(i64 x, i64 LOG2E, const i64* chain) {
+    return rne_shift_i64(x * sigmoid_fx(x, LOG2E, chain), 12);
+}
+
+// Q30 integer CORDIC; returns (sin, cos)
+__device__ __forceinline__ void cordic(i64 theta, i64 PI, i64 TWO_PI, i64 CGAIN,
+                                       const int* ATAN, i64* so, i64* co) {
+    i64 th = theta - fdiv_i64(theta, TWO_PI) * TWO_PI;  // floor-mod (numpy % semantics)
+    if (th > PI) th -= TWO_PI;
+    bool flip = abs_i64(th) > (PI / 2);
+    if (flip) th = (th >= 0 ? PI : -PI) - th;
+    i64 x = CGAIN;
+    i64 y = 0;
+    i64 z = th;
+    for (unsigned kk = 0; kk < 32; ++kk) {
+        i64 d = (z >= 0) ? 1 : -1;
+        i64 xn = x - d * (y >> kk);
+        i64 yn = y + d * (x >> kk);
+        z = z - d * (i64)ATAN[kk];
+        x = xn;
+        y = yn;
+    }
+    *so = y;
+    *co = flip ? -x : x;
+}
+
+__device__ __forceinline__ int clamp_i32_i64(i64 v) {
+    if (v < -2147483648LL) return -2147483648;
+    if (v > 2147483647LL) return 2147483647;
+    return (int)v;
+}
+
+__device__ __forceinline__ int round_clamp_i32(double v) {
+    v = rint(v);
+    if (v < -2147483648.0) v = -2147483648.0;
+    if (v > 2147483647.0) v = 2147483647.0;
+    return (int)v;
+}
+
+// --------------------------------------------------------------- kernels
+
+// norm: per-row RMSNorm (input i64 residual or i32 mid-state; gain shared
+// or per-head)
+extern "C" __global__ void k_norm(const int* in32, const i64* in64, const i64* gain, int* out,
+                                unsigned T, unsigned N, unsigned IN_I64, unsigned SHARED) {
+    unsigned row = blockIdx.x * blockDim.x + threadIdx.x;
+    if (row >= T) return;
+    const unsigned base = row * N;
+    i64 ss = 0;
+    for (unsigned j = 0; j < N; ++j) {
+        i64 v = IN_I64 ? in64[base + j] : (i64)in32[base + j];
+        ss += v * v;
+    }
+    i64 mean = rne_div_i64(ss, (i64)N);
+    i64 rms = isqrt_i64(mean > 1 ? mean : 1);
+    if (rms < 1) rms = 1;
+    for (unsigned j = 0; j < N; ++j) {
+        i64 v = IN_I64 ? in64[base + j] : (i64)in32[base + j];
+        i64 t = rne_div_i64(v << 12, rms);
+        i64 g = SHARED ? gain[j] : gain[base + j];
+        i64 y = rne_shift_i64(t * g, 12);
+        out[base + j] = clamp_i32_i64(y);
+    }
+}
+
+// q16 phase 1: whole-tensor amax (atomicMax on u32; values all non-negative)
+extern "C" __global__ void k_q16amax(const int* in, unsigned* amax, unsigned T, unsigned K) {
+    unsigned griddim = gridDim.x * blockDim.x;
+    for (unsigned row = blockIdx.x * blockDim.x + threadIdx.x; row < T; row += griddim) {
+        const unsigned base = row * K;
+        int m = 0;
+        for (unsigned j = 0; j < K; ++j) {
+            int a = in[base + j];
+            if (a < 0) a = -a;
+            if (a > m) m = a;
+        }
+        atomicMax(&amax[0], (unsigned)m);
+    }
+}
+
+// q16 phase 2: f32 trap path (step is a single whole-tensor scalar, spec Sec.3)
+extern "C" __global__ void k_q16quant(const int* in, const unsigned* amax, int* out, double* step_out,
+                                    unsigned NE) {
+    double step = (double)(int)amax[0] / 32767.0;
+    if (step < 1e-12) step = 1e-12;
+    if (blockIdx.x == 0 && threadIdx.x == 0) step_out[0] = step;
+    float step32 = (float)step;       // IEEE correctly rounded (same as np.float32)
+    unsigned griddim = gridDim.x * blockDim.x;
+    for (unsigned idx = blockIdx.x * blockDim.x + threadIdx.x; idx < NE; idx += griddim) {
+        float q32 = (float)in[idx] / step32;   // IEEE correctly rounded division
+        float a32 = rintf(q32);                // round-half-even
+        a32 = fminf(fmaxf(a32, -32767.0f), 32767.0f);
+        out[idx] = (int)a32;
+    }
+}
+
+// gemm: block-512 int32-bounded accumulation (i64 carrier) + 4 rescale modes
+// + block-bound guard.
+//   MODE 0: q/k/v/gate/up   round((S*step)*s) -> i32
+//   MODE 1: o_proj          round((S*vs)*s/GAIN) -> i64 (trap 2: single /GAIN)
+//   MODE 2: down_proj       round(S*s) -> i64 (trap 2: no division)
+//   MODE 3: lm_head         round(S*s/GAIN) -> i64 (no clamp)
+extern "C" __global__ void k_gemm(const int* a32, const i64* a64, const int* w8, const double* s,
+                                int* out32, i64* out64, unsigned* err,
+                                unsigned T, unsigned K, unsigned ROWS, unsigned MODE,
+                                unsigned IN_I64, double vs, double gainf, double stepa) {
+    unsigned NE = T * ROWS;
+    unsigned griddim = gridDim.x * blockDim.x;
+    for (unsigned idx = blockIdx.x * blockDim.x + threadIdx.x; idx < NE; idx += griddim) {
+        unsigned t = idx / ROWS;
+        unsigned r = idx % ROWS;
+        i64 total = 0;
+        unsigned k0 = 0;
+        while (k0 < K) {
+            i64 blk = 0;
+            unsigned k1 = k0 + 512u < K ? k0 + 512u : K;
+            for (unsigned k = k0; k < k1; ++k) {
+                i64 av = IN_I64 ? a64[t * K + k] : (i64)a32[t * K + k];
+                blk += av * (i64)w8[r * K + k];
+            }
+            if (IN_I64 == 0 && (blk > 2147483647LL || blk < -2147483648LL)) {
+                atomicExch(&err[0], 1u);   // C5 block-bound guard: overflow = reject
+            }
+            total += blk;
+            k0 = k1;
+        }
+        if (MODE == 0) {
+            double v = ((double)total * stepa) * s[r];
+            out32[idx] = round_clamp_i32(v);
+        } else if (MODE == 1) {
+            double v = (((double)total * vs) * s[r]) / gainf;
+            out64[idx] = (i64)round_clamp_i32(v);
+        } else if (MODE == 2) {
+            double v = (double)total * s[r];
+            out64[idx] = (i64)round_clamp_i32(v);
+        } else {
+            double v = ((double)total * s[r]) / gainf;
+            out64[idx] = (i64)rint(v);
+        }
+    }
+}
+
+// rope: post-QK-norm input -> CORDIC rotation -> GQA output-head mapping
+// (REP=1 means no duplication)
+extern "C" __global__ void k_rope(const int* src, int* out, const i64* freqs, const int* pos,
+                                const int* ATAN, i64 PI, i64 TWO_PI, i64 CGAIN,
+                                unsigned T, unsigned HS, unsigned HD, unsigned REP) {
+    unsigned half = HD / 2;
+    unsigned OH = HS * REP;
+    unsigned NE = T * OH * half;
+    unsigned griddim = gridDim.x * blockDim.x;
+    for (unsigned idx = blockIdx.x * blockDim.x + threadIdx.x; idx < NE; idx += griddim) {
+        unsigned t = idx / (OH * half);
+        unsigned oh = (idx / half) % OH;
+        unsigned j = idx % half;
+        unsigned sh = oh / REP;
+        i64 ang = (i64)pos[t] * freqs[j];
+        i64 s_, c;
+        cordic(ang, PI, TWO_PI, CGAIN, ATAN, &s_, &c);
+        unsigned sbase = (t * HS + sh) * HD;
+        unsigned obase = (t * OH + oh) * HD;
+        i64 a = (i64)src[sbase + j];
+        i64 bb = (i64)src[sbase + half + j];
+        i64 o0 = rne_shift_i64(a * c - bb * s_, 30);
+        i64 o1 = rne_shift_i64(bb * c + a * s_, 30);
+        out[obase + j] = clamp_i32_i64(o0);
+        out[obase + half + j] = clamp_i32_i64(o1);
+    }
+}
+
+// scores: per-head exact int64 dot -> f64 formula -> mask -> sc32
+extern "C" __global__ void k_scores(const int* qa, const int* ka, const double* qs, const double* ks,
+                                  int* sc, double sqrt_hd, double gainf,
+                                  unsigned T, unsigned NH, unsigned HD) {
+    unsigned NE = T * NH * T;
+    unsigned griddim = gridDim.x * blockDim.x;
+    for (unsigned idx = blockIdx.x * blockDim.x + threadIdx.x; idx < NE; idx += griddim) {
+        unsigned qi = idx / (NH * T);
+        unsigned rem = idx % (NH * T);
+        unsigned hh = rem / T;
+        unsigned ki = rem % T;
+        i64 acc = 0;
+        unsigned qbase = (qi * NH + hh) * HD;
+        unsigned kbase = (ki * NH + hh) * HD;
+        for (unsigned d = 0; d < HD; ++d) acc += (i64)qa[qbase + d] * (i64)ka[kbase + d];
+        double v = ((((double)acc * qs[0]) * ks[0]) / 16777216.0) / sqrt_hd;
+        if (ki > qi) v = -1e30;
+        sc[idx] = round_clamp_i32(v * gainf);
+    }
+}
+
+// softmax: per-row (qi,hh) integer softmax (Q12 output)
+extern "C" __global__ void k_softmax(const int* in, i64* probs, const i64* chain, i64 LOG2E,
+                                   unsigned T, unsigned NH) {
+    unsigned row = blockIdx.x * blockDim.x + threadIdx.x;
+    if (row >= T * NH) return;
+    const unsigned base = row * T;
+    i64 m = -2147483648LL;
+    for (unsigned j = 0; j < T; ++j) {
+        i64 v = (i64)in[base + j];
+        if (v > m) m = v;
+    }
+    i64 s = 0;
+    for (unsigned j = 0; j < T; ++j) {
+        i64 d = (i64)in[base + j] - m;
+        i64 t = rne_shift_i64(d * LOG2E, 12);
+        i64 x = -t;
+        if (x < 0) x = 0;
+        if (x > (62LL << 30)) x = (62LL << 30);
+        i64 ev = exp2_neg(x, chain);
+        s += ev;
+        probs[base + j] = ev;
+    }
+    if (s < 1) s = 1;
+    for (unsigned j = 0; j < T; ++j) probs[base + j] = rne_div_i64(probs[base + j] << 12, s);
+}
+
+// wsum: T = sum(probs * v16) (exact int64; GQA head mapping)
+extern "C" __global__ void k_wsum(const i64* probs, const int* v16, i64* out,
+                                unsigned T, unsigned NH, unsigned KVH, unsigned HD) {
+    unsigned NE = T * NH * HD;
+    unsigned griddim = gridDim.x * blockDim.x;
+    for (unsigned idx = blockIdx.x * blockDim.x + threadIdx.x; idx < NE; idx += griddim) {
+        unsigned qi = idx / (NH * HD);
+        unsigned rem = idx % (NH * HD);
+        unsigned hh = rem / HD;
+        unsigned dd = rem % HD;
+        unsigned kh = hh / (NH / KVH);
+        i64 acc = 0;
+        for (unsigned ki = 0; ki < T; ++ki) {
+            i64 pv = probs[(qi * NH + hh) * T + ki];
+            if (pv != 0) acc += pv * (i64)v16[(ki * KVH + kh) * HD + dd];
+        }
+        out[idx] = acc;
+    }
+}
+
+// silu_mul: act = clamp(rne_shift(silu(g) * u, 12))
+extern "C" __global__ void k_silumul(const int* g, const int* u, i64* act, const i64* chain,
+                                   i64 LOG2E, unsigned N) {
+    unsigned griddim = gridDim.x * blockDim.x;
+    for (unsigned idx = blockIdx.x * blockDim.x + threadIdx.x; idx < N; idx += griddim) {
+        i64 v = rne_shift_i64(silu_fx((i64)g[idx], LOG2E, chain) * (i64)u[idx], 12);
+        act[idx] = (i64)clamp_i32_i64(v);
+    }
+}
+
+// embed: round((w8*s)*GAIN) -> i64; SCALAR=1 uses s[0] (untied per-tensor),
+// otherwise s[row]
+extern "C" __global__ void k_embed(const int* w8, const double* s, const int* ids, i64* x,
+                                 double gainf, unsigned H, unsigned N, unsigned SCALAR) {
+    unsigned NE = N * H;
+    unsigned griddim = gridDim.x * blockDim.x;
+    for (unsigned idx = blockIdx.x * blockDim.x + threadIdx.x; idx < NE; idx += griddim) {
+        unsigned tok = idx / H;
+        unsigned j = idx % H;
+        unsigned row = (unsigned)ids[tok];
+        double sc = SCALAR ? s[0] : s[row];
+        double v = ((double)w8[row * H + j] * sc) * gainf;
+        x[idx] = (i64)rint(v);
+    }
+}
+
+// addres: x[i] += d[i] (i64)
+extern "C" __global__ void k_addres(const i64* x, const i64* d, i64* out, unsigned N) {
+    unsigned griddim = gridDim.x * blockDim.x;
+    for (unsigned idx = blockIdx.x * blockDim.x + threadIdx.x; idx < N; idx += griddim) {
+        out[idx] = x[idx] + d[idx];
+    }
+}

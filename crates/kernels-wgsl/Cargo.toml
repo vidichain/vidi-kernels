@@ -1,0 +1,19 @@
+[package]
+name = "kernels-wgsl"
+version = "0.1.0"
+edition = "2021"
+description = "W2 C6 P1: WGSL/wgpu 原型 (Vulkan, SHADER_F64+INT64) — 与 P0/oracle 位精确对账"
+
+[dependencies]
+wgpu = "0.20"
+pollster = "0.3"
+sha2 = "0.10"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# 2026-11-16 测试网追加（mine_8b_net bin 专用；不影响既有 bin 语义与构建产物）
+# 2026-11-16 二次更新：tnet-core 已拆至兄弟 workspace ../vidi-node（跨 path 依赖，monorepo 内有效）
+pow2-pcg64 = { path = "../pow2-pcg64" }
+tnet-core = { path = "../../../vidi-node/crates/tnet-core" }
+
+[[bin]]
+name = "mine_8b_net"
+path = "src/bin/mine_8b_net.rs"
