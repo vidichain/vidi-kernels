@@ -7,6 +7,11 @@
 //! 运行: cargo run --release -p vidi-kernels-ref --example p14b_route1
 //! (release 必须; RAM 需求 ~57GB: raw f32 + pack + 转置 + logits + 快照)
 
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;

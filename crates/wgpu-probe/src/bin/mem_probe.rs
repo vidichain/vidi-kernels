@@ -1,4 +1,10 @@
 //! 探针 v3：复刻矿工上传形态——多缓冲混合大小，逐个 4MB 分块 + Wait。
+
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 use pollster::block_on;
 
 fn main() {

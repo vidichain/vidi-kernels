@@ -4,6 +4,11 @@
 //! u64↔u32 LE 配对自洽 / PCG64 初始 state+inc / 原始 next_u64 流×6 /
 //! tokens 前 8 / prompt(384×i64 LE) sha256 全量。任一层失配即 fail-closed 退出 1。
 
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 use pow2_pcg64::{
     entropy_to_words_u32, prompt_from_seed, seedseq_full_trace, Pcg64,
 };

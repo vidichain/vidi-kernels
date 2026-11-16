@@ -114,3 +114,12 @@ scores 窗口仅 −7%（乘法非瓶颈，q/k 散布读为主 → 下一靶 til
 ## License
 
 Apache-2.0 — see [`LICENSE`](LICENSE).
+
+**If you use this code**, Apache-2.0 lets you use, modify and redistribute it
+— including in closed-source and commercial products — without publishing your
+own changes. In return, keep the attribution visible: ship the
+[`LICENSE`](LICENSE) alongside the code, keep the copyright/SPDX notices in the
+source files, keep the `NOTICE` contents, and mark files you changed. You do
+not have to credit VIDI in your product UI or marketing; the obligation
+attaches to the distributed code. You may not use the VIDI name or logo as if
+your product were official.

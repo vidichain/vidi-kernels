@@ -3,6 +3,11 @@
 //! 位精确要点: 重定标 f64 序从左到右逐字; GEMM 核心全 K 精确 i64 累加 (R 口径,
 //! 与 oracle 的分块 f64 精确同值); 站点公式见 quant.rs/pack.rs 注释与规范 §4.2。
 
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 use crate::fx;
 use crate::pack::{Pack, ScaleKind};
 use crate::quant::{gemm_out, q16, round_half_even_f64};

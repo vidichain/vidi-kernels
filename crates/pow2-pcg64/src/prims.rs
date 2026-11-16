@@ -2,6 +2,11 @@
 //! `crates/kernels-wgsl/src/bin/mine_8b.rs`，2026-11-16 指纹在册），仅域串字节替换，
 //! 每处替换注记。charter 测试网 §3 纪律：判定环代码逐字，域串替换逐处注记。
 
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 use sha2::{Digest, Sha256};
 
 /// 测试网 v0 域分隔串（charter §1；生产 `vidi/*` 归创世拍板，spike `norma/*` 冻结不碰）

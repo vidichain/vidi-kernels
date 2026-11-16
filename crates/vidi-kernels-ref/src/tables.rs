@@ -3,6 +3,11 @@
 //! 唯一来源: 内部工程档 spike/kernels/fx_tables.py (表载荷指纹 c4ca085b62e6de28)。
 //! 任何人可重跑 spike/tools/gen_tables.py 并比对指纹; 不一致 = 有人改了表 = 拒绝启动。
 
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 use sha2::{Digest, Sha256};
 
 pub const Q: i64 = 30;

@@ -4,6 +4,11 @@
 //! 运行: cargo test --release -p vidi-kernels-ref  (debug 下跳过——纯 i64 大循环太慢)
 //! 向量缺失时先跑: 内部工程档再生脚本 w2_kernel/gen_vectors_p0.py
 
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;

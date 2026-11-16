@@ -2,6 +2,11 @@
 //! fixtures.json norma 冻结链锚（charter G2：pow_seed 域串两版 / check_target /
 //! ChaCha20 / fx.digest 全 PASS 必须）。
 
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 use pow2_pcg64::prims::*;
 use pow2_pcg64::prompt_from_seed;
 use sha2::{Digest, Sha256};

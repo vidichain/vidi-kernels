@@ -11,6 +11,11 @@
 //!   pack   — 权重包构建期量化 (规范 §2) + 指纹
 //!   engine — 前向引擎 (规范 §4/§5/§7; oracle forward 1:1)
 
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 pub const ACT_Q: u32 = 12;
 pub const GAIN: i64 = 1 << ACT_Q;
 pub const I32_MIN: i64 = i32::MIN as i64;

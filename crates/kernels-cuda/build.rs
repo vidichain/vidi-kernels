@@ -6,6 +6,11 @@
 //!   - cuda.lib (驱动 API 导入库) → 链接 nvcuda.dll
 //! 输出: OUT_DIR/kernels.cubin (sm_89 + sm_120 双 SASS)
 
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::env;

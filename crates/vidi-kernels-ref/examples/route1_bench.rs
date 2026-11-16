@@ -5,6 +5,11 @@
 //! 运行: cargo run --release -p vidi-kernels-ref --example route1_bench
 //! (debug 下拒绝——纯 i64 大循环太慢, 数字不可用)
 
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 use serde_json::Value;
 use std::path::PathBuf;
 use std::time::Instant;

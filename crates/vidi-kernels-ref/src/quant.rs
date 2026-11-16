@@ -3,6 +3,11 @@
 //! 陷阱①: q16 的除法实走 fp32 (PyTorch 整数张量×Python 浮点标量 → 默认 dtype f32;
 //!        _dbg_probe_q16 实证)。陷阱②: GAIN 抵消表 (各站点公式见规范 §4.2 表)。
 
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 /// round-half-to-even (f64): 2^52 魔数加法技巧; |x| ≥ 2^52 时 f64 已是整数值, 原样返回。
 /// np.round / torch.round 均为 half-to-even, 本函数与之逐位一致。
 /// 注意: 魔数技巧只在正数侧有效 (负数时和落入 ULP=0.5 区, 只舍到半格) —— 必须取绝对值

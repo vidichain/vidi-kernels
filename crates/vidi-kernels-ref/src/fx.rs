@@ -3,6 +3,11 @@
 //! 参考: 内部工程档 spike/kernels/norma_fx.py (冻结) + V24.t_* (torch 移植, 与之位等,
 //! oracle [U] 已实证)。溢出点全部用 wrapping 镜像 numpy int64 静默回绕语义。
 
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 use crate::tables::*;
 
 #[inline]

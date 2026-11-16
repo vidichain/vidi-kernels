@@ -3,6 +3,11 @@
 //! 运行时零重算: s/gain/freqs/sqrt_hd 全部烘焙入包; pow 类无 IEEE 正确舍入保证的
 //! 运算绝不进运行时。
 
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 use crate::quant::{round_half_even_f32, round_half_even_f64};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;

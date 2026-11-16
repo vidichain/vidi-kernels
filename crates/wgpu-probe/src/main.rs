@@ -2,6 +2,11 @@
 //! 输出: 每个 adapter 的后端/名称/驱动 + compute workgroup 限制 + 时间戳查询/ shader_int64 特性。
 //! 通过线: 至少一个 adapter 能实际 request_device。结果决定 P1 实装用的 wgpu 版本与后端。
 
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 #[allow(unused_imports)]
 use wgpu;
 

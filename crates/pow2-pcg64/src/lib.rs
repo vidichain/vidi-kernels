@@ -19,6 +19,11 @@
 //! 上游形态（创世语义）：`prompt_from_seed(seed, vocab=151936, seq=384)` =
 //! `np.random.default_rng(int.from_bytes(seed[:8],'little')).integers(0, vocab, size=384, dtype=np.int64)`。
 
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 pub mod prims;
 
 const INIT_A: u32 = 0x43b0_d7e5;

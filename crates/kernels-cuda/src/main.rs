@@ -6,6 +6,11 @@
 //! 运行: cargo run --release -p kernels-cuda   (P2_TRACE=1 打印逐阶段哈希)
 //! 基准: P3_BENCH=1 正确性门 PASS 后计时 (P3_BENCH_REPS=N 调遍数, 默认 20)
 
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::HashMap;
