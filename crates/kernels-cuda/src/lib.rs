@@ -424,6 +424,25 @@ pub struct Forward {
     logits_b: Buf,
     // P2_TRACE: per-stage hash prints + anchor asserts (captured at load, as before)
     trace: bool,
+    /// lm_head weight name, resolved at load from the manifest's `tied` flag
+    /// (mine_8b.rs:2287 semantics: tied -> embed_tokens / untied ->
+    /// lm_head.weight). B1b-2c: run() used to HARDCODE the tied name, which
+    /// silently projected the logits through the EMBED matrix on untied packs
+    /// (p0-8b): 99.7% of logits elements wrong while every pre-lm_head tape
+    /// hash stayed oracle-exact. Fail-closed at load: the resolved key must
+    /// exist in the packed weight set or load errs.
+    lm_key: &'static str,
+    /// B1b-2c embed anchor: the x_in sha16 and first element from the most
+    /// recent taped run (None until one happens). The per-layer tape is blind
+    /// to power-of-two embed scale (rmsnorm + q16 are exactly scale-invariant
+    /// under 2^m row scaling — IEEE exponent shifts cancel in x/step), so the
+    /// embed bits get pinned separately for the b2c_tape gate.
+    x_in_hash16: std::cell::RefCell<Option<String>>,
+    x_in_first: std::cell::Cell<i64>,
+    /// full embed output bytes from the most recent taped run (12.6MB @384)
+    x_in_bytes: std::cell::RefCell<Option<Vec<u8>>>,
+    /// post-L0 hidden bytes from the most recent taped run (tape[0] content)
+    tape0_bytes: std::cell::RefCell<Option<Vec<u8>>>,
 }
 
 impl Forward {
@@ -591,6 +610,20 @@ impl Forward {
         if !tb_w8.contains_key("model.embed_tokens.weight") {
             return Err("pack index missing 'model.embed_tokens.weight'".into());
         }
+        // B1b-2c: resolve the lm_head weight from the manifest's tied flag and
+        // hold the untied set to the same fail-closed standard.
+        let lm_key: &'static str = if man
+            .get("tied")
+            .and_then(|t| t.as_bool())
+            .unwrap_or(false)
+        {
+            "model.embed_tokens.weight"
+        } else {
+            "lm_head.weight"
+        };
+        if !tb_w8.contains_key(lm_key) {
+            return Err(format!("pack index missing resolved lm_key '{lm_key}'"));
+        }
         if !gains.contains_key("model.norm.weight") {
             return Err("pack index missing 'model.norm.weight'".into());
         }
@@ -709,8 +742,36 @@ impl Forward {
             err_b,
             logits_b,
             trace,
+            lm_key,
+            x_in_hash16: std::cell::RefCell::new(None),
+            x_in_first: std::cell::Cell::new(0),
+            x_in_bytes: std::cell::RefCell::new(None),
+            tape0_bytes: std::cell::RefCell::new(None),
             cur_n: n,
         })
+    }
+
+    /// B1b-2c embed anchor (see field docs): sha16 of the embed output from
+    /// the most recent taped run.
+    pub fn x_in_hash16(&self) -> Option<String> {
+        self.x_in_hash16.borrow().clone()
+    }
+
+    /// B1b-2c embed anchor: first element of the embed output from the most
+    /// recent taped run (0 until one happens).
+    pub fn x_in_first(&self) -> i64 {
+        self.x_in_first.get()
+    }
+
+    /// B1b-2c embed anchor: full embed output bytes from the most recent
+    /// taped run (row-major n×h i64 LE), for byte-level diff in the gate.
+    pub fn x_in_bytes(&self) -> Option<Vec<u8>> {
+        self.x_in_bytes.borrow().clone()
+    }
+
+    /// B1b-2c: post-L0 hidden bytes from the most recent taped run.
+    pub fn tape0_bytes(&self) -> Option<Vec<u8>> {
+        self.tape0_bytes.borrow().clone()
     }
 
     // q16 two-phase wrapper
@@ -785,7 +846,15 @@ impl Forward {
             );
         }
         if rec {
-            let x_in_hash = sha16(&x_b.download());
+            // B1b-2c lesson: download immediately after the async embed launch
+            // races the kernel (40% stale bytes at n=384) — sync first.
+            ck(unsafe { cuCtxSynchronize() }, "x_in sync");
+            let xb = x_b.download();
+            let x_in_hash = sha16(&xb);
+            let first = i64::from_le_bytes(xb[..8].try_into().unwrap());
+            *self.x_in_hash16.borrow_mut() = Some(x_in_hash.clone());
+            self.x_in_first.set(first);
+            *self.x_in_bytes.borrow_mut() = Some(xb);
             println!("L0 x_in {x_in_hash}");
             if self.trace {
                 assert_eq!(x_in_hash, "127da75c5951a3ec", "x_in does not match oracle");
@@ -956,7 +1025,11 @@ impl Forward {
             self.addres(&x_b, &self.d_outb, &x2_b, n * self.h_dim);
             std::mem::swap(&mut x_b, &mut x2_b);
             if rec {
-                let hh = sha16(&x_b.download());
+                let xb = x_b.download();
+                let hh = sha16(&xb);
+                if li == 0 {
+                    *self.tape0_bytes.borrow_mut() = Some(xb.clone());
+                }
                 if let Some(t) = tape.as_mut() {
                     t.push(hh.clone());
                 }
@@ -970,8 +1043,12 @@ impl Forward {
         }
 
         // ---- final norm + lm_head (mode 3)
+        // B1b-2c: the weight name is the RESOLVED lm_key (tied -> embed_tokens,
+        // untied -> lm_head.weight). The old hardcoded embed_tokens name was
+        // correct only for tied packs and silently projected logits through the
+        // embed matrix on untied packs (p0-8b): 99.7% of elements wrong.
         self.norm(&x_b, &x_b, self.gains.get("model.norm.weight").unwrap(), &self.h_b, n, self.h_dim, 1, 1);
-        self.gemm(&self.h_b, &self.h_b, n, self.h_dim, self.vocab, 3, 0, "model.embed_tokens.weight", &self.logits_b, &self.logits_b, 0.0, 0.0);
+        self.gemm(&self.h_b, &self.h_b, n, self.h_dim, self.vocab, 3, 0, self.lm_key, &self.logits_b, &self.logits_b, 0.0, 0.0);
     }
 
     /// Tape-free forward for the miner: no tape, no per-stage downloads.
@@ -980,15 +1057,27 @@ impl Forward {
     /// overflow guard is checked fail-closed before anything is returned —
     /// a tripped guard is a hard error, never silently degraded logits.
     pub fn logits(&self) -> Vec<i64> {
-        self.run(None);
+        self.logits_with_tape().0
+    }
+
+    /// B1b-2c localization: ONE forward (identical compute path to logits())
+    /// plus the per-layer x hashes the P2-era tape machinery already records.
+    /// No second forward, no stage downloads beyond the 36 x readbacks the
+    /// tape itself performs. Default-off call sites gate this behind an env
+    /// check in the miner; the packed-forward byte path is untouched.
+    pub fn logits_with_tape(&self) -> (Vec<i64>, Vec<String>) {
+        let mut tape = Vec::new();
+        self.run(Some(&mut tape));
         let err = u32::from_le_bytes(self.err_b.download().try_into().unwrap());
         ck(unsafe { cuCtxSynchronize() }, "logits sync");
         assert_eq!(err, 0, "fail-closed: gemm block-bound guard tripped (int32 chunk out of bounds)");
-        self.logits_b
+        let lg = self
+            .logits_b
             .download()
             .chunks_exact(8)
             .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
-            .collect()
+            .collect();
+        (lg, tape)
     }
 
     /// Mining-side input (B1b-2): replace the id vector and the active
