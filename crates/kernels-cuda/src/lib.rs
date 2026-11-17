@@ -248,7 +248,58 @@ fn i64s(vals: &[i64]) -> Vec<u8> {
     vals.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
-fn main() {
+/// An initialised primary context plus every kernel entry point of the cubin
+/// that matches this device's compute capability. Opening is fail-closed: an
+/// unsupported CC or a missing symbol aborts instead of degrading silently.
+pub struct Device {
+    pub name: String,
+    pub cc: (i32, i32),
+    funcs: HashMap<&'static str, *mut c_void>,
+}
+
+const KERNEL_NAMES: [&str; 13] = [
+    "norm", "q16amax", "q16quant", "gemm", "gemm_i8", "rope", "scores", "softmax", "wsum",
+    "silumul", "embed", "embed_i8", "addres",
+];
+
+/// Initialise CUDA, retain the primary context and load the cubin for this CC.
+pub fn open_device() -> Device {
+    ck(unsafe { cuInit(0) }, "cuInit");
+    let mut dev: i32 = 0;
+    ck(unsafe { cuDeviceGet(&mut dev, 0) }, "cuDeviceGet");
+    let mut nm = [0 as c_char; 256];
+    ck(unsafe { cuDeviceGetName(nm.as_mut_ptr(), 256, dev) }, "cuDeviceGetName");
+    let name = unsafe { CStr::from_ptr(nm.as_ptr()) }.to_string_lossy().into_owned();
+    let mut ctx: *mut c_void = std::ptr::null_mut();
+    ck(unsafe { cuDevicePrimaryCtxRetain(&mut ctx, dev) }, "cuDevicePrimaryCtxRetain");
+    ck(unsafe { cuCtxSetCurrent(ctx) }, "cuCtxSetCurrent");
+
+    let mut major: i32 = 0;
+    let mut minor: i32 = 0;
+    ck(unsafe { cuDeviceGetAttribute(&mut major, 75, dev) }, "CC major");
+    ck(unsafe { cuDeviceGetAttribute(&mut minor, 76, dev) }, "CC minor");
+    let cubin_path = match (major, minor) {
+        (8, 6) => env!("P2_CUBIN_SM86"),
+        (8, 9) => env!("P2_CUBIN_SM89"),
+        (10, 0) | (12, 0) | (12, 1) => env!("P2_CUBIN_SM120"),
+        _ => panic!("fail-closed: no matching cubin (CC {major}.{minor}) — outside sm_86/sm_89/sm_120 a rebuild is required"),
+    };
+    let cubin = std::fs::read(cubin_path).expect("failed to read cubin");
+    let mut module: *mut c_void = std::ptr::null_mut();
+    ck(unsafe { cuModuleLoadData(&mut module, cubin.as_ptr() as *const c_void) }, "cuModuleLoadData");
+    let mut funcs: HashMap<&'static str, *mut c_void> = HashMap::new();
+    for name in KERNEL_NAMES {
+        // entries in the cubin all carry the k_ prefix (bare names like norm clash with the CUDA math headers' C linkage)
+        let c = std::ffi::CString::new(format!("k_{name}")).unwrap();
+        let mut f: *mut c_void = std::ptr::null_mut();
+        ck(unsafe { cuModuleGetFunction(&mut f, module, c.as_ptr()) }, name);
+        funcs.insert(name, f);
+    }
+    Device { name, cc: (major, minor), funcs }
+}
+
+/// Full 0.6B prefill prototype against the P0 vector set (the C6 P2 pass line).
+pub fn run_prototype() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/p0-06b");
     let man: serde_json::Value =
         serde_json::from_str(&String::from_utf8(read(&dir.join("manifest.json"))).unwrap())
@@ -267,44 +318,11 @@ fn main() {
     let tied = man["tied"].as_bool().unwrap();
 
     // ---- device and module
-    ck(unsafe { cuInit(0) }, "cuInit");
-    let mut dev: i32 = 0;
-    ck(unsafe { cuDeviceGet(&mut dev, 0) }, "cuDeviceGet");
-    let mut nm = [0 as c_char; 256];
-    ck(unsafe { cuDeviceGetName(nm.as_mut_ptr(), 256, dev) }, "cuDeviceGetName");
-    let dev_name = unsafe { CStr::from_ptr(nm.as_ptr()) }.to_string_lossy().into_owned();
-    let mut ctx: *mut c_void = std::ptr::null_mut();
-    ck(unsafe { cuDevicePrimaryCtxRetain(&mut ctx, dev) }, "cuDevicePrimaryCtxRetain");
-    ck(unsafe { cuCtxSetCurrent(ctx) }, "cuCtxSetCurrent");
+    let dev = open_device();
+    let dev_name = dev.name.clone();
     println!("device: {dev_name}");
-
-    let cubin_path = {
-        let mut major: i32 = 0;
-        let mut minor: i32 = 0;
-        ck(unsafe { cuDeviceGetAttribute(&mut major, 75, dev) }, "CC major");
-        ck(unsafe { cuDeviceGetAttribute(&mut minor, 76, dev) }, "CC minor");
-        println!("compute capability: {major}.{minor}");
-        match (major, minor) {
-            (8, 6) => env!("P2_CUBIN_SM86"),
-            (8, 9) => env!("P2_CUBIN_SM89"),
-            (10, 0) | (12, 0) | (12, 1) => env!("P2_CUBIN_SM120"),
-            _ => panic!("fail-closed: no matching cubin (CC {major}.{minor}) — outside sm_86/sm_89/sm_120 a rebuild is required"),
-        }
-    };
-    let cubin = std::fs::read(cubin_path).expect("failed to read cubin");
-    let mut module: *mut c_void = std::ptr::null_mut();
-    ck(unsafe { cuModuleLoadData(&mut module, cubin.as_ptr() as *const c_void) }, "cuModuleLoadData");
-    let mut funcs: HashMap<&'static str, *mut c_void> = HashMap::new();
-    for name in [
-        "norm", "q16amax", "q16quant", "gemm", "rope", "scores", "softmax", "wsum", "silumul",
-        "embed", "addres",
-    ] {
-        // entries in the cubin all carry the k_ prefix (bare names like norm clash with the CUDA math headers' C linkage)
-        let c = std::ffi::CString::new(format!("k_{name}")).unwrap();
-        let mut f: *mut c_void = std::ptr::null_mut();
-        ck(unsafe { cuModuleGetFunction(&mut f, module, c.as_ptr()) }, name);
-        funcs.insert(name, f);
-    }
+    println!("compute capability: {}.{}", dev.cc.0, dev.cc.1);
+    let funcs = dev.funcs;
     let profiling = std::env::var("P3_PROFILE").is_ok();
     let gpu = Gpu {
         funcs,
@@ -378,6 +396,7 @@ fn main() {
     let mut tb_w8: HashMap<String, Buf> = HashMap::new();
     let mut tb_s: HashMap<String, Buf> = HashMap::new();
     let mut tcount = 0;
+    let mut wbytes: usize = 0;
     for name in index.keys() {
         if name.ends_with("q_norm.weight")
             || name.ends_with("k_norm.weight")
@@ -390,12 +409,11 @@ fn main() {
         let sani = name.replace('/', "__");
         let wb = read(&dir.join(format!("expected/pack/{sani}.w8.bin")));
         let sb = read(&dir.join(format!("expected/pack/{sani}.s.bin")));
-        let mut w32 = Vec::with_capacity(wb.len() * 4);
-        for &b in &wb {
-            w32.extend_from_slice(&(b as i8 as i32).to_le_bytes());
-        }
-        let bw = Buf::alloc(w32.len());
-        bw.upload(&w32);
+        // int8-resident weights (k_gemm_i8): no host-side widening, so the
+        // resident weight set is exactly the packed artifact size.
+        wbytes += wb.len();
+        let bw = Buf::alloc(wb.len());
+        bw.upload(&wb);
         let bs = Buf::alloc(sb.len());
         bs.upload(&sb);
         tb_w8.insert(name.clone(), bw);
@@ -409,6 +427,7 @@ fn main() {
         gain_bufs.insert(name.clone(), b);
     }
     println!("tensors uploaded: {tcount}");
+    println!("resident weights: {:.1} MiB (int8, packed)", wbytes as f64 / (1024.0 * 1024.0));
 
     // ---- workspace
     let x_b = Buf::alloc(n * h_dim * 8);
@@ -473,7 +492,7 @@ fn main() {
         let w = tb_w8.get(wname).unwrap();
         let s = tb_s.get(wname).unwrap();
         gpu.launch(
-            "gemm",
+            "gemm_i8",
             trows * rows,
             256,
             &[
@@ -498,7 +517,7 @@ fn main() {
             let w = tb_w8.get("model.embed_tokens.weight").unwrap();
             let s = tb_s.get("model.embed_tokens.weight").unwrap();
             gpu.launch(
-                "embed",
+                "embed_i8",
                 n * h_dim,
                 64,
                 &[A::P(w.ptr), A::P(s.ptr), A::P(idsb.ptr), A::P(x_b.ptr), A::F64(gain_f), A::U32(h_dim as u32), A::U32(n as u32), A::U32(if tied { 0 } else { 1 })],
@@ -790,4 +809,168 @@ fn main() {
             );
         }
     }
+}
+
+// ---------------------------------------------------------------- startup KAT (CUD-4)
+
+/// Host-side twin of the device `round_clamp_i32` (`rint` = round-half-even).
+fn round_clamp_i32_host(v: f64) -> i32 {
+    let v = v.round_ties_even();
+    let v = if v < -2147483648.0 { -2147483648.0 } else { v };
+    let v = if v > 2147483647.0 { 2147483647.0 } else { v };
+    v as i32
+}
+
+/// CUD-4 startup self-test: one fixed int8 GEMM unit on the device, compared
+/// bit-exactly against a host reference computed from the same input bytes.
+///
+/// There is deliberately **no golden constant** here: the expected values are
+/// recomputed on the host every run, so the check is valid on any machine and
+/// cannot rot when the vectors change. Dimensions cover the real 512-block
+/// accumulation path; the input mixes full-range int16 activations with the
+/// every-7th-element extremes so a wrong block boundary or a truncated
+/// accumulator shows up immediately.
+///
+/// Returns the digest of the device output on success; the caller must exit
+/// non-zero on `Err` (fail-closed, no silent fallback).
+pub fn kat_gemm() -> Result<String, String> {
+    const T: usize = 4;
+    const K: usize = 512;
+    const ROWS: usize = 8;
+
+    // Deterministic LCG — same bytes on every platform, no OS entropy.
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) as i32
+    };
+
+    let mut a: Vec<i32> = Vec::with_capacity(T * K);
+    for i in 0..T * K {
+        let v = if i % 7 == 0 {
+            if i % 14 == 0 { 32767 } else { -32768 }
+        } else {
+            (next() % 65536) - 32768
+        };
+        a.push(v);
+    }
+    // k_gemm takes the weights as `const int*` (int8 values widened to int32 by
+    // the host), not as a byte array — the 4x footprint is part of the interface.
+    let mut w: Vec<i32> = Vec::with_capacity(ROWS * K);
+    for i in 0..ROWS * K {
+        let v = if i % 11 == 0 {
+            if i % 22 == 0 { 127 } else { -128 }
+        } else {
+            ((next() % 256) as i8) as i32
+        };
+        w.push(v);
+    }
+    let s: Vec<f64> = (0..ROWS).map(|r| 1.0 / 65536.0 / (1.0 + r as f64)).collect();
+
+    // Host reference: one 512 block per output, int64 accumulation, int32 guard.
+    let mut expect: Vec<i32> = Vec::with_capacity(T * ROWS);
+    for t in 0..T {
+        for r in 0..ROWS {
+            let mut blk: i64 = 0;
+            for k in 0..K {
+                blk += a[t * K + k] as i64 * w[r * K + k] as i64;
+            }
+            if blk > i32::MAX as i64 || blk < i32::MIN as i64 {
+                return Err(format!("reference overflow at t={t} r={r}: {blk}"));
+            }
+            expect.push(round_clamp_i32_host((blk as f64 * 1.0f64) * s[r]));
+        }
+    }
+
+    // Device run. Both arms are exercised: k_gemm (int32 weights, the frozen
+    // cross-check) and k_gemm_i8 (int8-resident weights). They must agree with
+    // each other and with the host reference, bit for bit.
+    let dev = open_device();
+    let gpu = Gpu { funcs: dev.funcs, prof: RefCell::new(Vec::new()), profiling: false };
+    let a32: Vec<u8> = a.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let w32: Vec<u8> = w.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let w8b: Vec<u8> = w.iter().map(|v| *v as i8 as u8).collect();
+    let s_b: Vec<u8> = s.iter().flat_map(|v| v.to_le_bytes()).collect();
+
+    let buf_a = Buf::alloc(a32.len());
+    let buf_a64 = Buf::alloc(8);
+    let buf_w32 = Buf::alloc(w32.len());
+    let buf_w8 = Buf::alloc(w8b.len());
+    let buf_s = Buf::alloc(s_b.len());
+    let buf_out = Buf::alloc(T * ROWS * 4);
+    let buf_out64 = Buf::alloc(8);
+    let buf_err = Buf::alloc(4);
+    buf_a.upload(&a32);
+    buf_w32.upload(&w32);
+    buf_w8.upload(&w8b);
+    buf_s.upload(&s_b);
+    buf_out.zero();
+    buf_err.zero();
+    // KAT plumbing check: what the device actually holds must equal what we uploaded.
+    if buf_a.download() != a32
+        || buf_w32.download() != w32
+        || buf_w8.download() != w8b
+        || buf_s.download() != s_b
+    {
+        return Err("upload verification failed (device buffer != host bytes)".into());
+    }
+
+    let run = |kname: &'static str, wbuf: &Buf| -> Result<Vec<u8>, String> {
+        buf_out.zero();
+        buf_err.zero();
+        gpu.launch(
+            kname,
+            T * ROWS,
+            128,
+            &[
+                A::P(buf_a.ptr),
+                A::P(buf_a64.ptr),
+                A::P(wbuf.ptr),
+                A::P(buf_s.ptr),
+                A::P(buf_out.ptr),
+                A::P(buf_out64.ptr),
+                A::P(buf_err.ptr),
+                A::U32(T as u32),
+                A::U32(K as u32),
+                A::U32(ROWS as u32),
+                A::U32(0), // MODE 0: int32 output
+                A::U32(0), // IN_I64 = 0
+                A::F64(1.0),
+                A::F64(1.0),
+                A::F64(1.0),
+            ],
+        );
+        ck(unsafe { cuCtxSynchronize() }, "kat sync");
+        let err = u32::from_le_bytes(buf_err.download().try_into().unwrap());
+        if err != 0 {
+            return Err(format!("{kname}: block-bound overflow guard tripped on the KAT input"));
+        }
+        Ok(buf_out.download())
+    };
+
+    let out32_b = run("gemm", &buf_w32)?;
+    let out8_b = run("gemm_i8", &buf_w8)?;
+    if out32_b != out8_b {
+        return Err("k_gemm and k_gemm_i8 disagree — int8 residency is not bit-exact".into());
+    }
+
+    let got: Vec<i32> = out8_b
+        .chunks_exact(4)
+        .map(|c| i32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    let mut diffs = 0usize;
+    for i in 0..T * ROWS {
+        if got[i] != expect[i] {
+            if diffs < 4 {
+                eprintln!("kat mismatch at {i}: got {} want {}", got[i], expect[i]);
+            }
+            diffs += 1;
+        }
+    }
+    if diffs != 0 {
+        return Err(format!("{diffs}/{} outputs differ from the host reference", T * ROWS));
+    }
+    Ok(sha16(&out8_b))
 }

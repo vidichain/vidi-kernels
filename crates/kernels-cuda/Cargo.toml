@@ -9,6 +9,10 @@ description = "Frozen CUDA cross-check implementation of the VIDI int8 kernel se
 keywords = ["cuda", "int8", "bit-exact", "cross-check"]
 categories = ["science", "cryptography"]
 
+# `cargo run -p kernels-cuda` keeps launching the 0.6B prototype now that the
+# crate also exposes a library and the `kat` self-test binary.
+default-run = "kernels-cuda"
+
 [dependencies]
 sha2 = "0.10"
 serde_json = "1"

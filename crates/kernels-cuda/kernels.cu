@@ -220,6 +220,51 @@ extern "C" __global__ void k_gemm(const int* a32, const i64* a64, const int* w8,
     }
 }
 
+// Int8-resident twin of k_gemm: identical math and the identical 512-K block
+// boundary, but the weights stay packed as signed bytes instead of being
+// widened to int32 by the host (4x less VRAM, which is what makes models
+// larger than ~1B fit on a mining GPU). Bit-exactness against k_gemm is
+// asserted by the host KAT; k_gemm is kept unchanged as the cross-check arm.
+extern "C" __global__ void k_gemm_i8(const int* a32, const i64* a64, const signed char* w8, const double* s,
+                                int* out32, i64* out64, unsigned* err,
+                                unsigned T, unsigned K, unsigned ROWS, unsigned MODE,
+                                unsigned IN_I64, double vs, double gainf, double stepa) {
+    unsigned NE = T * ROWS;
+    unsigned griddim = gridDim.x * blockDim.x;
+    for (unsigned idx = blockIdx.x * blockDim.x + threadIdx.x; idx < NE; idx += griddim) {
+        unsigned t = idx / ROWS;
+        unsigned r = idx % ROWS;
+        i64 total = 0;
+        unsigned k0 = 0;
+        while (k0 < K) {
+            i64 blk = 0;
+            unsigned k1 = k0 + 512u < K ? k0 + 512u : K;
+            for (unsigned k = k0; k < k1; ++k) {
+                i64 av = IN_I64 ? a64[t * K + k] : (i64)a32[t * K + k];
+                blk += av * (i64)w8[r * K + k];
+            }
+            if (IN_I64 == 0 && (blk > 2147483647LL || blk < -2147483648LL)) {
+                atomicExch(&err[0], 1u);   // C5 block-bound guard: overflow = reject
+            }
+            total += blk;
+            k0 = k1;
+        }
+        if (MODE == 0) {
+            double v = ((double)total * stepa) * s[r];
+            out32[idx] = round_clamp_i32(v);
+        } else if (MODE == 1) {
+            double v = (((double)total * vs) * s[r]) / gainf;
+            out64[idx] = (i64)round_clamp_i32(v);
+        } else if (MODE == 2) {
+            double v = (double)total * s[r];
+            out64[idx] = (i64)round_clamp_i32(v);
+        } else {
+            double v = ((double)total * s[r]) / gainf;
+            out64[idx] = (i64)rint(v);
+        }
+    }
+}
+
 // rope: post-QK-norm input -> CORDIC rotation -> GQA output-head mapping
 // (REP=1 means no duplication)
 extern "C" __global__ void k_rope(const int* src, int* out, const i64* freqs, const int* pos,
@@ -342,6 +387,22 @@ extern "C" __global__ void k_embed(const int* w8, const double* s, const int* id
 }
 
 // addres: x[i] += d[i] (i64)
+// Int8-resident twin of k_embed (see k_gemm_i8): the embedding table is the
+// other multi-hundred-MiB resident tensor, so it stays packed as bytes too.
+extern "C" __global__ void k_embed_i8(const signed char* w8, const double* s, const int* ids, i64* x,
+                                 double gainf, unsigned H, unsigned N, unsigned SCALAR) {
+    unsigned NE = N * H;
+    unsigned griddim = gridDim.x * blockDim.x;
+    for (unsigned idx = blockIdx.x * blockDim.x + threadIdx.x; idx < NE; idx += griddim) {
+        unsigned tok = idx / H;
+        unsigned j = idx % H;
+        unsigned row = (unsigned)ids[tok];
+        double sc = SCALAR ? s[0] : s[row];
+        double v = ((double)w8[row * H + j] * sc) * gainf;
+        x[idx] = (i64)rint(v);
+    }
+}
+
 extern "C" __global__ void k_addres(const i64* x, const i64* d, i64* out, unsigned N) {
     unsigned griddim = gridDim.x * blockDim.x;
     for (unsigned idx = blockIdx.x * blockDim.x + threadIdx.x; idx < N; idx += griddim) {
