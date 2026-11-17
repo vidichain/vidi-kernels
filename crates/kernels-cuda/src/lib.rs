@@ -70,6 +70,27 @@ fn ck(code: CUresult, what: &str) {
     }
 }
 
+/// Admission-path twin of [`ck`]: the device-enumeration calls return Err
+/// (carrying the pinned [`KAT_FAIL_MARKER`]) instead of panicking, so "no
+/// CUDA device" and "KAT mismatch" reach the operator as ONE discriminated
+/// failure class with one exit code. Runtime compute errors keep using
+/// [`ck`] (fail-closed panic — admission is special, compute is not).
+fn try_ck(code: CUresult, what: &str) -> Result<(), String> {
+    if code != 0 {
+        let mut nm: *const c_char = std::ptr::null();
+        unsafe { cuGetErrorName(code, &mut nm) };
+        let s = if nm.is_null() {
+            "?".to_string()
+        } else {
+            unsafe { CStr::from_ptr(nm) }.to_string_lossy().into_owned()
+        };
+        return Err(format!(
+            "{KAT_FAIL_MARKER}: no CUDA device ({what} failed: CUDA error {code} ({s}))"
+        ));
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------- device buffers
 
 /// A device allocation handle (plain ptr+size pair; the device memory itself
@@ -273,8 +294,10 @@ fn i64s(vals: &[i64]) -> Vec<u8> {
 }
 
 /// An initialised primary context plus every kernel entry point of the cubin
-/// that matches this device's compute capability. Opening is fail-closed: an
-/// unsupported CC or a missing symbol aborts instead of degrading silently.
+/// that matches this device's compute capability. Opening is fail-closed: a
+/// missing device returns Err carrying [`KAT_FAIL_MARKER`] (one failure class
+/// shared with the KAT verdicts); an unsupported CC or a missing symbol still
+/// aborts instead of degrading silently.
 pub struct Device {
     pub name: String,
     pub cc: (i32, i32),
@@ -287,16 +310,16 @@ const KERNEL_NAMES: [&str; 13] = [
 ];
 
 /// Initialise CUDA, retain the primary context and load the cubin for this CC.
-pub fn open_device() -> Device {
-    ck(unsafe { cuInit(0) }, "cuInit");
+pub fn open_device() -> Result<Device, String> {
+    try_ck(unsafe { cuInit(0) }, "cuInit")?;
     let mut dev: i32 = 0;
-    ck(unsafe { cuDeviceGet(&mut dev, 0) }, "cuDeviceGet");
+    try_ck(unsafe { cuDeviceGet(&mut dev, 0) }, "cuDeviceGet")?;
     let mut nm = [0 as c_char; 256];
-    ck(unsafe { cuDeviceGetName(nm.as_mut_ptr(), 256, dev) }, "cuDeviceGetName");
+    try_ck(unsafe { cuDeviceGetName(nm.as_mut_ptr(), 256, dev) }, "cuDeviceGetName")?;
     let name = unsafe { CStr::from_ptr(nm.as_ptr()) }.to_string_lossy().into_owned();
     let mut ctx: *mut c_void = std::ptr::null_mut();
-    ck(unsafe { cuDevicePrimaryCtxRetain(&mut ctx, dev) }, "cuDevicePrimaryCtxRetain");
-    ck(unsafe { cuCtxSetCurrent(ctx) }, "cuCtxSetCurrent");
+    try_ck(unsafe { cuDevicePrimaryCtxRetain(&mut ctx, dev) }, "cuDevicePrimaryCtxRetain")?;
+    try_ck(unsafe { cuCtxSetCurrent(ctx) }, "cuCtxSetCurrent")?;
 
     let mut major: i32 = 0;
     let mut minor: i32 = 0;
@@ -319,7 +342,7 @@ pub fn open_device() -> Device {
         ck(unsafe { cuModuleGetFunction(&mut f, module, c.as_ptr()) }, name);
         funcs.insert(name, f);
     }
-    Device { name, cc: (major, minor), funcs }
+    Ok(Device { name, cc: (major, minor), funcs })
 }
 
 // ---------------------------------------------------------------- Forward (B1b-1 extraction)
@@ -434,7 +457,7 @@ impl Forward {
         let tied = jbool(&man, "tied")?;
 
         // ---- device and module
-        let dev = open_device();
+        let dev = open_device()?;
         let dev_name = dev.name.clone();
         println!("device: {dev_name}");
         println!("compute capability: {}.{}", dev.cc.0, dev.cc.1);
@@ -1165,10 +1188,14 @@ fn round_clamp_i32_host(v: f64) -> i32 {
     v as i32
 }
 
-/// Pinned failure marker carried by every KAT *verdict* rejection, so a
-/// caller's startup gate can distinguish "the KAT ran and refused" from "the
-/// process never reached the KAT" (a driver-level failure must not look like
-/// a KAT verdict — device-enumeration failures abort before any verdict).
+/// Pinned failure marker for every backend-admission refusal: KAT *verdict*
+/// rejections AND device-enumeration failures (no CUDA device) both carry it,
+/// so an operator sees one failure class with one exit code and never has to
+/// tell "the device is missing" from "the device disagreed" apart by
+/// exit-code archaeology. NOTE for future readers: despite the name, this
+/// marker means "the CUDA backend refused to start", not strictly "a KAT
+/// compared and mismatched" — triage on the accompanying message text, not
+/// the marker alone.
 pub const KAT_FAIL_MARKER: &str = "backend KAT failed";
 
 /// One KAT comparison: device output bytes vs the host reference. Extracted
@@ -1260,7 +1287,7 @@ pub fn kat_gemm() -> Result<String, String> {
     // Device run. Both arms are exercised: k_gemm (int32 weights, the frozen
     // cross-check) and k_gemm_i8 (int8-resident weights). They must agree with
     // each other and with the host reference, bit for bit.
-    let dev = open_device();
+    let dev = open_device()?;
     let gpu = Gpu { funcs: dev.funcs, prof: RefCell::new(Vec::new()), profiling: false };
     let a32: Vec<u8> = a.iter().flat_map(|v| v.to_le_bytes()).collect();
     let w32: Vec<u8> = w.iter().flat_map(|v| v.to_le_bytes()).collect();
