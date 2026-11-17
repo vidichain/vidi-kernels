@@ -11,9 +11,9 @@
 // Licensed under the Apache License, Version 2.0 — see the LICENSE file
 // shipped alongside this crate. You may not use this file except in
 // compliance with the License.
+use std::env;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
-use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -22,7 +22,13 @@ use std::process::Command;
 // Windows: cmd /C wraps vcvars64 to inject cl.exe; raw_arg passes arguments verbatim without quote escaping
 // (args() would turn the inner quotes into \" and make cmd report "not recognized" — the root cause of the earlier silent failure).
 #[cfg(windows)]
-fn spawn_nvcc(nvcc: &Path, vcvars: &Path, gencode: &str, out: &Path, src: &Path) -> std::process::Output {
+fn spawn_nvcc(
+    nvcc: &Path,
+    vcvars: &Path,
+    gencode: &str,
+    out: &Path,
+    src: &Path,
+) -> std::process::Output {
     let cmd = format!(
         r#"call "{}" && "{}" -cubin -O3 --fmad=false -std=c++17 -gencode {gencode} -o "{}" "{}""#,
         vcvars.display(),
@@ -38,9 +44,23 @@ fn spawn_nvcc(nvcc: &Path, vcvars: &Path, gencode: &str, out: &Path, src: &Path)
 }
 
 #[cfg(not(windows))]
-fn spawn_nvcc(nvcc: &Path, _vcvars: &Path, gencode: &str, out: &Path, src: &Path) -> std::process::Output {
+fn spawn_nvcc(
+    nvcc: &Path,
+    _vcvars: &Path,
+    gencode: &str,
+    out: &Path,
+    src: &Path,
+) -> std::process::Output {
     Command::new(nvcc)
-        .args(["-cubin", "-O3", "--fmad=false", "-std=c++17", "-gencode", gencode, "-o"])
+        .args([
+            "-cubin",
+            "-O3",
+            "--fmad=false",
+            "-std=c++17",
+            "-gencode",
+            gencode,
+            "-o",
+        ])
         .arg(out)
         .arg(src)
         .output()
@@ -56,7 +76,8 @@ fn find_vcvars() -> Option<PathBuf> {
     }
     let mut cands: Vec<PathBuf> = Vec::new();
     // prefer vswhere (finds the installation wherever it lives)
-    let vswhere = Path::new(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe");
+    let vswhere =
+        Path::new(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe");
     if vswhere.exists() {
         if let Ok(out) = Command::new(vswhere)
             .args(["-latest", "-products", "*", "-property", "installationPath"])
@@ -143,9 +164,18 @@ fn main() {
         let gencode = format!("arch=compute_{arch},code=sm_{arch}");
         let res = spawn_nvcc(&nvcc, &vcvars, &gencode, &out, &src);
         if !res.status.success() {
-            eprintln!("--- nvcc stdout ---\n{}", String::from_utf8_lossy(&res.stdout));
-            eprintln!("--- nvcc stderr ---\n{}", String::from_utf8_lossy(&res.stderr));
-            panic!("fail-closed: nvcc failed to compile kernels.cu (sm_{arch}) (status {})", res.status);
+            eprintln!(
+                "--- nvcc stdout ---\n{}",
+                String::from_utf8_lossy(&res.stdout)
+            );
+            eprintln!(
+                "--- nvcc stderr ---\n{}",
+                String::from_utf8_lossy(&res.stderr)
+            );
+            panic!(
+                "fail-closed: nvcc failed to compile kernels.cu (sm_{arch}) (status {})",
+                res.status
+            );
         }
         assert!(out.exists(), "nvcc output missing: {}", out.display());
     }

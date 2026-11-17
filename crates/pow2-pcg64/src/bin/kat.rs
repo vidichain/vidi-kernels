@@ -10,9 +10,7 @@
 // Licensed under the Apache License, Version 2.0 — see the LICENSE file
 // shipped alongside this crate. You may not use this file except in
 // compliance with the License.
-use pow2_pcg64::{
-    entropy_to_words_u32, prompt_from_seed, seedseq_full_trace, Pcg64,
-};
+use pow2_pcg64::{entropy_to_words_u32, prompt_from_seed, seedseq_full_trace, Pcg64};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
@@ -164,7 +162,12 @@ fn main() {
         let entropy = u64::from_le_bytes(c.seed[0..8].try_into().unwrap());
         let ew_calc = entropy_to_words_u32(entropy);
         let ok = ew_calc == c.ew;
-        check(if ok { "" } else { &seed_hex }, i, "entropy_words", &mut fail);
+        check(
+            if ok { "" } else { &seed_hex },
+            i,
+            "entropy_words",
+            &mut fail,
+        );
 
         // 2-4) pool / g8 / g4
         let (pool_calc, g8_calc, g4_calc) = seedseq_full_trace(entropy);
@@ -176,10 +179,14 @@ fn main() {
         check(if ok { "" } else { &seed_hex }, i, "g4", &mut fail);
 
         // 5) u64↔u32 LE pairing self-consistency (generate_state uint64 = uint32×2 LE view)
-        let pair_ok = (0..4).all(|k| {
-            g4_calc[k] == (g8_calc[2 * k] as u64) | ((g8_calc[2 * k + 1] as u64) << 32)
-        });
-        check(if pair_ok { "" } else { &seed_hex }, i, "g4_le_pairing", &mut fail);
+        let pair_ok = (0..4)
+            .all(|k| g4_calc[k] == (g8_calc[2 * k] as u64) | ((g8_calc[2 * k + 1] as u64) << 32));
+        check(
+            if pair_ok { "" } else { &seed_hex },
+            i,
+            "g4_le_pairing",
+            &mut fail,
+        );
 
         // 6) PCG64 initial state/inc
         let mut pcg = Pcg64::from_seedseq_words(g4_calc);
@@ -208,7 +215,12 @@ fn main() {
         }
         let sha_calc: String = h.finalize().iter().map(|x| format!("{x:02x}")).collect();
         let ok = sha_calc == c.sha;
-        check(if ok { "" } else { &seed_hex }, i, "prompt_sha256", &mut fail);
+        check(
+            if ok { "" } else { &seed_hex },
+            i,
+            "prompt_sha256",
+            &mut fail,
+        );
         if i == 0 {
             // u0 anchor: case #0 must also match the prompt_sha16 recorded in fixtures.json
             // (the generator already anchors it; printed here for a visible re-check)

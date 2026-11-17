@@ -1244,11 +1244,17 @@ fn chacha20_block(key: &[u8; 32], nonce: &[u8; 12], counter: u32) -> [u8; 64] {
     let mut st = [0u32; 16];
     st[0..4].copy_from_slice(&C);
     for i in 0..8 {
-        st[4 + i] = u32::from_le_bytes([key[4 * i], key[4 * i + 1], key[4 * i + 2], key[4 * i + 3]]);
+        st[4 + i] =
+            u32::from_le_bytes([key[4 * i], key[4 * i + 1], key[4 * i + 2], key[4 * i + 3]]);
     }
     st[12] = counter;
     for i in 0..3 {
-        st[13 + i] = u32::from_le_bytes([nonce[4 * i], nonce[4 * i + 1], nonce[4 * i + 2], nonce[4 * i + 3]]);
+        st[13 + i] = u32::from_le_bytes([
+            nonce[4 * i],
+            nonce[4 * i + 1],
+            nonce[4 * i + 2],
+            nonce[4 * i + 3],
+        ]);
     }
     let mut x = st;
     macro_rules! qr {
@@ -1305,8 +1311,12 @@ fn draws_bytes(seed: &[u8], n: usize, domain: &[u8]) -> Vec<u8> {
 
 // ---- SMP1 reconciled (smp1_rust 4896/4896; rne_* renamed to avoid host name collisions) ----
 fn smp1_rne_shift(x: i64, shift: i32) -> i64 {
-    if shift == 0 { return x; }
-    if shift < 0 { return x << (-shift); }
+    if shift == 0 {
+        return x;
+    }
+    if shift < 0 {
+        return x << (-shift);
+    }
     let q = x >> shift;
     let r = x - (q << shift);
     let half = 1i64 << (shift - 1);
@@ -1323,10 +1333,14 @@ fn smp1_rne_div(a: i64, b: i64) -> i64 {
 }
 
 fn smp1_isqrt_scalar(n: i64) -> i64 {
-    if n <= 0 { return 0; }
+    if n <= 0 {
+        return 0;
+    }
     let mut x = 0i64;
     let mut bit = 1i64 << 62;
-    while bit > n { bit >>= 2; }
+    while bit > n {
+        bit >>= 2;
+    }
     let mut rem = n;
     while bit != 0 {
         let t = x + bit;
@@ -1342,23 +1356,28 @@ fn smp1_isqrt_scalar(n: i64) -> i64 {
 }
 
 fn fx_exp2_neg(x_q: &[i64], q_in: i32, q_out: i32, chain: &[i64]) -> Vec<i64> {
-    x_q.iter().map(|&xq| {
-        let n = (xq >> q_in).clamp(0, 62);
-        let frac = xq - (n << q_in);
-        let mut out = (1i64 << q_out) >> n;
-        for k in 0..q_in as usize {
-            let bit = (frac >> (q_in - 1 - k as i32)) & 1;
-            if bit == 1 {
-                out = smp1_rne_shift(out * chain[k], q_out);
+    x_q.iter()
+        .map(|&xq| {
+            let n = (xq >> q_in).clamp(0, 62);
+            let frac = xq - (n << q_in);
+            let mut out = (1i64 << q_out) >> n;
+            for k in 0..q_in as usize {
+                let bit = (frac >> (q_in - 1 - k as i32)) & 1;
+                if bit == 1 {
+                    out = smp1_rne_shift(out * chain[k], q_out);
+                }
             }
-        }
-        out.max(0)
-    }).collect()
+            out.max(0)
+        })
+        .collect()
 }
 
 fn softmax_fx(v: &[i64], q: i32, big_q: i32, log2e: i64, chain: &[i64]) -> Vec<i64> {
     let m = *v.iter().max().unwrap();
-    let t: Vec<i64> = v.iter().map(|&x| smp1_rne_shift((x - m) * log2e, q)).collect();
+    let t: Vec<i64> = v
+        .iter()
+        .map(|&x| smp1_rne_shift((x - m) * log2e, q))
+        .collect();
     let x: Vec<i64> = t.iter().map(|&ti| (-ti).clamp(0, 62 << big_q)).collect();
     let e = fx_exp2_neg(&x, big_q, big_q, chain);
     let s = e.iter().sum::<i64>().max(1);
@@ -1372,12 +1391,24 @@ fn order_desc_tie(v: &[i64]) -> Vec<usize> {
     idx
 }
 
-fn sampler(logits: &[i64], draw: u64, mul: Option<i64>, shift: Option<i32>,
-           top_k: Option<usize>, top_p_q: Option<i64>, q: i32,
-           big_q: i32, log2e: i64, chain: &[i64]) -> usize {
+fn sampler(
+    logits: &[i64],
+    draw: u64,
+    mul: Option<i64>,
+    shift: Option<i32>,
+    top_k: Option<usize>,
+    top_p_q: Option<i64>,
+    q: i32,
+    big_q: i32,
+    log2e: i64,
+    chain: &[i64],
+) -> usize {
     if mul.is_none() {
-        let (best, _) = logits.iter().enumerate()
-            .max_by(|(i, a), (j, b)| a.cmp(b).then(j.cmp(i))).unwrap();
+        let (best, _) = logits
+            .iter()
+            .enumerate()
+            .max_by(|(i, a), (j, b)| a.cmp(b).then(j.cmp(i)))
+            .unwrap();
         return best;
     }
     let (mu, sh) = (mul.unwrap(), shift.unwrap());
@@ -1395,7 +1426,13 @@ fn sampler(logits: &[i64], draw: u64, mul: Option<i64>, shift: Option<i32>,
     if let Some(tp) = top_p_q {
         let order = order_desc_tie(&p);
         let mut cs = 0i64;
-        let cumsum: Vec<i64> = order.iter().map(|&i| { cs += p[i]; cs }).collect();
+        let cumsum: Vec<i64> = order
+            .iter()
+            .map(|&i| {
+                cs += p[i];
+                cs
+            })
+            .collect();
         let cut = (cumsum.partition_point(|&c| c < tp) + 1).min(p.len());
         let sel = &order[..cut];
         let psel: Vec<i64> = sel.iter().map(|&i| p[i]).collect();
@@ -1407,10 +1444,18 @@ fn sampler(logits: &[i64], draw: u64, mul: Option<i64>, shift: Option<i32>,
 
 fn consume(p: &[i64], idx: &[usize], draw: u64, q: i32) -> usize {
     let tot: i64 = p.iter().sum();
-    if tot <= 0 { return idx[0]; }
+    if tot <= 0 {
+        return idx[0];
+    }
     let u = (draw & ((1u64 << q) - 1)) as i64;
     let mut cs = 0i64;
-    let cumsum: Vec<i64> = p.iter().map(|&x| { cs += x; cs }).collect();
+    let cumsum: Vec<i64> = p
+        .iter()
+        .map(|&x| {
+            cs += x;
+            cs
+        })
+        .collect();
     let pick = cumsum.partition_point(|&c| c <= u).min(p.len() - 1);
     idx[pick]
 }
@@ -1438,7 +1483,10 @@ fn main() {
     for (name, ent) in index {
         if ent["shape"].as_array().unwrap().len() == 1 {
             let sani = name.replace('/', "__");
-            gains_host.insert(name.clone(), read(&dir.join(format!("expected/gains/{sani}.bin"))));
+            gains_host.insert(
+                name.clone(),
+                read(&dir.join(format!("expected/gains/{sani}.bin"))),
+            );
         }
     }
     let w8_i8 = read(&dir.join("expected/pack/model.embed_tokens.weight.w8.bin"));
@@ -1463,8 +1511,8 @@ fn main() {
         serde_json::from_str(&String::from_utf8(read(&u4dir.join("fixtures.json"))).unwrap())
             .expect("u4 fixtures");
     let prompts_bin = read(&u4dir.join("prompts.bin"));
-    let seq_len = mfix["global"]["seq"].as_u64().unwrap() as usize;      // 384
-    let n_new = mfix["global"]["n_new"].as_u64().unwrap() as usize;      // 4
+    let seq_len = mfix["global"]["seq"].as_u64().unwrap() as usize; // 384
+    let n_new = mfix["global"]["n_new"].as_u64().unwrap() as usize; // 4
     let top_k = mfix["global"]["top_k"].as_u64().unwrap() as usize;
     let target_bits = mfix["global"]["target_bits"].as_u64().unwrap() as usize;
     let height_v = mfix["global"]["height"].as_u64().unwrap();
@@ -1473,20 +1521,34 @@ fn main() {
     let act_q = mfix["constants"]["ACT_Q"].as_i64().unwrap() as i32;
     let big_q = mfix["constants"]["Q"].as_i64().unwrap() as i32;
     let log2e_v = mfix["constants"]["LOG2E"].as_i64().unwrap();
-    let chain_fx: Vec<i64> = mfix["sqrt_chain_Q30"].as_array().unwrap()
-        .iter().map(|x| x.as_i64().unwrap()).collect();
+    let chain_fx: Vec<i64> = mfix["sqrt_chain_Q30"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_i64().unwrap())
+        .collect();
     let hexb = |s: &str| -> Vec<u8> {
-        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
     };
     let miner_b: Vec<u8> = hexb(mfix["global"]["miner_hex"].as_str().unwrap());
     let tx_root_b: Vec<u8> = hexb(mfix["global"]["tx_root_hex"].as_str().unwrap());
     let max_n = seq_len + n_new; // 388
     let out_path = std::env::var("M14_OUT").unwrap_or_else(|_| "mine_14b_units.jsonl".into());
     let units: Vec<&serde_json::Value> = if std::env::var("M14_SUBSET").is_ok() {
-        mfix["units"].as_array().unwrap().iter().filter(|u| {
-            let id = u["id"].as_str().unwrap();
-            id == "F" || (id.starts_with('u') && id[1..].parse::<usize>().map(|x| x < 10).unwrap_or(false))
-        }).collect()
+        mfix["units"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|u| {
+                let id = u["id"].as_str().unwrap();
+                id == "F"
+                    || (id.starts_with('u')
+                        && id[1..].parse::<usize>().map(|x| x < 10).unwrap_or(false))
+            })
+            .collect()
     } else {
         mfix["units"].as_array().unwrap().iter().collect()
     };
@@ -1501,9 +1563,9 @@ fn main() {
         .collect();
     let chain = sqrt_chain_host();
     let atan: [i32; 32] = [
-        843314857, 497837829, 263043837, 133525159, 67021687, 33543516, 16775851, 8388437,
-        4194283, 2097149, 1048576, 524288, 262144, 131072, 65536, 32768, 16384, 8192, 4096,
-        2048, 1024, 512, 256, 128, 64, 32, 16, 8, 4, 2, 1, 0,
+        843314857, 497837829, 263043837, 133525159, 67021687, 33543516, 16775851, 8388437, 4194283,
+        2097149, 1048576, 524288, 262144, 131072, 65536, 32768, 16384, 8192, 4096, 2048, 1024, 512,
+        256, 128, 64, 32, 16, 8, 4, 2, 1, 0,
     ];
     let pi: i64 = 3373259426;
     let two_pi: i64 = 6746518852;
@@ -1511,7 +1573,10 @@ fn main() {
     let log2e: i64 = 1549082005;
     let sqrt_hd = f64::from_bits(u64::from_le_bytes(
         (0..8)
-            .map(|i| u8::from_str_radix(&man["sqrt_hd_bits"].as_str().unwrap()[i * 2..i * 2 + 2], 16).unwrap())
+            .map(|i| {
+                u8::from_str_radix(&man["sqrt_hd_bits"].as_str().unwrap()[i * 2..i * 2 + 2], 16)
+                    .unwrap()
+            })
             .collect::<Vec<u8>>()
             .try_into()
             .unwrap(),
@@ -1550,7 +1615,11 @@ fn main() {
             label: Some("p1"),
             required_features: wgpu::Features::SHADER_F64
                 | wgpu::Features::SHADER_INT64
-                | if profiling_env { wgpu::Features::TIMESTAMP_QUERY } else { wgpu::Features::empty() },
+                | if profiling_env {
+                    wgpu::Features::TIMESTAMP_QUERY
+                } else {
+                    wgpu::Features::empty()
+                },
             required_limits: limits,
         },
         None,
@@ -1571,7 +1640,10 @@ fn main() {
         })
     };
     let mut pipelines = HashMap::new();
-    for e in ["norm", "norm2", "q16amax", "q16amax2", "q16quant", "gemm", "gemm2", "gemm2i", "rope", "scores", "scores2", "softmax", "softmax2", "wsum", "wsum2", "silumul", "embed", "addres"] {
+    for e in [
+        "norm", "norm2", "q16amax", "q16amax2", "q16quant", "gemm", "gemm2", "gemm2i", "rope",
+        "scores", "scores2", "softmax", "softmax2", "wsum", "wsum2", "silumul", "embed", "addres",
+    ] {
         pipelines.insert(e, mk_pipe(&device, &module, e));
     }
     // P1_PROFILE splits gemm2/gemm2i profiling names by mode (multiple keys registered per entry; profiling-only, zero semantic change)
@@ -1586,7 +1658,11 @@ fn main() {
         let key: &'static str = Box::leak(format!("gemm2_m0_r{r}").into_boxed_str());
         pipelines.insert(key, mk_pipe(&device, &module, "gemm2"));
     }
-    let gpu = Gpu { device: &device, queue: &queue, pipelines };
+    let gpu = Gpu {
+        device: &device,
+        queue: &queue,
+        pipelines,
+    };
 
     // buffer helpers
     fn storage_buf(device: &wgpu::Device, bytes: &[u8], extra: wgpu::BufferUsages) -> wgpu::Buffer {
@@ -1606,19 +1682,27 @@ fn main() {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         })
     }
     let dev = &device;
-    fn readback(device: &wgpu::Device, queue: &wgpu::Queue, b: &wgpu::Buffer, size: u64) -> Vec<u8> {
+    fn readback(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        b: &wgpu::Buffer,
+        size: u64,
+    ) -> Vec<u8> {
         let rb = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let mut enc =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         enc.copy_buffer_to_buffer(b, 0, &rb, 0, size);
         queue.submit(Some(enc.finish()));
         let s = rb.slice(..);
@@ -1633,14 +1717,21 @@ fn main() {
         rb.unmap();
         out
     }
-    fn readback_range(device: &wgpu::Device, queue: &wgpu::Queue, b: &wgpu::Buffer, offset: u64, size: u64) -> Vec<u8> {
+    fn readback_range(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        b: &wgpu::Buffer,
+        offset: u64,
+        size: u64,
+    ) -> Vec<u8> {
         let rb = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let mut enc =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         enc.copy_buffer_to_buffer(b, offset, &rb, 0, size);
         queue.submit(Some(enc.finish()));
         let s = rb.slice(..);
@@ -1683,11 +1774,11 @@ fn main() {
     };
 
     let dispatch = |gpu: &Gpu,
-        entry: &'static str,
-        bufids: &[&wgpu::Buffer],
-        threads: usize,
-        wg: usize,
-        group: u32| {
+                    entry: &'static str,
+                    bufids: &[&wgpu::Buffer],
+                    threads: usize,
+                    wg: usize,
+                    group: u32| {
         let pipeline = gpu.pipelines.get(entry).unwrap();
         let layout = pipeline.get_bind_group_layout(group);
         let entries: Vec<wgpu::BindGroupEntry> = bufids
@@ -1735,10 +1826,10 @@ fn main() {
     };
 
     let dispatch2 = |gpu: &Gpu,
-        entry: &'static str,
-        groups: &[(u32, Vec<(u32, &wgpu::Buffer)>)],
-        threads: usize,
-        wg: usize| {
+                     entry: &'static str,
+                     groups: &[(u32, Vec<(u32, &wgpu::Buffer)>)],
+                     threads: usize,
+                     wg: usize| {
         let pipeline = gpu.pipelines.get(entry).unwrap();
         let mut bgs = Vec::new();
         for (gi, bufs) in groups {
@@ -1796,10 +1887,42 @@ fn main() {
     let dbg_layer_now: std::cell::Cell<u32> = std::cell::Cell::new(u32::MAX);
 
     // ---- upload constants and packs
-    let freqs_b = storage_buf(&device, &freqs.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::empty());
-    let chain_b = storage_buf(&device, &chain.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::empty());
-    let atan_b = storage_buf(&device, &atan.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::empty());
-    let pos_b = storage_buf(&device, &(0..max_n as i64).collect::<Vec<_>>().iter().map(|v| *v as i32).collect::<Vec<_>>().iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::empty());
+    let freqs_b = storage_buf(
+        &device,
+        &freqs
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<u8>>(),
+        wgpu::BufferUsages::empty(),
+    );
+    let chain_b = storage_buf(
+        &device,
+        &chain
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<u8>>(),
+        wgpu::BufferUsages::empty(),
+    );
+    let atan_b = storage_buf(
+        &device,
+        &atan
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<u8>>(),
+        wgpu::BufferUsages::empty(),
+    );
+    let pos_b = storage_buf(
+        &device,
+        &(0..max_n as i64)
+            .collect::<Vec<_>>()
+            .iter()
+            .map(|v| *v as i32)
+            .collect::<Vec<_>>()
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<u8>>(),
+        wgpu::BufferUsages::empty(),
+    );
     let emb_sb = storage_buf(&device, &s_bytes, wgpu::BufferUsages::empty());
     let idsb = storage_buf(&device, &vec![0u8; max_n * 4], wgpu::BufferUsages::empty());
 
@@ -1816,8 +1939,10 @@ fn main() {
     let mut tcount = 0;
     for name in index.keys() {
         let sani = name.replace('/', "__");
-        if name.ends_with("q_norm.weight") || name.ends_with("k_norm.weight")
-            || name.ends_with("input_layernorm.weight") || name.ends_with("post_attention_layernorm.weight")
+        if name.ends_with("q_norm.weight")
+            || name.ends_with("k_norm.weight")
+            || name.ends_with("input_layernorm.weight")
+            || name.ends_with("post_attention_layernorm.weight")
             || name == "model.norm.weight"
         {
             continue; // gains
@@ -1826,10 +1951,17 @@ fn main() {
         let sb = read(&dir.join(format!("expected/pack/{sani}.s.bin")));
         if fastgemm {
             // k-major packing: word[k*ROWSP4 + (r>>2)], byte j = the int8 of row 4q+j (LE)
-            let shp = index.get(name).unwrap()["shape"].as_array().unwrap().clone();
+            let shp = index.get(name).unwrap()["shape"]
+                .as_array()
+                .unwrap()
+                .clone();
             let rows = shp[0].as_u64().unwrap() as usize;
             let kk = shp[1].as_u64().unwrap() as usize;
-            assert_eq!(wb.len(), rows * kk, "pack w8 size does not match manifest shape: {name}");
+            assert_eq!(
+                wb.len(),
+                rows * kk,
+                "pack w8 size does not match manifest shape: {name}"
+            );
             let r4 = rows.div_ceil(4);
             let mut wt = vec![0u32; kk * r4];
             for ki in 0..kk {
@@ -1845,20 +1977,32 @@ fn main() {
                 }
             }
             let bytes: Vec<u8> = wt.iter().flat_map(|v| v.to_le_bytes()).collect();
-            tb_wt.insert(name.clone(), storage_buf(&device, &bytes, wgpu::BufferUsages::empty()));
+            tb_wt.insert(
+                name.clone(),
+                storage_buf(&device, &bytes, wgpu::BufferUsages::empty()),
+            );
         } else {
             let mut w32 = Vec::with_capacity(wb.len() * 4);
             for &b in &wb {
                 w32.extend_from_slice(&(b as i8 as i32).to_le_bytes());
             }
-            tb_w8.insert(name.clone(), storage_buf(&device, &w32, wgpu::BufferUsages::empty()));
+            tb_w8.insert(
+                name.clone(),
+                storage_buf(&device, &w32, wgpu::BufferUsages::empty()),
+            );
         }
-        tb_s.insert(name.clone(), storage_buf(&device, &sb, wgpu::BufferUsages::empty()));
+        tb_s.insert(
+            name.clone(),
+            storage_buf(&device, &sb, wgpu::BufferUsages::empty()),
+        );
         tcount += 1;
     }
     let mut gain_bufs: HashMap<String, wgpu::Buffer> = HashMap::new();
     for (name, bytes) in &gains_host {
-        gain_bufs.insert(name.clone(), storage_buf(&device, bytes, wgpu::BufferUsages::empty()));
+        gain_bufs.insert(
+            name.clone(),
+            storage_buf(&device, bytes, wgpu::BufferUsages::empty()),
+        );
     }
     println!("tensors uploaded: {tcount}");
 
@@ -1866,7 +2010,10 @@ fn main() {
     // x0 replicates the embed kernel bit-exactly on host (14B embed i32 widening 3.11GB > 2GB binding limit →
     // host computes: x = rne(f64(w8[i8]) * s[row]) * gain, multiply order matches the kernel; rne=half-to-even)
     let w8_i8: Vec<i8> = w8_i8.iter().map(|&b| b as i8).collect();
-    let s_emb: Vec<f64> = s_bytes.chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect();
+    let s_emb: Vec<f64> = s_bytes
+        .chunks_exact(8)
+        .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+        .collect();
     let gain_emb = 4096.0f64;
     let mut x0_bytes: Vec<u8> = Vec::with_capacity(max_n * h_dim * 8);
     let mut embed_x0 = |seq_ids: &[i64], out: &mut Vec<u8>| {
@@ -1874,64 +2021,203 @@ fn main() {
         // p0-14b embed = per-tensor quantization (CLAUDE.md convention): s.bin is a single scalar; 0.6B per-row would be a per-row table
         for t in 0..seq_ids.len() {
             let row = seq_ids[t] as usize;
-            let s_row = if s_emb.len() == 1 { s_emb[0] } else { s_emb[row] };
+            let s_row = if s_emb.len() == 1 {
+                s_emb[0]
+            } else {
+                s_emb[row]
+            };
             for j in 0..h_dim {
                 let v = (w8_i8[row * h_dim + j] as f64 * s_row) * gain_emb;
                 let f = v.floor();
                 let diff = v - f;
-                let r: i64 = if diff > 0.5 { f as i64 + 1 }
-                    else if diff < 0.5 { f as i64 }
-                    else if (f as i64) % 2 == 0 { f as i64 } else { f as i64 + 1 };
+                let r: i64 = if diff > 0.5 {
+                    f as i64 + 1
+                } else if diff < 0.5 {
+                    f as i64
+                } else if (f as i64) % 2 == 0 {
+                    f as i64
+                } else {
+                    f as i64 + 1
+                };
                 out.extend_from_slice(&r.to_le_bytes());
             }
         }
     };
-    let mut x_b = empty_buf(&device, (max_n * h_dim * 8) as u64, wgpu::BufferUsages::empty());
-    let mut x2_b = empty_buf(&device, (max_n * h_dim * 8) as u64, wgpu::BufferUsages::empty());
-    let h_b = empty_buf(&device, (max_n * h_dim * 4) as u64, wgpu::BufferUsages::empty());
-    let a_b = empty_buf(&device, (max_n * h_dim * 4) as u64, wgpu::BufferUsages::empty());
-    let step_b = empty_buf(&device, 8, wgpu::BufferUsages::empty());      // q16 output step scalar
-    let amax_b = empty_buf(&device, 4, wgpu::BufferUsages::empty());      // atomicMax workspace
-    let q_raw_b = empty_buf(&device, (max_n * qdim * 4) as u64, wgpu::BufferUsages::empty());
-    let k_raw_b = empty_buf(&device, (max_n * kvdim * 4) as u64, wgpu::BufferUsages::empty());
-    let v_b = empty_buf(&device, (max_n * kvdim * 4) as u64, wgpu::BufferUsages::empty());
-    let qn_b = empty_buf(&device, (max_n * qdim * 4) as u64, wgpu::BufferUsages::empty());
-    let kn_b = empty_buf(&device, (max_n * kvdim * 4) as u64, wgpu::BufferUsages::empty());
-    let q_fx_b = empty_buf(&device, (max_n * qdim * 4) as u64, wgpu::BufferUsages::empty());
-    let k_fx_b = empty_buf(&device, (max_n * qdim * 4) as u64, wgpu::BufferUsages::empty());
-    let qa_b = empty_buf(&device, (max_n * qdim * 4) as u64, wgpu::BufferUsages::empty());
-    let ka_b = empty_buf(&device, (max_n * qdim * 4) as u64, wgpu::BufferUsages::empty());
+    let mut x_b = empty_buf(
+        &device,
+        (max_n * h_dim * 8) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let mut x2_b = empty_buf(
+        &device,
+        (max_n * h_dim * 8) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let h_b = empty_buf(
+        &device,
+        (max_n * h_dim * 4) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let a_b = empty_buf(
+        &device,
+        (max_n * h_dim * 4) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let step_b = empty_buf(&device, 8, wgpu::BufferUsages::empty()); // q16 output step scalar
+    let amax_b = empty_buf(&device, 4, wgpu::BufferUsages::empty()); // atomicMax workspace
+    let q_raw_b = empty_buf(
+        &device,
+        (max_n * qdim * 4) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let k_raw_b = empty_buf(
+        &device,
+        (max_n * kvdim * 4) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let v_b = empty_buf(
+        &device,
+        (max_n * kvdim * 4) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let qn_b = empty_buf(
+        &device,
+        (max_n * qdim * 4) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let kn_b = empty_buf(
+        &device,
+        (max_n * kvdim * 4) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let q_fx_b = empty_buf(
+        &device,
+        (max_n * qdim * 4) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let k_fx_b = empty_buf(
+        &device,
+        (max_n * qdim * 4) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let qa_b = empty_buf(
+        &device,
+        (max_n * qdim * 4) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let ka_b = empty_buf(
+        &device,
+        (max_n * qdim * 4) as u64,
+        wgpu::BufferUsages::empty(),
+    );
     let qs_b = empty_buf(&device, 8, wgpu::BufferUsages::empty());
     let ks_b = empty_buf(&device, 8, wgpu::BufferUsages::empty());
-    let va_b = empty_buf(&device, (max_n * kvdim * 4) as u64, wgpu::BufferUsages::empty());
+    let va_b = empty_buf(
+        &device,
+        (max_n * kvdim * 4) as u64,
+        wgpu::BufferUsages::empty(),
+    );
     let vs_b = empty_buf(&device, 8, wgpu::BufferUsages::empty());
-    let sc_b = empty_buf(&device, (max_n * nh * max_n * 4) as u64, wgpu::BufferUsages::empty());
-    let probs_b = empty_buf(&device, (max_n * nh * max_n * 8) as u64, wgpu::BufferUsages::empty());
-    let attn_b = empty_buf(&device, (max_n * qdim * 8) as u64, wgpu::BufferUsages::empty());
-    let o_out_b = empty_buf(&device, (max_n * h_dim * 8) as u64, wgpu::BufferUsages::empty());
-    let act_b = empty_buf(&device, (max_n * inter * 8) as u64, wgpu::BufferUsages::empty());
-    let g_rawb = empty_buf(&device, (max_n * inter * 4) as u64, wgpu::BufferUsages::empty());
-    let u_rawb = empty_buf(&device, (max_n * inter * 4) as u64, wgpu::BufferUsages::empty());
-    let d_outb = empty_buf(&device, (max_n * h_dim * 8) as u64, wgpu::BufferUsages::empty());
+    let sc_b = empty_buf(
+        &device,
+        (max_n * nh * max_n * 4) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let probs_b = empty_buf(
+        &device,
+        (max_n * nh * max_n * 8) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let attn_b = empty_buf(
+        &device,
+        (max_n * qdim * 8) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let o_out_b = empty_buf(
+        &device,
+        (max_n * h_dim * 8) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let act_b = empty_buf(
+        &device,
+        (max_n * inter * 8) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let g_rawb = empty_buf(
+        &device,
+        (max_n * inter * 4) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let u_rawb = empty_buf(
+        &device,
+        (max_n * inter * 4) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let d_outb = empty_buf(
+        &device,
+        (max_n * h_dim * 8) as u64,
+        wgpu::BufferUsages::empty(),
+    );
     let err_b = empty_buf(&device, 4, wgpu::BufferUsages::empty());
     let dummy_b = empty_buf(&device, 8, wgpu::BufferUsages::empty());
     let gdbg_b = empty_buf(&device, 64, wgpu::BufferUsages::empty());
     let qdbg_b = empty_buf(&device, 16, wgpu::BufferUsages::empty());
-    let logits_b = empty_buf(&device, (max_n * vocab * 8) as u64, wgpu::BufferUsages::empty());
+    let logits_b = empty_buf(
+        &device,
+        (max_n * vocab * 8) as u64,
+        wgpu::BufferUsages::empty(),
+    );
 
     // (decode_14b's L0 x_in readback and embed dead-code block removed here — U4 embeds/uploads the current sequence per forward)
 
     // ---- per-layer stage wrappers
-    let q16 = |input: &wgpu::Buffer, nelem: usize, trows: usize, k: usize, out: &wgpu::Buffer, step: &wgpu::Buffer| {
-        let p1 = storage_buf(&device, &u32p(&[trows as u32, k as u32]), wgpu::BufferUsages::empty());
+    let q16 = |input: &wgpu::Buffer,
+               nelem: usize,
+               trows: usize,
+               k: usize,
+               out: &wgpu::Buffer,
+               step: &wgpu::Buffer| {
+        let p1 = storage_buf(
+            &device,
+            &u32p(&[trows as u32, k as u32]),
+            wgpu::BufferUsages::empty(),
+        );
         queue.write_buffer(&amax_b, 0, &0u32.to_le_bytes());
-        if fastgemm { dispatch(&gpu, "q16amax2", &[input, &amax_b, &p1], trows * 256, 256, 0); } else { dispatch(&gpu, "q16amax", &[input, &amax_b, &p1], trows, 64, 0); }
+        if fastgemm {
+            dispatch(
+                &gpu,
+                "q16amax2",
+                &[input, &amax_b, &p1],
+                trows * 256,
+                256,
+                0,
+            );
+        } else {
+            dispatch(&gpu, "q16amax", &[input, &amax_b, &p1], trows, 64, 0);
+        }
         let p2 = storage_buf(&device, &u32p(&[nelem as u32]), wgpu::BufferUsages::empty());
-        dispatch(&gpu, "q16quant", &[input, &amax_b, out, step, &p2, &qdbg_b], nelem, 256, 0);
+        dispatch(
+            &gpu,
+            "q16quant",
+            &[input, &amax_b, out, step, &p2, &qdbg_b],
+            nelem,
+            256,
+            0,
+        );
     };
-    let gemm = |in32: &wgpu::Buffer, in64: &wgpu::Buffer, trows: usize, k: usize, rows: usize, mode: u32,
-                in_i64: u32, wname: &str, out32: &wgpu::Buffer, out64: &wgpu::Buffer,
-                gsc0: &wgpu::Buffer, gsc1: &wgpu::Buffer, gsc2: &wgpu::Buffer| {
+    let gemm = |in32: &wgpu::Buffer,
+                in64: &wgpu::Buffer,
+                trows: usize,
+                k: usize,
+                rows: usize,
+                mode: u32,
+                in_i64: u32,
+                wname: &str,
+                out32: &wgpu::Buffer,
+                out64: &wgpu::Buffer,
+                gsc0: &wgpu::Buffer,
+                gsc1: &wgpu::Buffer,
+                gsc2: &wgpu::Buffer| {
         let sb = tb_s.get(wname).unwrap();
         if fastgemm {
             // gemm2 v3: tile=rb*T+t (rb-major/t-minor), RB=ceil(ROWS/1024) (4 outputs/lane),
@@ -1943,10 +2229,30 @@ fn main() {
             let gate: u32 = 2113664; // floor(2^31/(8*127)): mode 3 amax gate bound (in-domain window / out-of-domain i64, union = full domain)
             let f4t: u32 = if mode == 0 && m0t4 { 1 } else { 0 }; // m0 4-t batching flag (P1_M0T4=0 falls back to the old path)
             let wt = tb_wt.get(wname).unwrap();
-            let prm = storage_buf(&device, &u32p(&[trows as u32, k as u32, rows as u32, mode, in_i64, d, rb as u32, rowsp4, win, gate, f4t]), wgpu::BufferUsages::empty());
+            let prm = storage_buf(
+                &device,
+                &u32p(&[
+                    trows as u32,
+                    k as u32,
+                    rows as u32,
+                    mode,
+                    in_i64,
+                    d,
+                    rb as u32,
+                    rowsp4,
+                    win,
+                    gate,
+                    f4t,
+                ]),
+                wgpu::BufferUsages::empty(),
+            );
             // profiling name split by mode; IN_I64=1 (modes 1/2) uses the gemm2i entry (register allocation isolation)
             let ename: &'static str = if in_i64 == 1 {
-                if profiling { Box::leak(format!("gemm2i_m{mode}").into_boxed_str()) } else { "gemm2i" }
+                if profiling {
+                    Box::leak(format!("gemm2i_m{mode}").into_boxed_str())
+                } else {
+                    "gemm2i"
+                }
             } else if profiling {
                 // mode 0 splits profiling keys by site shape (rows 2048=q / 1024=k·v·gate·up — m0 deep-dive forensics:
                 // the time distribution across same-mode different-rows/calls decides the staging design target; profiling-only, zero semantic change)
@@ -1955,20 +2261,70 @@ fn main() {
                 } else {
                     Box::leak(format!("gemm2_m{mode}").into_boxed_str())
                 }
-            } else { "gemm2" };
+            } else {
+                "gemm2"
+            };
             // gemm2i's dead bindings are pruned by naga → referenced binding indices={1,2,4,6,8,9,10}; map them explicitly with dispatch2
             if in_i64 == 1 {
-                dispatch2(&gpu, ename, &[(0, vec![(1u32, in64), (2u32, wt), (4u32, sb), (6u32, out64), (8u32, &prm), (9u32, gsc0), (10u32, gsc1)])], d as usize * 256, 256);
+                dispatch2(
+                    &gpu,
+                    ename,
+                    &[(
+                        0,
+                        vec![
+                            (1u32, in64),
+                            (2u32, wt),
+                            (4u32, sb),
+                            (6u32, out64),
+                            (8u32, &prm),
+                            (9u32, gsc0),
+                            (10u32, gsc1),
+                        ],
+                    )],
+                    d as usize * 256,
+                    256,
+                );
             } else {
-                dispatch(&gpu, ename, &[in32, in64, wt, &amax_b, sb, out32, out64, &err_b, &prm, gsc0, gsc1, gsc2], d as usize * 256, 256, 0);
+                dispatch(
+                    &gpu,
+                    ename,
+                    &[
+                        in32, in64, wt, &amax_b, sb, out32, out64, &err_b, &prm, gsc0, gsc1, gsc2,
+                    ],
+                    d as usize * 256,
+                    256,
+                    0,
+                );
             }
         } else {
             let wg = ((trows * rows) as u32).div_ceil(256).min(65535);
             let stride = wg * 256u32;
             let dbg_layer: u32 = dbg_layer_now.get();
-            let prm = storage_buf(&device, &u32p(&[trows as u32, k as u32, rows as u32, mode, in_i64, stride, dbg_layer, 0]), wgpu::BufferUsages::empty());
+            let prm = storage_buf(
+                &device,
+                &u32p(&[
+                    trows as u32,
+                    k as u32,
+                    rows as u32,
+                    mode,
+                    in_i64,
+                    stride,
+                    dbg_layer,
+                    0,
+                ]),
+                wgpu::BufferUsages::empty(),
+            );
             let wb = tb_w8.get(wname).unwrap();
-            dispatch(&gpu, "gemm", &[in32, in64, wb, sb, out32, out64, &err_b, &prm, gsc0, gsc1, gsc2, &gdbg_b], (wg * 256) as usize, 256, 0);
+            dispatch(
+                &gpu,
+                "gemm",
+                &[
+                    in32, in64, wb, sb, out32, out64, &err_b, &prm, gsc0, gsc1, gsc2, &gdbg_b,
+                ],
+                (wg * 256) as usize,
+                256,
+                0,
+            );
         }
     };
     let gain_f_b = storage_buf(&device, &4096f64.to_le_bytes(), wgpu::BufferUsages::empty());
@@ -1987,8 +2343,12 @@ fn main() {
         let nonce = unit["nonce"].as_u64().unwrap();
         let seed_hex_f = unit["seed_hex"].as_str().unwrap().to_string();
         let prompt_sha_f = unit["prompt_sha16"].as_str().unwrap().to_string();
-        let draws_f: Vec<u64> = unit["draws"].as_array().unwrap().iter()
-            .map(|d| u64::from_str_radix(d.as_str().unwrap(), 16).unwrap()).collect();
+        let draws_f: Vec<u64> = unit["draws"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| u64::from_str_radix(d.as_str().unwrap(), 16).unwrap())
+            .collect();
         // G2-harness: seed (pow_seed Rust port vs fixture official)
         let prev_hex = unit["prev_hash_hex"].as_str().unwrap();
         let prev_b: Vec<u8> = hexb(prev_hex);
@@ -2012,11 +2372,18 @@ fn main() {
             fixture_ids.clone()
         } else {
             let off = unit["prompt_index"].as_u64().unwrap() as usize * seq_len * 8;
-            prompts_bin[off..off + seq_len * 8].chunks_exact(8)
-                .map(|c| i64::from_le_bytes(c.try_into().unwrap())).collect()
+            prompts_bin[off..off + seq_len * 8]
+                .chunks_exact(8)
+                .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+                .collect()
         };
         {
-            let ph = Sha256::digest(&prompt.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
+            let ph = Sha256::digest(
+                &prompt
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect::<Vec<u8>>(),
+            );
             let ph16: String = ph.iter().take(8).map(|b| format!("{b:02x}")).collect();
             if ph16 != prompt_sha_f {
                 println!("M14-FAIL G2 prompt_sha16 {uid}: {ph16} != {prompt_sha_f}");
@@ -2040,308 +2407,684 @@ fn main() {
             let t0 = std::time::Instant::now();
             let mut tape: Vec<String> = Vec::new();
             for li in 0..layers {
-        let pfx = format!("model.layers.{li}.");
-dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
-        let tag = if li == 0 { "L0" } else if li == 10 { "L10" } else { "L?" };
-        // 1. input_layernorm (x i64 → h i32, shared gain)
-        {
-            let prm = storage_buf(&device, &u32p(&[n as u32, h_dim as u32, 1, 1]), wgpu::BufferUsages::empty());
-            let gb = gain_bufs.get(&(pfx.clone() + "input_layernorm.weight")).unwrap();
-            if fastgemm { dispatch(&gpu, "norm2", &[&x_b, &x_b, gb, &h_b, &prm], n * 256, 256, 0); } else { dispatch(&gpu, "norm", &[&x_b, &x_b, gb, &h_b, &prm], n, 64, 0); }
-        }
-        if trace && (li == 0 || li == 10) {
-            let hb = readback(&device, &queue, &h_b, (n * h_dim * 4) as u64);
-            println!("{tag} h_fx {}", sha16(&hb));
-            if li == 0 {
-                assert_eq!(sha16(&hb), "2098dc4e225f0cc9", "h_fx");
-            }
-        }
-        // 2. q16(h) → a + step (whole-tensor amax semantics)
-        q16(&h_b, n * h_dim, n, h_dim, &a_b, &step_b);
-        // 3. q/k/v gemm (mode 0)
-        for (wname, outb, rows) in [
-            (pfx.clone() + "self_attn.q_proj.weight", &q_raw_b, qdim),
-            (pfx.clone() + "self_attn.k_proj.weight", &k_raw_b, kvdim),
-            (pfx.clone() + "self_attn.v_proj.weight", &v_b, kvdim),
-        ] {
-            gemm(&a_b, &a_b, n, h_dim, rows, 0, 0, &wname, outb, &dummy_b, &zero_f_b, &zero_f_b, &step_b);
-        }
-        if trace && (li == 0 || li == 10) {
-            let qb = readback(&device, &queue, &qdbg_b, 16);
-            let mut qbits = String::new();
-            for i in 0..4 {
-                let b = u32::from_le_bytes(qb[i * 4..i * 4 + 4].try_into().unwrap());
-                qbits.push_str(&format!("{b:08x} "));
-            }
-            println!("L0 q16_dbg [q32, rne, step32, f32(h)] = {qbits}");
-            let gb = readback(&device, &queue, &gdbg_b, 64);
-            let mut gbits = String::new();
-            for i in 0..4 {
-                let b = u64::from_le_bytes(gb[i * 8..i * 8 + 8].try_into().unwrap());
-                gbits.push_str(&format!("{b:016x} "));
-            }
-            println!("L0 gemm_dbg [total,stepa,s,v] bits = {gbits}");
-            let ab = readback(&device, &queue, &a_b, 32);
-            std::fs::write("p1_a_gpu.bin", &readback(&device, &queue, &a_b, (n * h_dim * 4) as u64)).unwrap();
-            let st = readback(&device, &queue, &step_b, 8);
-            let mut smp = String::new();
-            for i in 0..8 {
-                let v = i32::from_le_bytes(ab[i * 4..i * 4 + 4].try_into().unwrap());
-                smp.push_str(&format!("{v} "));
-            }
-            println!("L0 a[0..8] = {smp} step_bits={:016x}", u64::from_le_bytes(st.try_into().unwrap()));
-            for (nm, b, sz, exp) in [
-                ("q_raw", &q_raw_b, n * qdim * 4, "58cc4674f323c519"),
-                ("k_raw", &k_raw_b, n * kvdim * 4, "b702d8af6e57787e"),
-                ("v_fx", &v_b, n * kvdim * 4, "fea8cde9ab3f2065"),
-            ] {
-                let rb = readback(&device, &queue, b, sz as u64);
-                if nm == "q_raw" {
-                    std::fs::write("p1_qraw_gpu.bin", &rb).unwrap();
+                let pfx = format!("model.layers.{li}.");
+                dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
+                let tag = if li == 0 {
+                    "L0"
+                } else if li == 10 {
+                    "L10"
+                } else {
+                    "L?"
+                };
+                // 1. input_layernorm (x i64 → h i32, shared gain)
+                {
+                    let prm = storage_buf(
+                        &device,
+                        &u32p(&[n as u32, h_dim as u32, 1, 1]),
+                        wgpu::BufferUsages::empty(),
+                    );
+                    let gb = gain_bufs
+                        .get(&(pfx.clone() + "input_layernorm.weight"))
+                        .unwrap();
+                    if fastgemm {
+                        dispatch(
+                            &gpu,
+                            "norm2",
+                            &[&x_b, &x_b, gb, &h_b, &prm],
+                            n * 256,
+                            256,
+                            0,
+                        );
+                    } else {
+                        dispatch(&gpu, "norm", &[&x_b, &x_b, gb, &h_b, &prm], n, 64, 0);
+                    }
                 }
-                let mut smp = String::new();
-                for i in 0..6 {
-                    let v = i32::from_le_bytes(rb[i * 4..i * 4 + 4].try_into().unwrap());
-                    smp.push_str(&format!("{v} "));
+                if trace && (li == 0 || li == 10) {
+                    let hb = readback(&device, &queue, &h_b, (n * h_dim * 4) as u64);
+                    println!("{tag} h_fx {}", sha16(&hb));
+                    if li == 0 {
+                        assert_eq!(sha16(&hb), "2098dc4e225f0cc9", "h_fx");
+                    }
                 }
-                println!("{tag} {nm}[0..6] = {smp} hash {}", sha16(&rb));
-                if li == 0 { assert_eq!(sha16(&rb), exp, "{nm}"); }
-            }
-        }
-        if trace && li == 10 {
-            let hb = readback(&device, &queue, &h_b, (n * h_dim * 4) as u64);
-            println!("{tag} h_fx {}", sha16(&hb));
-            let st = readback(&device, &queue, &step_b, 8);
-            println!("{tag} step_h_bits {:016x}", u64::from_le_bytes(st.try_into().unwrap()));
-            let ab = readback(&device, &queue, &a_b, 32);
-            let mut smp = String::new();
-            for i in 0..8 {
-                let v = i32::from_le_bytes(ab[i * 4..i * 4 + 4].try_into().unwrap());
-                smp.push_str(&format!("{v} "));
-            }
-            println!("{tag} a_h[0..8] = {smp}");
-            let qr = readback(&device, &queue, &q_raw_b, (n * qdim * 4) as u64);
-            println!("{tag} q_raw {}", sha16(&qr));
-            let vb = readback(&device, &queue, &v_b, (n * kvdim * 4) as u64);
-            println!("{tag} v_fx {}", sha16(&vb));
-        }
-        // 4. QK-Norm (i32 input, one shared gain, per-head rows)
-        for (wname, inb, rows, outb) in [
-            (pfx.clone() + "self_attn.q_norm.weight", &q_raw_b, n * nh, &qn_b),
-            (pfx.clone() + "self_attn.k_norm.weight", &k_raw_b, n * kvh, &kn_b),
-        ] {
-            let prm = storage_buf(&device, &u32p(&[rows as u32, hd as u32, 0, 1]), wgpu::BufferUsages::empty());
-            let gb = gain_bufs.get(&wname).unwrap();
-            if fastgemm { dispatch(&gpu, "norm2", &[inb, inb, gb, outb, &prm], rows * 256, 256, 0); } else { dispatch(&gpu, "norm", &[inb, inb, gb, outb, &prm], rows, 64, 0); }
-        }
-        // 5. rope (q: REP=1; k: REP=rep → NH layout)
-        {
-            let cst = storage_buf(&device, &[pi, two_pi, cgain].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::empty());
-            let prmq = storage_buf(&device, &u32p(&[n as u32, nh as u32, hd as u32, 1]), wgpu::BufferUsages::empty());
-            dispatch2(&gpu, "rope", &[(0, vec![(0u32, &qn_b), (1u32, &q_fx_b), (2u32, &freqs_b), (3u32, &pos_b), (4u32, &prmq), (5u32, &cst)]), (1, vec![(1u32, &atan_b)])], n * nh * (hd / 2), 256);
-            let prmk = storage_buf(&device, &u32p(&[n as u32, kvh as u32, hd as u32, rep as u32]), wgpu::BufferUsages::empty());
-            dispatch2(&gpu, "rope", &[(0, vec![(0u32, &kn_b), (1u32, &k_fx_b), (2u32, &freqs_b), (3u32, &pos_b), (4u32, &prmk), (5u32, &cst)]), (1, vec![(1u32, &atan_b)])], n * nh * (hd / 2), 256);
-        }
-        if trace && (li == 0 || li == 10) {
-            for (nm, b, sz, exp) in [
-                ("q_fx", &q_fx_b, n * qdim * 4, "701a4c3f0de8e7f3"),
-                ("k_fx_rep", &k_fx_b, n * qdim * 4, "c4e828459aea5ee2"),
-            ] {
-                let rb = readback(&device, &queue, b, sz as u64);
-                println!("{tag} {nm} {}", sha16(&rb));
-                if li == 0 { assert_eq!(sha16(&rb), exp, "{nm}"); }
-            }
-        }
-        // 6. q16(q_fx/k_fx/v) → qa/ka/va + qs/ks/vs scalars
-        q16(&q_fx_b, n * qdim, n, qdim, &qa_b, &qs_b);
-        q16(&k_fx_b, n * qdim, n, qdim, &ka_b, &ks_b);
-        q16(&v_b, n * kvdim, n, kvdim, &va_b, &vs_b);
-        if trace && (li == 0 || li == 10) {
-            std::fs::write("p1_qa_gpu.bin", &readback(&device, &queue, &qa_b, (n * qdim * 4) as u64)).unwrap();
-            for (nm, b, sz, exp) in [
-                ("q16m", &qa_b, n * qdim * 4, "e020563a5286fcd6"),   // i32 byte-granularity hash (same convention as the oracle probe)
-                ("k16m", &ka_b, n * qdim * 4, "bca08d94eb4dc7d2"),
-            ] {
-                let rb = readback(&device, &queue, b, sz as u64);
-                println!("{tag} {nm} {}", sha16(&rb));
-                if li == 0 { assert_eq!(sha16(&rb), exp, "{nm}"); }
-            }
-        }
-        // 7. scores → sc32
-        {
-            let scst = storage_buf(&device, &[sqrt_hd, 4096.0f64].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::empty());
-            if fastgemm && hd == 128 {
-                // scores2: 16x16 tile/workgroup, shared-memory staging (padded against bank conflicts) + 4-way ILP chunked sums; HD==128 hard contract
-                let qb = n.div_ceil(16);
-                let ntile = nh * qb * qb;
-                let d = (ntile as u32).min(65535);
-                let prm = storage_buf(&device, &u32p(&[n as u32, nh as u32, hd as u32, d, qb as u32]), wgpu::BufferUsages::empty());
-                dispatch(&gpu, "scores2", &[&qa_b, &ka_b, &qs_b, &ks_b, &sc_b, &prm, &scst], d as usize * 256, 256, 0);
-            } else {
-                let prm = storage_buf(&device, &u32p(&[n as u32, nh as u32, hd as u32, kvh as u32]), wgpu::BufferUsages::empty());
-                dispatch(&gpu, "scores", &[&qa_b, &ka_b, &qs_b, &ks_b, &sc_b, &prm, &scst], n * nh * n, 256, 0);
-            }
-        }
-        // 8. softmax (group0 params+log2e; group1 chain+atan)
-        {
-            let prm = storage_buf(&device, &u32p(&[n as u32, nh as u32]), wgpu::BufferUsages::empty());
-            if fastgemm { dispatch2(&gpu, "softmax2", &[(0, vec![(0u32, &sc_b), (1u32, &probs_b), (2u32, &prm), (3u32, &log2e_b)]), (1, vec![(0u32, &chain_b)])], n * nh * 256, 256); } else { dispatch2(&gpu, "softmax", &[(0, vec![(0u32, &sc_b), (1u32, &probs_b), (2u32, &prm), (3u32, &log2e_b)]), (1, vec![(0u32, &chain_b)])], n * nh, 64); }
-        }
-        if trace && (li == 0 || li == 10) {
-            let scb = readback(&device, &queue, &sc_b, 32);
-            let mut smp = String::new();
-            for i in 0..8 {
-                let v = i32::from_le_bytes(scb[i * 4..i * 4 + 4].try_into().unwrap());
-                smp.push_str(&format!("{v} "));
-            }
-            println!("{tag} sc32[0,0,0..8] = {smp}");
-            let pr = readback(&device, &queue, &probs_b, (n * 8) as u64);
-            println!("{tag} probs_q0h0 {}", sha16(&pr));
-            if li == 0 { assert_eq!(sha16(&pr), "d14dd99905bc1986", "probs_q0h0"); }
-        }
-        // 9. wsum → attn_T (i64) — wsum2 (4-way ILP chunked + branchless) is the default; P1_WSUM2=0 falls back to the v1 baseline
-        {
-            let prm = storage_buf(&device, &u32p(&[n as u32, nh as u32, kvh as u32, hd as u32]), wgpu::BufferUsages::empty());
-            let fastwsum = std::env::var("P1_WSUM2").map(|v| v != "0").unwrap_or(true);
-            if fastwsum {
-                dispatch(&gpu, "wsum2", &[&probs_b, &va_b, &attn_b, &prm], n * qdim, 256, 0);
-            } else {
-                dispatch(&gpu, "wsum", &[&probs_b, &va_b, &attn_b, &prm], n * qdim, 256, 0);
-            }
-        }
-        if trace && (li == 0 || li == 10) {
-            let ab = readback(&device, &queue, &attn_b, (n * qdim * 8) as u64);
-            println!("{tag} attn_t {}", sha16(&ab));
-            if li == 0 { assert_eq!(sha16(&ab), "61bb80fd9f73b3b6", "attn_t"); }
-        }
-        // 10. o_proj gemm (mode 1, i64 input) → residual add
-        gemm(&v_b, &attn_b, n, qdim, h_dim, 1, 1, &(pfx.clone() + "self_attn.o_proj.weight"), &dummy_b, &o_out_b, &vs_b, &gain_f_b, &zero_f_b);
-        {
-            let prm = storage_buf(&device, &u32p(&[(n * h_dim) as u32]), wgpu::BufferUsages::empty());
-            dispatch(&gpu, "addres", &[&x_b, &o_out_b, &x2_b, &prm], n * h_dim, 256, 0);
-        }
-        std::mem::swap(&mut x_b, &mut x2_b);
-        if trace && (li == 0 || li == 10) {
-            let xb = readback(&device, &queue, &x_b, (n * h_dim * 8) as u64);
-            if li == 10 {
-                std::fs::write("p1_xattn_gpu.bin", &xb).unwrap();
-                let gb = readback(&device, &queue, &gdbg_b, 64);
-                let mut gbits = String::new();
-                for i in 0..4 {
-                    let b = u64::from_le_bytes(gb[i * 8..i * 8 + 8].try_into().unwrap());
-                    gbits.push_str(&format!("{b:016x} "));
+                // 2. q16(h) → a + step (whole-tensor amax semantics)
+                q16(&h_b, n * h_dim, n, h_dim, &a_b, &step_b);
+                // 3. q/k/v gemm (mode 0)
+                for (wname, outb, rows) in [
+                    (pfx.clone() + "self_attn.q_proj.weight", &q_raw_b, qdim),
+                    (pfx.clone() + "self_attn.k_proj.weight", &k_raw_b, kvdim),
+                    (pfx.clone() + "self_attn.v_proj.weight", &v_b, kvdim),
+                ] {
+                    gemm(
+                        &a_b, &a_b, n, h_dim, rows, 0, 0, &wname, outb, &dummy_b, &zero_f_b,
+                        &zero_f_b, &step_b,
+                    );
                 }
-                println!("{tag} o_dbg [total,vs,o_s,v] = {gbits}");
+                if trace && (li == 0 || li == 10) {
+                    let qb = readback(&device, &queue, &qdbg_b, 16);
+                    let mut qbits = String::new();
+                    for i in 0..4 {
+                        let b = u32::from_le_bytes(qb[i * 4..i * 4 + 4].try_into().unwrap());
+                        qbits.push_str(&format!("{b:08x} "));
+                    }
+                    println!("L0 q16_dbg [q32, rne, step32, f32(h)] = {qbits}");
+                    let gb = readback(&device, &queue, &gdbg_b, 64);
+                    let mut gbits = String::new();
+                    for i in 0..4 {
+                        let b = u64::from_le_bytes(gb[i * 8..i * 8 + 8].try_into().unwrap());
+                        gbits.push_str(&format!("{b:016x} "));
+                    }
+                    println!("L0 gemm_dbg [total,stepa,s,v] bits = {gbits}");
+                    let ab = readback(&device, &queue, &a_b, 32);
+                    std::fs::write(
+                        "p1_a_gpu.bin",
+                        &readback(&device, &queue, &a_b, (n * h_dim * 4) as u64),
+                    )
+                    .unwrap();
+                    let st = readback(&device, &queue, &step_b, 8);
+                    let mut smp = String::new();
+                    for i in 0..8 {
+                        let v = i32::from_le_bytes(ab[i * 4..i * 4 + 4].try_into().unwrap());
+                        smp.push_str(&format!("{v} "));
+                    }
+                    println!(
+                        "L0 a[0..8] = {smp} step_bits={:016x}",
+                        u64::from_le_bytes(st.try_into().unwrap())
+                    );
+                    for (nm, b, sz, exp) in [
+                        ("q_raw", &q_raw_b, n * qdim * 4, "58cc4674f323c519"),
+                        ("k_raw", &k_raw_b, n * kvdim * 4, "b702d8af6e57787e"),
+                        ("v_fx", &v_b, n * kvdim * 4, "fea8cde9ab3f2065"),
+                    ] {
+                        let rb = readback(&device, &queue, b, sz as u64);
+                        if nm == "q_raw" {
+                            std::fs::write("p1_qraw_gpu.bin", &rb).unwrap();
+                        }
+                        let mut smp = String::new();
+                        for i in 0..6 {
+                            let v = i32::from_le_bytes(rb[i * 4..i * 4 + 4].try_into().unwrap());
+                            smp.push_str(&format!("{v} "));
+                        }
+                        println!("{tag} {nm}[0..6] = {smp} hash {}", sha16(&rb));
+                        if li == 0 {
+                            assert_eq!(sha16(&rb), exp, "{nm}");
+                        }
+                    }
+                }
+                if trace && li == 10 {
+                    let hb = readback(&device, &queue, &h_b, (n * h_dim * 4) as u64);
+                    println!("{tag} h_fx {}", sha16(&hb));
+                    let st = readback(&device, &queue, &step_b, 8);
+                    println!(
+                        "{tag} step_h_bits {:016x}",
+                        u64::from_le_bytes(st.try_into().unwrap())
+                    );
+                    let ab = readback(&device, &queue, &a_b, 32);
+                    let mut smp = String::new();
+                    for i in 0..8 {
+                        let v = i32::from_le_bytes(ab[i * 4..i * 4 + 4].try_into().unwrap());
+                        smp.push_str(&format!("{v} "));
+                    }
+                    println!("{tag} a_h[0..8] = {smp}");
+                    let qr = readback(&device, &queue, &q_raw_b, (n * qdim * 4) as u64);
+                    println!("{tag} q_raw {}", sha16(&qr));
+                    let vb = readback(&device, &queue, &v_b, (n * kvdim * 4) as u64);
+                    println!("{tag} v_fx {}", sha16(&vb));
+                }
+                // 4. QK-Norm (i32 input, one shared gain, per-head rows)
+                for (wname, inb, rows, outb) in [
+                    (
+                        pfx.clone() + "self_attn.q_norm.weight",
+                        &q_raw_b,
+                        n * nh,
+                        &qn_b,
+                    ),
+                    (
+                        pfx.clone() + "self_attn.k_norm.weight",
+                        &k_raw_b,
+                        n * kvh,
+                        &kn_b,
+                    ),
+                ] {
+                    let prm = storage_buf(
+                        &device,
+                        &u32p(&[rows as u32, hd as u32, 0, 1]),
+                        wgpu::BufferUsages::empty(),
+                    );
+                    let gb = gain_bufs.get(&wname).unwrap();
+                    if fastgemm {
+                        dispatch(
+                            &gpu,
+                            "norm2",
+                            &[inb, inb, gb, outb, &prm],
+                            rows * 256,
+                            256,
+                            0,
+                        );
+                    } else {
+                        dispatch(&gpu, "norm", &[inb, inb, gb, outb, &prm], rows, 64, 0);
+                    }
+                }
+                // 5. rope (q: REP=1; k: REP=rep → NH layout)
+                {
+                    let cst = storage_buf(
+                        &device,
+                        &[pi, two_pi, cgain]
+                            .iter()
+                            .flat_map(|v| v.to_le_bytes())
+                            .collect::<Vec<u8>>(),
+                        wgpu::BufferUsages::empty(),
+                    );
+                    let prmq = storage_buf(
+                        &device,
+                        &u32p(&[n as u32, nh as u32, hd as u32, 1]),
+                        wgpu::BufferUsages::empty(),
+                    );
+                    dispatch2(
+                        &gpu,
+                        "rope",
+                        &[
+                            (
+                                0,
+                                vec![
+                                    (0u32, &qn_b),
+                                    (1u32, &q_fx_b),
+                                    (2u32, &freqs_b),
+                                    (3u32, &pos_b),
+                                    (4u32, &prmq),
+                                    (5u32, &cst),
+                                ],
+                            ),
+                            (1, vec![(1u32, &atan_b)]),
+                        ],
+                        n * nh * (hd / 2),
+                        256,
+                    );
+                    let prmk = storage_buf(
+                        &device,
+                        &u32p(&[n as u32, kvh as u32, hd as u32, rep as u32]),
+                        wgpu::BufferUsages::empty(),
+                    );
+                    dispatch2(
+                        &gpu,
+                        "rope",
+                        &[
+                            (
+                                0,
+                                vec![
+                                    (0u32, &kn_b),
+                                    (1u32, &k_fx_b),
+                                    (2u32, &freqs_b),
+                                    (3u32, &pos_b),
+                                    (4u32, &prmk),
+                                    (5u32, &cst),
+                                ],
+                            ),
+                            (1, vec![(1u32, &atan_b)]),
+                        ],
+                        n * nh * (hd / 2),
+                        256,
+                    );
+                }
+                if trace && (li == 0 || li == 10) {
+                    for (nm, b, sz, exp) in [
+                        ("q_fx", &q_fx_b, n * qdim * 4, "701a4c3f0de8e7f3"),
+                        ("k_fx_rep", &k_fx_b, n * qdim * 4, "c4e828459aea5ee2"),
+                    ] {
+                        let rb = readback(&device, &queue, b, sz as u64);
+                        println!("{tag} {nm} {}", sha16(&rb));
+                        if li == 0 {
+                            assert_eq!(sha16(&rb), exp, "{nm}");
+                        }
+                    }
+                }
+                // 6. q16(q_fx/k_fx/v) → qa/ka/va + qs/ks/vs scalars
+                q16(&q_fx_b, n * qdim, n, qdim, &qa_b, &qs_b);
+                q16(&k_fx_b, n * qdim, n, qdim, &ka_b, &ks_b);
+                q16(&v_b, n * kvdim, n, kvdim, &va_b, &vs_b);
+                if trace && (li == 0 || li == 10) {
+                    std::fs::write(
+                        "p1_qa_gpu.bin",
+                        &readback(&device, &queue, &qa_b, (n * qdim * 4) as u64),
+                    )
+                    .unwrap();
+                    for (nm, b, sz, exp) in [
+                        ("q16m", &qa_b, n * qdim * 4, "e020563a5286fcd6"), // i32 byte-granularity hash (same convention as the oracle probe)
+                        ("k16m", &ka_b, n * qdim * 4, "bca08d94eb4dc7d2"),
+                    ] {
+                        let rb = readback(&device, &queue, b, sz as u64);
+                        println!("{tag} {nm} {}", sha16(&rb));
+                        if li == 0 {
+                            assert_eq!(sha16(&rb), exp, "{nm}");
+                        }
+                    }
+                }
+                // 7. scores → sc32
+                {
+                    let scst = storage_buf(
+                        &device,
+                        &[sqrt_hd, 4096.0f64]
+                            .iter()
+                            .flat_map(|v| v.to_le_bytes())
+                            .collect::<Vec<u8>>(),
+                        wgpu::BufferUsages::empty(),
+                    );
+                    if fastgemm && hd == 128 {
+                        // scores2: 16x16 tile/workgroup, shared-memory staging (padded against bank conflicts) + 4-way ILP chunked sums; HD==128 hard contract
+                        let qb = n.div_ceil(16);
+                        let ntile = nh * qb * qb;
+                        let d = (ntile as u32).min(65535);
+                        let prm = storage_buf(
+                            &device,
+                            &u32p(&[n as u32, nh as u32, hd as u32, d, qb as u32]),
+                            wgpu::BufferUsages::empty(),
+                        );
+                        dispatch(
+                            &gpu,
+                            "scores2",
+                            &[&qa_b, &ka_b, &qs_b, &ks_b, &sc_b, &prm, &scst],
+                            d as usize * 256,
+                            256,
+                            0,
+                        );
+                    } else {
+                        let prm = storage_buf(
+                            &device,
+                            &u32p(&[n as u32, nh as u32, hd as u32, kvh as u32]),
+                            wgpu::BufferUsages::empty(),
+                        );
+                        dispatch(
+                            &gpu,
+                            "scores",
+                            &[&qa_b, &ka_b, &qs_b, &ks_b, &sc_b, &prm, &scst],
+                            n * nh * n,
+                            256,
+                            0,
+                        );
+                    }
+                }
+                // 8. softmax (group0 params+log2e; group1 chain+atan)
+                {
+                    let prm = storage_buf(
+                        &device,
+                        &u32p(&[n as u32, nh as u32]),
+                        wgpu::BufferUsages::empty(),
+                    );
+                    if fastgemm {
+                        dispatch2(
+                            &gpu,
+                            "softmax2",
+                            &[
+                                (
+                                    0,
+                                    vec![
+                                        (0u32, &sc_b),
+                                        (1u32, &probs_b),
+                                        (2u32, &prm),
+                                        (3u32, &log2e_b),
+                                    ],
+                                ),
+                                (1, vec![(0u32, &chain_b)]),
+                            ],
+                            n * nh * 256,
+                            256,
+                        );
+                    } else {
+                        dispatch2(
+                            &gpu,
+                            "softmax",
+                            &[
+                                (
+                                    0,
+                                    vec![
+                                        (0u32, &sc_b),
+                                        (1u32, &probs_b),
+                                        (2u32, &prm),
+                                        (3u32, &log2e_b),
+                                    ],
+                                ),
+                                (1, vec![(0u32, &chain_b)]),
+                            ],
+                            n * nh,
+                            64,
+                        );
+                    }
+                }
+                if trace && (li == 0 || li == 10) {
+                    let scb = readback(&device, &queue, &sc_b, 32);
+                    let mut smp = String::new();
+                    for i in 0..8 {
+                        let v = i32::from_le_bytes(scb[i * 4..i * 4 + 4].try_into().unwrap());
+                        smp.push_str(&format!("{v} "));
+                    }
+                    println!("{tag} sc32[0,0,0..8] = {smp}");
+                    let pr = readback(&device, &queue, &probs_b, (n * 8) as u64);
+                    println!("{tag} probs_q0h0 {}", sha16(&pr));
+                    if li == 0 {
+                        assert_eq!(sha16(&pr), "d14dd99905bc1986", "probs_q0h0");
+                    }
+                }
+                // 9. wsum → attn_T (i64) — wsum2 (4-way ILP chunked + branchless) is the default; P1_WSUM2=0 falls back to the v1 baseline
+                {
+                    let prm = storage_buf(
+                        &device,
+                        &u32p(&[n as u32, nh as u32, kvh as u32, hd as u32]),
+                        wgpu::BufferUsages::empty(),
+                    );
+                    let fastwsum = std::env::var("P1_WSUM2").map(|v| v != "0").unwrap_or(true);
+                    if fastwsum {
+                        dispatch(
+                            &gpu,
+                            "wsum2",
+                            &[&probs_b, &va_b, &attn_b, &prm],
+                            n * qdim,
+                            256,
+                            0,
+                        );
+                    } else {
+                        dispatch(
+                            &gpu,
+                            "wsum",
+                            &[&probs_b, &va_b, &attn_b, &prm],
+                            n * qdim,
+                            256,
+                            0,
+                        );
+                    }
+                }
+                if trace && (li == 0 || li == 10) {
+                    let ab = readback(&device, &queue, &attn_b, (n * qdim * 8) as u64);
+                    println!("{tag} attn_t {}", sha16(&ab));
+                    if li == 0 {
+                        assert_eq!(sha16(&ab), "61bb80fd9f73b3b6", "attn_t");
+                    }
+                }
+                // 10. o_proj gemm (mode 1, i64 input) → residual add
+                gemm(
+                    &v_b,
+                    &attn_b,
+                    n,
+                    qdim,
+                    h_dim,
+                    1,
+                    1,
+                    &(pfx.clone() + "self_attn.o_proj.weight"),
+                    &dummy_b,
+                    &o_out_b,
+                    &vs_b,
+                    &gain_f_b,
+                    &zero_f_b,
+                );
+                {
+                    let prm = storage_buf(
+                        &device,
+                        &u32p(&[(n * h_dim) as u32]),
+                        wgpu::BufferUsages::empty(),
+                    );
+                    dispatch(
+                        &gpu,
+                        "addres",
+                        &[&x_b, &o_out_b, &x2_b, &prm],
+                        n * h_dim,
+                        256,
+                        0,
+                    );
+                }
+                std::mem::swap(&mut x_b, &mut x2_b);
+                if trace && (li == 0 || li == 10) {
+                    let xb = readback(&device, &queue, &x_b, (n * h_dim * 8) as u64);
+                    if li == 10 {
+                        std::fs::write("p1_xattn_gpu.bin", &xb).unwrap();
+                        let gb = readback(&device, &queue, &gdbg_b, 64);
+                        let mut gbits = String::new();
+                        for i in 0..4 {
+                            let b = u64::from_le_bytes(gb[i * 8..i * 8 + 8].try_into().unwrap());
+                            gbits.push_str(&format!("{b:016x} "));
+                        }
+                        println!("{tag} o_dbg [total,vs,o_s,v] = {gbits}");
+                    }
+                    println!("{tag} x_attn {}", sha16(&xb));
+                    if li == 0 {
+                        assert_eq!(sha16(&xb), "37ecaf603b2810f9", "x_attn");
+                    }
+                }
+                // 11. post_attention_layernorm → gate/up gemm → silu·up → down → residual add
+                {
+                    let prm = storage_buf(
+                        &device,
+                        &u32p(&[n as u32, h_dim as u32, 1, 1]),
+                        wgpu::BufferUsages::empty(),
+                    );
+                    let gb = gain_bufs
+                        .get(&(pfx.clone() + "post_attention_layernorm.weight"))
+                        .unwrap();
+                    if fastgemm {
+                        dispatch(
+                            &gpu,
+                            "norm2",
+                            &[&x_b, &x_b, gb, &h_b, &prm],
+                            n * 256,
+                            256,
+                            0,
+                        );
+                    } else {
+                        dispatch(&gpu, "norm", &[&x_b, &x_b, gb, &h_b, &prm], n, 64, 0);
+                    }
+                }
+                q16(&h_b, n * h_dim, n, h_dim, &a_b, &step_b);
+                gemm(
+                    &a_b,
+                    &a_b,
+                    n,
+                    h_dim,
+                    inter,
+                    0,
+                    0,
+                    &(pfx.clone() + "mlp.gate_proj.weight"),
+                    &g_rawb,
+                    &dummy_b,
+                    &zero_f_b,
+                    &zero_f_b,
+                    &step_b,
+                );
+                gemm(
+                    &a_b,
+                    &a_b,
+                    n,
+                    h_dim,
+                    inter,
+                    0,
+                    0,
+                    &(pfx.clone() + "mlp.up_proj.weight"),
+                    &u_rawb,
+                    &dummy_b,
+                    &zero_f_b,
+                    &zero_f_b,
+                    &step_b,
+                );
+                if trace && (li == 0 || li == 10) {
+                    for (nm, b, sz, exp) in [
+                        ("g_raw", &g_rawb, n * inter * 4, "d72208467f185b25"),
+                        ("u_raw", &u_rawb, n * inter * 4, "a588892a141213d2"),
+                    ] {
+                        let rb = readback(&device, &queue, b, sz as u64);
+                        println!("{tag} {nm} {}", sha16(&rb));
+                        if li == 0 {
+                            assert_eq!(sha16(&rb), exp, "{nm}");
+                        }
+                    }
+                }
+                {
+                    let prm = storage_buf(
+                        &device,
+                        &u32p(&[(n * inter) as u32]),
+                        wgpu::BufferUsages::empty(),
+                    );
+                    dispatch2(
+                        &gpu,
+                        "silumul",
+                        &[
+                            (
+                                0,
+                                vec![
+                                    (0u32, &g_rawb),
+                                    (1u32, &u_rawb),
+                                    (2u32, &act_b),
+                                    (3u32, &prm),
+                                    (4u32, &log2e_b),
+                                ],
+                            ),
+                            (1, vec![(0u32, &chain_b)]),
+                        ],
+                        n * inter,
+                        256,
+                    );
+                }
+                if trace && (li == 0 || li == 10) {
+                    let ab = readback(&device, &queue, &act_b, (n * inter * 8) as u64);
+                    println!("{tag} act {}", sha16(&ab));
+                    if li == 0 {
+                        assert_eq!(sha16(&ab), "b5094945b3575881", "act");
+                    }
+                }
+                gemm(
+                    &act_b,
+                    &act_b,
+                    n,
+                    inter,
+                    h_dim,
+                    2,
+                    1,
+                    &(pfx.clone() + "mlp.down_proj.weight"),
+                    &dummy_b,
+                    &d_outb,
+                    &zero_f_b,
+                    &gain_f_b,
+                    &zero_f_b,
+                );
+                {
+                    let prm = storage_buf(
+                        &device,
+                        &u32p(&[(n * h_dim) as u32]),
+                        wgpu::BufferUsages::empty(),
+                    );
+                    dispatch(
+                        &gpu,
+                        "addres",
+                        &[&x_b, &d_outb, &x2_b, &prm],
+                        n * h_dim,
+                        256,
+                        0,
+                    );
+                }
+                std::mem::swap(&mut x_b, &mut x2_b);
+                if anchor_step {
+                    let xb = readback(&device, &queue, &x_b, (n * h_dim * 8) as u64);
+                    tape.push(sha16(&xb));
+                    if trace && (li == 0 || li == 10) {
+                        let tag = if li == 0 { "L0" } else { "L10" };
+                        println!("{tag} x_mlp {}", tape[tape.len() - 1]);
+                        if li == 0 {
+                            assert_eq!(tape[0], "e2e9dbfb52bce502", "x_mlp");
+                        }
+                    }
+                }
             }
-            println!("{tag} x_attn {}", sha16(&xb));
-            if li == 0 { assert_eq!(sha16(&xb), "37ecaf603b2810f9", "x_attn"); }
-        }
-        // 11. post_attention_layernorm → gate/up gemm → silu·up → down → residual add
-        {
-            let prm = storage_buf(&device, &u32p(&[n as u32, h_dim as u32, 1, 1]), wgpu::BufferUsages::empty());
-            let gb = gain_bufs.get(&(pfx.clone() + "post_attention_layernorm.weight")).unwrap();
-            if fastgemm { dispatch(&gpu, "norm2", &[&x_b, &x_b, gb, &h_b, &prm], n * 256, 256, 0); } else { dispatch(&gpu, "norm", &[&x_b, &x_b, gb, &h_b, &prm], n, 64, 0); }
-        }
-        q16(&h_b, n * h_dim, n, h_dim, &a_b, &step_b);
-        gemm(&a_b, &a_b, n, h_dim, inter, 0, 0, &(pfx.clone() + "mlp.gate_proj.weight"), &g_rawb, &dummy_b, &zero_f_b, &zero_f_b, &step_b);
-        gemm(&a_b, &a_b, n, h_dim, inter, 0, 0, &(pfx.clone() + "mlp.up_proj.weight"), &u_rawb, &dummy_b, &zero_f_b, &zero_f_b, &step_b);
-        if trace && (li == 0 || li == 10) {
-            for (nm, b, sz, exp) in [
-                ("g_raw", &g_rawb, n * inter * 4, "d72208467f185b25"),
-                ("u_raw", &u_rawb, n * inter * 4, "a588892a141213d2"),
-            ] {
-                let rb = readback(&device, &queue, b, sz as u64);
-                println!("{tag} {nm} {}", sha16(&rb));
-                if li == 0 { assert_eq!(sha16(&rb), exp, "{nm}"); }
-            }
-        }
-        {
-            let prm = storage_buf(&device, &u32p(&[(n * inter) as u32]), wgpu::BufferUsages::empty());
-            dispatch2(&gpu, "silumul", &[(0, vec![(0u32, &g_rawb), (1u32, &u_rawb), (2u32, &act_b), (3u32, &prm), (4u32, &log2e_b)]), (1, vec![(0u32, &chain_b)])], n * inter, 256);
-        }
-        if trace && (li == 0 || li == 10) {
-            let ab = readback(&device, &queue, &act_b, (n * inter * 8) as u64);
-            println!("{tag} act {}", sha16(&ab));
-            if li == 0 { assert_eq!(sha16(&ab), "b5094945b3575881", "act"); }
-        }
-        gemm(&act_b, &act_b, n, inter, h_dim, 2, 1, &(pfx.clone() + "mlp.down_proj.weight"), &dummy_b, &d_outb, &zero_f_b, &gain_f_b, &zero_f_b);
-        {
-            let prm = storage_buf(&device, &u32p(&[(n * h_dim) as u32]), wgpu::BufferUsages::empty());
-            dispatch(&gpu, "addres", &[&x_b, &d_outb, &x2_b, &prm], n * h_dim, 256, 0);
-        }
-        std::mem::swap(&mut x_b, &mut x2_b);
-        if anchor_step {
-            let xb = readback(&device, &queue, &x_b, (n * h_dim * 8) as u64);
-            tape.push(sha16(&xb));
-            if trace && (li == 0 || li == 10) {
-                let tag = if li == 0 { "L0" } else { "L10" };
-                println!("{tag} x_mlp {}", tape[tape.len() - 1]);
-                if li == 0 { assert_eq!(tape[0], "e2e9dbfb52bce502", "x_mlp"); }
-            }
-        }
-    }
-    device.poll(wgpu::Maintain::Wait);
+            device.poll(wgpu::Maintain::Wait);
 
-    // ---- final norm + lm_head (mode 3: input h_fx i32 stays unquantized, S·s/GAIN → int64)
-    // lm weight name resolved fail-closed (CLAUDE.md V24 lesson): untied must hit lm_head.weight
-    let lm_wname = if man["tied"].as_bool().unwrap_or(false) {
-        "model.embed_tokens.weight"
-    } else {
-        "lm_head.weight"
-    };
-    {
-        let prm = storage_buf(&device, &u32p(&[n as u32, h_dim as u32, 1, 1]), wgpu::BufferUsages::empty());
-        let gb = gain_bufs.get("model.norm.weight").unwrap();
-        if fastgemm { dispatch(&gpu, "norm2", &[&x_b, &x_b, gb, &h_b, &prm], n * 256, 256, 0); } else { dispatch(&gpu, "norm", &[&x_b, &x_b, gb, &h_b, &prm], n, 64, 0); }
-        q16(&h_b, n * h_dim, n, h_dim, &a_b, &step_b); // placeholder (lm does not consume step; keeps the pipeline shape consistent)
-        gemm(&h_b, &h_b, n, h_dim, vocab, 3, 0, lm_wname, &dummy_b, &logits_b, &zero_f_b, &gain_f_b, &zero_f_b);
-    }
-        // ---- end-of-step readback: generation step = last row (consumed by sampler); tail/anchor steps = full (digest/G3) (pre-registered readout thresholds §1)
-        let need_full = step == n_new || anchor_step;
-        let row_off = ((n - 1) * vocab * 8) as u64;
-        let last_row: Vec<u8>;
-        if need_full {
-            let fb = readback(&device, &queue, &logits_b, (n * vocab * 8) as u64);
-            if anchor_step {
-                // G3 anchor gate: tape 40/40 bit-exact + logits all bytes (384-fixture convention)
-                let tmatch = tape.iter().zip(exp_tape.iter()).filter(|(a, b)| a == b).count();
-                if tape != exp_tape {
-                    println!("M14-FAIL G3 F tape {tmatch}/{} diverged", exp_tape.len());
-                    std::process::exit(1);
+            // ---- final norm + lm_head (mode 3: input h_fx i32 stays unquantized, S·s/GAIN → int64)
+            // lm weight name resolved fail-closed (CLAUDE.md V24 lesson): untied must hit lm_head.weight
+            let lm_wname = if man["tied"].as_bool().unwrap_or(false) {
+                "model.embed_tokens.weight"
+            } else {
+                "lm_head.weight"
+            };
+            {
+                let prm = storage_buf(
+                    &device,
+                    &u32p(&[n as u32, h_dim as u32, 1, 1]),
+                    wgpu::BufferUsages::empty(),
+                );
+                let gb = gain_bufs.get("model.norm.weight").unwrap();
+                if fastgemm {
+                    dispatch(
+                        &gpu,
+                        "norm2",
+                        &[&x_b, &x_b, gb, &h_b, &prm],
+                        n * 256,
+                        256,
+                        0,
+                    );
+                } else {
+                    dispatch(&gpu, "norm", &[&x_b, &x_b, gb, &h_b, &prm], n, 64, 0);
                 }
-                if fb != exp_logits_full {
-                    println!("M14-FAIL G3 F logits all-bytes diverged");
-                    std::process::exit(1);
+                q16(&h_b, n * h_dim, n, h_dim, &a_b, &step_b); // placeholder (lm does not consume step; keeps the pipeline shape consistent)
+                gemm(
+                    &h_b, &h_b, n, h_dim, vocab, 3, 0, lm_wname, &dummy_b, &logits_b, &zero_f_b,
+                    &gain_f_b, &zero_f_b,
+                );
+            }
+            // ---- end-of-step readback: generation step = last row (consumed by sampler); tail/anchor steps = full (digest/G3) (pre-registered readout thresholds §1)
+            let need_full = step == n_new || anchor_step;
+            let row_off = ((n - 1) * vocab * 8) as u64;
+            let last_row: Vec<u8>;
+            if need_full {
+                let fb = readback(&device, &queue, &logits_b, (n * vocab * 8) as u64);
+                if anchor_step {
+                    // G3 anchor gate: tape 40/40 bit-exact + logits all bytes (384-fixture convention)
+                    let tmatch = tape
+                        .iter()
+                        .zip(exp_tape.iter())
+                        .filter(|(a, b)| a == b)
+                        .count();
+                    if tape != exp_tape {
+                        println!("M14-FAIL G3 F tape {tmatch}/{} diverged", exp_tape.len());
+                        std::process::exit(1);
+                    }
+                    if fb != exp_logits_full {
+                        println!("M14-FAIL G3 F logits all-bytes diverged");
+                        std::process::exit(1);
+                    }
+                    println!("M14-G3 F anchor: tape 40/40 + logits all bytes match");
                 }
-                println!("M14-G3 F anchor: tape 40/40 + logits all bytes match");
+                if step == n_new {
+                    let mut h = Sha256::new();
+                    h.update(b"norma/fx/v1|");
+                    h.update(b"logits");
+                    h.update(b"|");
+                    h.update(b"int64");
+                    h.update(b"|");
+                    h.update(format!("(1, {n}, {vocab})").as_bytes());
+                    h.update(b"|");
+                    h.update(&fb);
+                    h.update(b";");
+                    logits_digest = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+                }
+                last_row = fb[row_off as usize..row_off as usize + vocab * 8].to_vec();
+            } else {
+                last_row = readback_range(&device, &queue, &logits_b, row_off, (vocab * 8) as u64);
             }
-            if step == n_new {
-                let mut h = Sha256::new();
-                h.update(b"norma/fx/v1|");
-                h.update(b"logits");
-                h.update(b"|");
-                h.update(b"int64");
-                h.update(b"|");
-                h.update(format!("(1, {n}, {vocab})").as_bytes());
-                h.update(b"|");
-                h.update(&fb);
-                h.update(b";");
-                logits_digest = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            if step < n_new {
+                let lg_row: Vec<i64> = last_row
+                    .chunks_exact(8)
+                    .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+                    .collect();
+                let draw_u = u64::from_le_bytes(dr[step * 8..step * 8 + 8].try_into().unwrap());
+                let tok = sampler(
+                    &lg_row,
+                    draw_u,
+                    Some(t_mul),
+                    Some(t_shift),
+                    Some(top_k),
+                    None,
+                    act_q,
+                    big_q,
+                    log2e_v,
+                    &chain,
+                );
+                toks.push(tok as i64);
+                seq.push(tok as i64);
             }
-            last_row = fb[row_off as usize..row_off as usize + vocab * 8].to_vec();
-        } else {
-            last_row = readback_range(&device, &queue, &logits_b, row_off, (vocab * 8) as u64);
-        }
-        if step < n_new {
-            let lg_row: Vec<i64> = last_row.chunks_exact(8)
-                .map(|c| i64::from_le_bytes(c.try_into().unwrap())).collect();
-            let draw_u = u64::from_le_bytes(dr[step * 8..step * 8 + 8].try_into().unwrap());
-            let tok = sampler(&lg_row, draw_u, Some(t_mul), Some(t_shift), Some(top_k), None,
-                              act_q, big_q, log2e_v, &chain);
-            toks.push(tok as i64);
-            seq.push(tok as i64);
-        }
-        fwd_ms.push(t0.elapsed().as_secs_f64() * 1e3);
+            fwd_ms.push(t0.elapsed().as_secs_f64() * 1e3);
         }
         // ---- unit verdict chain (pre-registered readout thresholds §1): pow_digest = fx.digest(toks, tag=norma/pow/v1|+logits_digest)
         let unit_ms = u_t0.elapsed().as_secs_f64() * 1e3;
@@ -2360,7 +3103,9 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
         h.update(b";");
         let pow_digest: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
         let hit = pow_digest[..(target_bits / 4)].chars().all(|c| c == '0');
-        if kind == "seed" { unit_ms_ud.push(unit_ms); }
+        if kind == "seed" {
+            unit_ms_ud.push(unit_ms);
+        }
         let rec = serde_json::json!({
             "id": uid, "kind": kind, "nonce": nonce,
             "seed_hex": seed_hex, "prompt_sha16": prompt_sha_f,
@@ -2373,9 +3118,19 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
     }
     // ---- G7 timing: median wall clock of u0..u99 units (subset mode labels n honestly)
     unit_ms_ud.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let med = if unit_ms_ud.is_empty() { 0.0 } else { unit_ms_ud[unit_ms_ud.len() / 2] };
-    println!("M14-UNITMED s={med:.3} n={}{}", unit_ms_ud.len(),
-        if std::env::var("M14_SUBSET").is_ok() { " (SUBSET)" } else { "" });
+    let med = if unit_ms_ud.is_empty() {
+        0.0
+    } else {
+        unit_ms_ud[unit_ms_ud.len() / 2]
+    };
+    println!(
+        "M14-UNITMED s={med:.3} n={}{}",
+        unit_ms_ud.len(),
+        if std::env::var("M14_SUBSET").is_ok() {
+            " (SUBSET)"
+        } else {
+            ""
+        }
+    );
     println!("M14-OVERALL PASS (harness gates G1/G2/G3 all green; G4-G6 belong to the verifier)");
 }
-

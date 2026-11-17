@@ -1245,7 +1245,10 @@ fn main() {
     for (name, ent) in index {
         if ent["shape"].as_array().unwrap().len() == 1 {
             let sani = name.replace('/', "__");
-            gains_host.insert(name.clone(), read(&dir.join(format!("expected/gains/{sani}.bin"))));
+            gains_host.insert(
+                name.clone(),
+                read(&dir.join(format!("expected/gains/{sani}.bin"))),
+            );
         }
     }
     let w8_i8 = read(&dir.join("expected/pack/model.embed_tokens.weight.w8.bin"));
@@ -1276,9 +1279,9 @@ fn main() {
         .collect();
     let chain = sqrt_chain_host();
     let atan: [i32; 32] = [
-        843314857, 497837829, 263043837, 133525159, 67021687, 33543516, 16775851, 8388437,
-        4194283, 2097149, 1048576, 524288, 262144, 131072, 65536, 32768, 16384, 8192, 4096,
-        2048, 1024, 512, 256, 128, 64, 32, 16, 8, 4, 2, 1, 0,
+        843314857, 497837829, 263043837, 133525159, 67021687, 33543516, 16775851, 8388437, 4194283,
+        2097149, 1048576, 524288, 262144, 131072, 65536, 32768, 16384, 8192, 4096, 2048, 1024, 512,
+        256, 128, 64, 32, 16, 8, 4, 2, 1, 0,
     ];
     let pi: i64 = 3373259426;
     let two_pi: i64 = 6746518852;
@@ -1286,7 +1289,10 @@ fn main() {
     let log2e: i64 = 1549082005;
     let sqrt_hd = f64::from_bits(u64::from_le_bytes(
         (0..8)
-            .map(|i| u8::from_str_radix(&man["sqrt_hd_bits"].as_str().unwrap()[i * 2..i * 2 + 2], 16).unwrap())
+            .map(|i| {
+                u8::from_str_radix(&man["sqrt_hd_bits"].as_str().unwrap()[i * 2..i * 2 + 2], 16)
+                    .unwrap()
+            })
             .collect::<Vec<u8>>()
             .try_into()
             .unwrap(),
@@ -1318,7 +1324,11 @@ fn main() {
             label: Some("p1"),
             required_features: wgpu::Features::SHADER_F64
                 | wgpu::Features::SHADER_INT64
-                | if profiling_env { wgpu::Features::TIMESTAMP_QUERY } else { wgpu::Features::empty() },
+                | if profiling_env {
+                    wgpu::Features::TIMESTAMP_QUERY
+                } else {
+                    wgpu::Features::empty()
+                },
             required_limits: limits,
         },
         None,
@@ -1339,7 +1349,10 @@ fn main() {
         })
     };
     let mut pipelines = HashMap::new();
-    for e in ["norm", "norm2", "q16amax", "q16amax2", "q16quant", "gemm", "gemm2", "gemm2i", "rope", "scores", "scores2", "softmax", "softmax2", "wsum", "wsum2", "silumul", "embed", "addres"] {
+    for e in [
+        "norm", "norm2", "q16amax", "q16amax2", "q16quant", "gemm", "gemm2", "gemm2i", "rope",
+        "scores", "scores2", "softmax", "softmax2", "wsum", "wsum2", "silumul", "embed", "addres",
+    ] {
         pipelines.insert(e, mk_pipe(&device, &module, e));
     }
     // P1_PROFILE splits gemm2/gemm2i profiling names by mode (multiple keys registered per entry; profiling-only, zero semantic change)
@@ -1354,7 +1367,11 @@ fn main() {
         let key: &'static str = Box::leak(format!("gemm2_m0_r{r}").into_boxed_str());
         pipelines.insert(key, mk_pipe(&device, &module, "gemm2"));
     }
-    let gpu = Gpu { device: &device, queue: &queue, pipelines };
+    let gpu = Gpu {
+        device: &device,
+        queue: &queue,
+        pipelines,
+    };
 
     // buffer helpers
     fn storage_buf(device: &wgpu::Device, bytes: &[u8], extra: wgpu::BufferUsages) -> wgpu::Buffer {
@@ -1374,19 +1391,27 @@ fn main() {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         })
     }
     let dev = &device;
-    fn readback(device: &wgpu::Device, queue: &wgpu::Queue, b: &wgpu::Buffer, size: u64) -> Vec<u8> {
+    fn readback(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        b: &wgpu::Buffer,
+        size: u64,
+    ) -> Vec<u8> {
         let rb = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let mut enc =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         enc.copy_buffer_to_buffer(b, 0, &rb, 0, size);
         queue.submit(Some(enc.finish()));
         let s = rb.slice(..);
@@ -1429,11 +1454,11 @@ fn main() {
     };
 
     let dispatch = |gpu: &Gpu,
-        entry: &'static str,
-        bufids: &[&wgpu::Buffer],
-        threads: usize,
-        wg: usize,
-        group: u32| {
+                    entry: &'static str,
+                    bufids: &[&wgpu::Buffer],
+                    threads: usize,
+                    wg: usize,
+                    group: u32| {
         let pipeline = gpu.pipelines.get(entry).unwrap();
         let layout = pipeline.get_bind_group_layout(group);
         let entries: Vec<wgpu::BindGroupEntry> = bufids
@@ -1481,10 +1506,10 @@ fn main() {
     };
 
     let dispatch2 = |gpu: &Gpu,
-        entry: &'static str,
-        groups: &[(u32, Vec<(u32, &wgpu::Buffer)>)],
-        threads: usize,
-        wg: usize| {
+                     entry: &'static str,
+                     groups: &[(u32, Vec<(u32, &wgpu::Buffer)>)],
+                     threads: usize,
+                     wg: usize| {
         let pipeline = gpu.pipelines.get(entry).unwrap();
         let mut bgs = Vec::new();
         for (gi, bufs) in groups {
@@ -1542,10 +1567,42 @@ fn main() {
     let dbg_layer_now: std::cell::Cell<u32> = std::cell::Cell::new(u32::MAX);
 
     // ---- upload constants and packs
-    let freqs_b = storage_buf(&device, &freqs.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::empty());
-    let chain_b = storage_buf(&device, &chain.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::empty());
-    let atan_b = storage_buf(&device, &atan.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::empty());
-    let pos_b = storage_buf(&device, &(0..n as i64).collect::<Vec<_>>().iter().map(|v| *v as i32).collect::<Vec<_>>().iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::empty());
+    let freqs_b = storage_buf(
+        &device,
+        &freqs
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<u8>>(),
+        wgpu::BufferUsages::empty(),
+    );
+    let chain_b = storage_buf(
+        &device,
+        &chain
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<u8>>(),
+        wgpu::BufferUsages::empty(),
+    );
+    let atan_b = storage_buf(
+        &device,
+        &atan
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<u8>>(),
+        wgpu::BufferUsages::empty(),
+    );
+    let pos_b = storage_buf(
+        &device,
+        &(0..n as i64)
+            .collect::<Vec<_>>()
+            .iter()
+            .map(|v| *v as i32)
+            .collect::<Vec<_>>()
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<u8>>(),
+        wgpu::BufferUsages::empty(),
+    );
     let emb_sb = storage_buf(&device, &s_bytes, wgpu::BufferUsages::empty());
     let idsb = storage_buf(&device, &ids_i32_bytes, wgpu::BufferUsages::empty());
 
@@ -1562,8 +1619,10 @@ fn main() {
     let mut tcount = 0;
     for name in index.keys() {
         let sani = name.replace('/', "__");
-        if name.ends_with("q_norm.weight") || name.ends_with("k_norm.weight")
-            || name.ends_with("input_layernorm.weight") || name.ends_with("post_attention_layernorm.weight")
+        if name.ends_with("q_norm.weight")
+            || name.ends_with("k_norm.weight")
+            || name.ends_with("input_layernorm.weight")
+            || name.ends_with("post_attention_layernorm.weight")
             || name == "model.norm.weight"
         {
             continue; // gains
@@ -1572,10 +1631,17 @@ fn main() {
         let sb = read(&dir.join(format!("expected/pack/{sani}.s.bin")));
         if fastgemm {
             // k-major packing: word[k*ROWSP4 + (r>>2)], byte j = the int8 of row 4q+j (LE)
-            let shp = index.get(name).unwrap()["shape"].as_array().unwrap().clone();
+            let shp = index.get(name).unwrap()["shape"]
+                .as_array()
+                .unwrap()
+                .clone();
             let rows = shp[0].as_u64().unwrap() as usize;
             let kk = shp[1].as_u64().unwrap() as usize;
-            assert_eq!(wb.len(), rows * kk, "pack w8 size mismatch vs manifest shape: {name}");
+            assert_eq!(
+                wb.len(),
+                rows * kk,
+                "pack w8 size mismatch vs manifest shape: {name}"
+            );
             let r4 = rows.div_ceil(4);
             let mut wt = vec![0u32; kk * r4];
             for ki in 0..kk {
@@ -1591,20 +1657,32 @@ fn main() {
                 }
             }
             let bytes: Vec<u8> = wt.iter().flat_map(|v| v.to_le_bytes()).collect();
-            tb_wt.insert(name.clone(), storage_buf(&device, &bytes, wgpu::BufferUsages::empty()));
+            tb_wt.insert(
+                name.clone(),
+                storage_buf(&device, &bytes, wgpu::BufferUsages::empty()),
+            );
         } else {
             let mut w32 = Vec::with_capacity(wb.len() * 4);
             for &b in &wb {
                 w32.extend_from_slice(&(b as i8 as i32).to_le_bytes());
             }
-            tb_w8.insert(name.clone(), storage_buf(&device, &w32, wgpu::BufferUsages::empty()));
+            tb_w8.insert(
+                name.clone(),
+                storage_buf(&device, &w32, wgpu::BufferUsages::empty()),
+            );
         }
-        tb_s.insert(name.clone(), storage_buf(&device, &sb, wgpu::BufferUsages::empty()));
+        tb_s.insert(
+            name.clone(),
+            storage_buf(&device, &sb, wgpu::BufferUsages::empty()),
+        );
         tcount += 1;
     }
     let mut gain_bufs: HashMap<String, wgpu::Buffer> = HashMap::new();
     for (name, bytes) in &gains_host {
-        gain_bufs.insert(name.clone(), storage_buf(&device, bytes, wgpu::BufferUsages::empty()));
+        gain_bufs.insert(
+            name.clone(),
+            storage_buf(&device, bytes, wgpu::BufferUsages::empty()),
+        );
     }
     println!("tensors uploaded: {tcount}");
 
@@ -1612,20 +1690,33 @@ fn main() {
     // x0 replicates the embed kernel bit-exactly on the host (8B embed i32-widened is 2.49GB > the 2GB binding limit →
     // host computes: x = rne(f64(w8[i8]) * s[row]) * gain, multiply order identical to the kernel; rne=half-to-even)
     let w8_i8: Vec<i8> = w8_i8.iter().map(|&b| b as i8).collect();
-    let s_emb: Vec<f64> = s_bytes.chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect();
+    let s_emb: Vec<f64> = s_bytes
+        .chunks_exact(8)
+        .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+        .collect();
     let gain_emb = 4096.0f64;
     let mut x0_bytes = Vec::with_capacity(n * h_dim * 8);
     // p0-8b embed = per-tensor quantization (CLAUDE.md convention): s.bin is a single scalar; the 0.6B per-row case uses a per-row table
     for t in 0..n {
         let row = ids[t] as usize;
-        let s_row = if s_emb.len() == 1 { s_emb[0] } else { s_emb[row] };
+        let s_row = if s_emb.len() == 1 {
+            s_emb[0]
+        } else {
+            s_emb[row]
+        };
         for j in 0..h_dim {
             let v = (w8_i8[row * h_dim + j] as f64 * s_row) * gain_emb;
             let f = v.floor();
             let diff = v - f;
-            let r: i64 = if diff > 0.5 { f as i64 + 1 }
-                else if diff < 0.5 { f as i64 }
-                else if (f as i64) % 2 == 0 { f as i64 } else { f as i64 + 1 };
+            let r: i64 = if diff > 0.5 {
+                f as i64 + 1
+            } else if diff < 0.5 {
+                f as i64
+            } else if (f as i64) % 2 == 0 {
+                f as i64
+            } else {
+                f as i64 + 1
+            };
             x0_bytes.extend_from_slice(&r.to_le_bytes());
         }
     }
@@ -1633,8 +1724,8 @@ fn main() {
     let mut x2_b = empty_buf(&device, (n * h_dim * 8) as u64, wgpu::BufferUsages::empty());
     let h_b = empty_buf(&device, (n * h_dim * 4) as u64, wgpu::BufferUsages::empty());
     let a_b = empty_buf(&device, (n * h_dim * 4) as u64, wgpu::BufferUsages::empty());
-    let step_b = empty_buf(&device, 8, wgpu::BufferUsages::empty());      // q16 output step scalar
-    let amax_b = empty_buf(&device, 4, wgpu::BufferUsages::empty());      // atomicMax workspace
+    let step_b = empty_buf(&device, 8, wgpu::BufferUsages::empty()); // q16 output step scalar
+    let amax_b = empty_buf(&device, 4, wgpu::BufferUsages::empty()); // atomicMax workspace
     let q_raw_b = empty_buf(&device, (n * qdim * 4) as u64, wgpu::BufferUsages::empty());
     let k_raw_b = empty_buf(&device, (n * kvdim * 4) as u64, wgpu::BufferUsages::empty());
     let v_b = empty_buf(&device, (n * kvdim * 4) as u64, wgpu::BufferUsages::empty());
@@ -1648,8 +1739,16 @@ fn main() {
     let ks_b = empty_buf(&device, 8, wgpu::BufferUsages::empty());
     let va_b = empty_buf(&device, (n * kvdim * 4) as u64, wgpu::BufferUsages::empty());
     let vs_b = empty_buf(&device, 8, wgpu::BufferUsages::empty());
-    let sc_b = empty_buf(&device, (n * nh * n * 4) as u64, wgpu::BufferUsages::empty());
-    let probs_b = empty_buf(&device, (n * nh * n * 8) as u64, wgpu::BufferUsages::empty());
+    let sc_b = empty_buf(
+        &device,
+        (n * nh * n * 4) as u64,
+        wgpu::BufferUsages::empty(),
+    );
+    let probs_b = empty_buf(
+        &device,
+        (n * nh * n * 8) as u64,
+        wgpu::BufferUsages::empty(),
+    );
     let attn_b = empty_buf(&device, (n * qdim * 8) as u64, wgpu::BufferUsages::empty());
     let o_out_b = empty_buf(&device, (n * h_dim * 8) as u64, wgpu::BufferUsages::empty());
     let act_b = empty_buf(&device, (n * inter * 8) as u64, wgpu::BufferUsages::empty());
@@ -1664,27 +1763,72 @@ fn main() {
 
     // embed
     {
-        let eprm_b = storage_buf(&device, &u32p(&[h_dim as u32, n as u32, 0, 0]), wgpu::BufferUsages::empty());
+        let eprm_b = storage_buf(
+            &device,
+            &u32p(&[h_dim as u32, n as u32, 0, 0]),
+            wgpu::BufferUsages::empty(),
+        );
         let egain_b = storage_buf(&device, &4096f64.to_le_bytes(), wgpu::BufferUsages::empty());
         // embed kernel not run (x0 is already filled bit-exactly on the host; 8B embed widening exceeds the binding limit)
     }
     let x_bytes = readback(&device, &queue, &x_b, (n * h_dim * 8) as u64);
     println!("L0 x_in {}", sha16(&x_bytes));
     if trace {
-        assert_eq!(sha16(&x_bytes), "127da75c5951a3ec", "x_in mismatch vs oracle");
+        assert_eq!(
+            sha16(&x_bytes),
+            "127da75c5951a3ec",
+            "x_in mismatch vs oracle"
+        );
     }
 
     // ---- per-layer stage closures
-    let q16 = |input: &wgpu::Buffer, nelem: usize, trows: usize, k: usize, out: &wgpu::Buffer, step: &wgpu::Buffer| {
-        let p1 = storage_buf(&device, &u32p(&[trows as u32, k as u32]), wgpu::BufferUsages::empty());
+    let q16 = |input: &wgpu::Buffer,
+               nelem: usize,
+               trows: usize,
+               k: usize,
+               out: &wgpu::Buffer,
+               step: &wgpu::Buffer| {
+        let p1 = storage_buf(
+            &device,
+            &u32p(&[trows as u32, k as u32]),
+            wgpu::BufferUsages::empty(),
+        );
         queue.write_buffer(&amax_b, 0, &0u32.to_le_bytes());
-        if fastgemm { dispatch(&gpu, "q16amax2", &[input, &amax_b, &p1], trows * 256, 256, 0); } else { dispatch(&gpu, "q16amax", &[input, &amax_b, &p1], trows, 64, 0); }
+        if fastgemm {
+            dispatch(
+                &gpu,
+                "q16amax2",
+                &[input, &amax_b, &p1],
+                trows * 256,
+                256,
+                0,
+            );
+        } else {
+            dispatch(&gpu, "q16amax", &[input, &amax_b, &p1], trows, 64, 0);
+        }
         let p2 = storage_buf(&device, &u32p(&[nelem as u32]), wgpu::BufferUsages::empty());
-        dispatch(&gpu, "q16quant", &[input, &amax_b, out, step, &p2, &qdbg_b], nelem, 256, 0);
+        dispatch(
+            &gpu,
+            "q16quant",
+            &[input, &amax_b, out, step, &p2, &qdbg_b],
+            nelem,
+            256,
+            0,
+        );
     };
-    let gemm = |in32: &wgpu::Buffer, in64: &wgpu::Buffer, trows: usize, k: usize, rows: usize, mode: u32,
-                in_i64: u32, wname: &str, out32: &wgpu::Buffer, out64: &wgpu::Buffer,
-                gsc0: &wgpu::Buffer, gsc1: &wgpu::Buffer, gsc2: &wgpu::Buffer| {
+    let gemm = |in32: &wgpu::Buffer,
+                in64: &wgpu::Buffer,
+                trows: usize,
+                k: usize,
+                rows: usize,
+                mode: u32,
+                in_i64: u32,
+                wname: &str,
+                out32: &wgpu::Buffer,
+                out64: &wgpu::Buffer,
+                gsc0: &wgpu::Buffer,
+                gsc1: &wgpu::Buffer,
+                gsc2: &wgpu::Buffer| {
         let sb = tb_s.get(wname).unwrap();
         if fastgemm {
             // gemm2 v3: tile=rb*T+t (rb-major/t-minor), RB=ceil(ROWS/1024) (4 outputs/lane),
@@ -1696,10 +1840,30 @@ fn main() {
             let gate: u32 = 2113664; // floor(2^31/(8*127)): mode 3 amax gate bound (in-domain window / out-of-domain i64, union = full domain)
             let f4t: u32 = if mode == 0 && m0t4 { 1 } else { 0 }; // m0 4-t batching flag (P1_M0T4=0 falls back to the old path)
             let wt = tb_wt.get(wname).unwrap();
-            let prm = storage_buf(&device, &u32p(&[trows as u32, k as u32, rows as u32, mode, in_i64, d, rb as u32, rowsp4, win, gate, f4t]), wgpu::BufferUsages::empty());
+            let prm = storage_buf(
+                &device,
+                &u32p(&[
+                    trows as u32,
+                    k as u32,
+                    rows as u32,
+                    mode,
+                    in_i64,
+                    d,
+                    rb as u32,
+                    rowsp4,
+                    win,
+                    gate,
+                    f4t,
+                ]),
+                wgpu::BufferUsages::empty(),
+            );
             // Profiling names split by mode; IN_I64=1 (modes 1/2) uses the gemm2i entry (register allocation isolation)
             let ename: &'static str = if in_i64 == 1 {
-                if profiling { Box::leak(format!("gemm2i_m{mode}").into_boxed_str()) } else { "gemm2i" }
+                if profiling {
+                    Box::leak(format!("gemm2i_m{mode}").into_boxed_str())
+                } else {
+                    "gemm2i"
+                }
             } else if profiling {
                 // mode 0 splits profiling keys by site shape (rows 2048=q / 1024=k·v·gate·up — m0 deep-dive forensics:
                 // the timing distribution across rows/calls within the same mode decides the staging design targets; profiling-only, zero semantic change)
@@ -1708,20 +1872,70 @@ fn main() {
                 } else {
                     Box::leak(format!("gemm2_m{mode}").into_boxed_str())
                 }
-            } else { "gemm2" };
+            } else {
+                "gemm2"
+            };
             // gemm2i's dead bindings are pruned by naga → referenced binding indices={1,2,4,6,8,9,10}; map them explicitly with dispatch2
             if in_i64 == 1 {
-                dispatch2(&gpu, ename, &[(0, vec![(1u32, in64), (2u32, wt), (4u32, sb), (6u32, out64), (8u32, &prm), (9u32, gsc0), (10u32, gsc1)])], d as usize * 256, 256);
+                dispatch2(
+                    &gpu,
+                    ename,
+                    &[(
+                        0,
+                        vec![
+                            (1u32, in64),
+                            (2u32, wt),
+                            (4u32, sb),
+                            (6u32, out64),
+                            (8u32, &prm),
+                            (9u32, gsc0),
+                            (10u32, gsc1),
+                        ],
+                    )],
+                    d as usize * 256,
+                    256,
+                );
             } else {
-                dispatch(&gpu, ename, &[in32, in64, wt, &amax_b, sb, out32, out64, &err_b, &prm, gsc0, gsc1, gsc2], d as usize * 256, 256, 0);
+                dispatch(
+                    &gpu,
+                    ename,
+                    &[
+                        in32, in64, wt, &amax_b, sb, out32, out64, &err_b, &prm, gsc0, gsc1, gsc2,
+                    ],
+                    d as usize * 256,
+                    256,
+                    0,
+                );
             }
         } else {
             let wg = ((trows * rows) as u32).div_ceil(256).min(65535);
             let stride = wg * 256u32;
             let dbg_layer: u32 = dbg_layer_now.get();
-            let prm = storage_buf(&device, &u32p(&[trows as u32, k as u32, rows as u32, mode, in_i64, stride, dbg_layer, 0]), wgpu::BufferUsages::empty());
+            let prm = storage_buf(
+                &device,
+                &u32p(&[
+                    trows as u32,
+                    k as u32,
+                    rows as u32,
+                    mode,
+                    in_i64,
+                    stride,
+                    dbg_layer,
+                    0,
+                ]),
+                wgpu::BufferUsages::empty(),
+            );
             let wb = tb_w8.get(wname).unwrap();
-            dispatch(&gpu, "gemm", &[in32, in64, wb, sb, out32, out64, &err_b, &prm, gsc0, gsc1, gsc2, &gdbg_b], (wg * 256) as usize, 256, 0);
+            dispatch(
+                &gpu,
+                "gemm",
+                &[
+                    in32, in64, wb, sb, out32, out64, &err_b, &prm, gsc0, gsc1, gsc2, &gdbg_b,
+                ],
+                (wg * 256) as usize,
+                256,
+                0,
+            );
         }
     };
     let gain_f_b = storage_buf(&device, &4096f64.to_le_bytes(), wgpu::BufferUsages::empty());
@@ -1734,13 +1948,36 @@ fn main() {
     let mut tape: Vec<String> = Vec::new();
     for li in 0..layers {
         let pfx = format!("model.layers.{li}.");
-dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
-        let tag = if li == 0 { "L0" } else if li == 10 { "L10" } else { "L?" };
+        dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
+        let tag = if li == 0 {
+            "L0"
+        } else if li == 10 {
+            "L10"
+        } else {
+            "L?"
+        };
         // 1. input_layernorm (x i64 → h i32, shared gain)
         {
-            let prm = storage_buf(&device, &u32p(&[n as u32, h_dim as u32, 1, 1]), wgpu::BufferUsages::empty());
-            let gb = gain_bufs.get(&(pfx.clone() + "input_layernorm.weight")).unwrap();
-            if fastgemm { dispatch(&gpu, "norm2", &[&x_b, &x_b, gb, &h_b, &prm], n * 256, 256, 0); } else { dispatch(&gpu, "norm", &[&x_b, &x_b, gb, &h_b, &prm], n, 64, 0); }
+            let prm = storage_buf(
+                &device,
+                &u32p(&[n as u32, h_dim as u32, 1, 1]),
+                wgpu::BufferUsages::empty(),
+            );
+            let gb = gain_bufs
+                .get(&(pfx.clone() + "input_layernorm.weight"))
+                .unwrap();
+            if fastgemm {
+                dispatch(
+                    &gpu,
+                    "norm2",
+                    &[&x_b, &x_b, gb, &h_b, &prm],
+                    n * 256,
+                    256,
+                    0,
+                );
+            } else {
+                dispatch(&gpu, "norm", &[&x_b, &x_b, gb, &h_b, &prm], n, 64, 0);
+            }
         }
         if trace && (li == 0 || li == 10) {
             let hb = readback(&device, &queue, &h_b, (n * h_dim * 4) as u64);
@@ -1757,7 +1994,10 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
             (pfx.clone() + "self_attn.k_proj.weight", &k_raw_b, kvdim),
             (pfx.clone() + "self_attn.v_proj.weight", &v_b, kvdim),
         ] {
-            gemm(&a_b, &a_b, n, h_dim, rows, 0, 0, &wname, outb, &dummy_b, &zero_f_b, &zero_f_b, &step_b);
+            gemm(
+                &a_b, &a_b, n, h_dim, rows, 0, 0, &wname, outb, &dummy_b, &zero_f_b, &zero_f_b,
+                &step_b,
+            );
         }
         if trace && (li == 0 || li == 10) {
             let qb = readback(&device, &queue, &qdbg_b, 16);
@@ -1775,14 +2015,21 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
             }
             println!("L0 gemm_dbg [total,stepa,s,v] bits = {gbits}");
             let ab = readback(&device, &queue, &a_b, 32);
-            std::fs::write("p1_a_gpu.bin", &readback(&device, &queue, &a_b, (n * h_dim * 4) as u64)).unwrap();
+            std::fs::write(
+                "p1_a_gpu.bin",
+                &readback(&device, &queue, &a_b, (n * h_dim * 4) as u64),
+            )
+            .unwrap();
             let st = readback(&device, &queue, &step_b, 8);
             let mut smp = String::new();
             for i in 0..8 {
                 let v = i32::from_le_bytes(ab[i * 4..i * 4 + 4].try_into().unwrap());
                 smp.push_str(&format!("{v} "));
             }
-            println!("L0 a[0..8] = {smp} step_bits={:016x}", u64::from_le_bytes(st.try_into().unwrap()));
+            println!(
+                "L0 a[0..8] = {smp} step_bits={:016x}",
+                u64::from_le_bytes(st.try_into().unwrap())
+            );
             for (nm, b, sz, exp) in [
                 ("q_raw", &q_raw_b, n * qdim * 4, "58cc4674f323c519"),
                 ("k_raw", &k_raw_b, n * kvdim * 4, "b702d8af6e57787e"),
@@ -1798,14 +2045,19 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
                     smp.push_str(&format!("{v} "));
                 }
                 println!("{tag} {nm}[0..6] = {smp} hash {}", sha16(&rb));
-                if li == 0 { assert_eq!(sha16(&rb), exp, "{nm}"); }
+                if li == 0 {
+                    assert_eq!(sha16(&rb), exp, "{nm}");
+                }
             }
         }
         if trace && li == 10 {
             let hb = readback(&device, &queue, &h_b, (n * h_dim * 4) as u64);
             println!("{tag} h_fx {}", sha16(&hb));
             let st = readback(&device, &queue, &step_b, 8);
-            println!("{tag} step_h_bits {:016x}", u64::from_le_bytes(st.try_into().unwrap()));
+            println!(
+                "{tag} step_h_bits {:016x}",
+                u64::from_le_bytes(st.try_into().unwrap())
+            );
             let ab = readback(&device, &queue, &a_b, 32);
             let mut smp = String::new();
             for i in 0..8 {
@@ -1820,20 +2072,98 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
         }
         // 4. QK-Norm (i32 input, single-head shared gain, per-head rows)
         for (wname, inb, rows, outb) in [
-            (pfx.clone() + "self_attn.q_norm.weight", &q_raw_b, n * nh, &qn_b),
-            (pfx.clone() + "self_attn.k_norm.weight", &k_raw_b, n * kvh, &kn_b),
+            (
+                pfx.clone() + "self_attn.q_norm.weight",
+                &q_raw_b,
+                n * nh,
+                &qn_b,
+            ),
+            (
+                pfx.clone() + "self_attn.k_norm.weight",
+                &k_raw_b,
+                n * kvh,
+                &kn_b,
+            ),
         ] {
-            let prm = storage_buf(&device, &u32p(&[rows as u32, hd as u32, 0, 1]), wgpu::BufferUsages::empty());
+            let prm = storage_buf(
+                &device,
+                &u32p(&[rows as u32, hd as u32, 0, 1]),
+                wgpu::BufferUsages::empty(),
+            );
             let gb = gain_bufs.get(&wname).unwrap();
-            if fastgemm { dispatch(&gpu, "norm2", &[inb, inb, gb, outb, &prm], rows * 256, 256, 0); } else { dispatch(&gpu, "norm", &[inb, inb, gb, outb, &prm], rows, 64, 0); }
+            if fastgemm {
+                dispatch(
+                    &gpu,
+                    "norm2",
+                    &[inb, inb, gb, outb, &prm],
+                    rows * 256,
+                    256,
+                    0,
+                );
+            } else {
+                dispatch(&gpu, "norm", &[inb, inb, gb, outb, &prm], rows, 64, 0);
+            }
         }
         // 5. rope (q: REP=1; k: REP=rep → NH layout)
         {
-            let cst = storage_buf(&device, &[pi, two_pi, cgain].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::empty());
-            let prmq = storage_buf(&device, &u32p(&[n as u32, nh as u32, hd as u32, 1]), wgpu::BufferUsages::empty());
-            dispatch2(&gpu, "rope", &[(0, vec![(0u32, &qn_b), (1u32, &q_fx_b), (2u32, &freqs_b), (3u32, &pos_b), (4u32, &prmq), (5u32, &cst)]), (1, vec![(1u32, &atan_b)])], n * nh * (hd / 2), 256);
-            let prmk = storage_buf(&device, &u32p(&[n as u32, kvh as u32, hd as u32, rep as u32]), wgpu::BufferUsages::empty());
-            dispatch2(&gpu, "rope", &[(0, vec![(0u32, &kn_b), (1u32, &k_fx_b), (2u32, &freqs_b), (3u32, &pos_b), (4u32, &prmk), (5u32, &cst)]), (1, vec![(1u32, &atan_b)])], n * nh * (hd / 2), 256);
+            let cst = storage_buf(
+                &device,
+                &[pi, two_pi, cgain]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect::<Vec<u8>>(),
+                wgpu::BufferUsages::empty(),
+            );
+            let prmq = storage_buf(
+                &device,
+                &u32p(&[n as u32, nh as u32, hd as u32, 1]),
+                wgpu::BufferUsages::empty(),
+            );
+            dispatch2(
+                &gpu,
+                "rope",
+                &[
+                    (
+                        0,
+                        vec![
+                            (0u32, &qn_b),
+                            (1u32, &q_fx_b),
+                            (2u32, &freqs_b),
+                            (3u32, &pos_b),
+                            (4u32, &prmq),
+                            (5u32, &cst),
+                        ],
+                    ),
+                    (1, vec![(1u32, &atan_b)]),
+                ],
+                n * nh * (hd / 2),
+                256,
+            );
+            let prmk = storage_buf(
+                &device,
+                &u32p(&[n as u32, kvh as u32, hd as u32, rep as u32]),
+                wgpu::BufferUsages::empty(),
+            );
+            dispatch2(
+                &gpu,
+                "rope",
+                &[
+                    (
+                        0,
+                        vec![
+                            (0u32, &kn_b),
+                            (1u32, &k_fx_b),
+                            (2u32, &freqs_b),
+                            (3u32, &pos_b),
+                            (4u32, &prmk),
+                            (5u32, &cst),
+                        ],
+                    ),
+                    (1, vec![(1u32, &atan_b)]),
+                ],
+                n * nh * (hd / 2),
+                256,
+            );
         }
         if trace && (li == 0 || li == 10) {
             for (nm, b, sz, exp) in [
@@ -1842,7 +2172,9 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
             ] {
                 let rb = readback(&device, &queue, b, sz as u64);
                 println!("{tag} {nm} {}", sha16(&rb));
-                if li == 0 { assert_eq!(sha16(&rb), exp, "{nm}"); }
+                if li == 0 {
+                    assert_eq!(sha16(&rb), exp, "{nm}");
+                }
             }
         }
         // 6. q16(q_fx/k_fx/v) → qa/ka/va + qs/ks/vs scalars
@@ -1850,35 +2182,112 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
         q16(&k_fx_b, n * qdim, n, qdim, &ka_b, &ks_b);
         q16(&v_b, n * kvdim, n, kvdim, &va_b, &vs_b);
         if trace && (li == 0 || li == 10) {
-            std::fs::write("p1_qa_gpu.bin", &readback(&device, &queue, &qa_b, (n * qdim * 4) as u64)).unwrap();
+            std::fs::write(
+                "p1_qa_gpu.bin",
+                &readback(&device, &queue, &qa_b, (n * qdim * 4) as u64),
+            )
+            .unwrap();
             for (nm, b, sz, exp) in [
-                ("q16m", &qa_b, n * qdim * 4, "e020563a5286fcd6"),   // i32 byte-granularity hash (same convention as the oracle probes)
+                ("q16m", &qa_b, n * qdim * 4, "e020563a5286fcd6"), // i32 byte-granularity hash (same convention as the oracle probes)
                 ("k16m", &ka_b, n * qdim * 4, "bca08d94eb4dc7d2"),
             ] {
                 let rb = readback(&device, &queue, b, sz as u64);
                 println!("{tag} {nm} {}", sha16(&rb));
-                if li == 0 { assert_eq!(sha16(&rb), exp, "{nm}"); }
+                if li == 0 {
+                    assert_eq!(sha16(&rb), exp, "{nm}");
+                }
             }
         }
         // 7. scores → sc32
         {
-            let scst = storage_buf(&device, &[sqrt_hd, 4096.0f64].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::empty());
+            let scst = storage_buf(
+                &device,
+                &[sqrt_hd, 4096.0f64]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect::<Vec<u8>>(),
+                wgpu::BufferUsages::empty(),
+            );
             if fastgemm && hd == 128 {
                 // scores2: 16x16 tile/workgroup, shared-memory staging (padded to avoid bank conflicts) + 4-way ILP chunked sums; HD==128 hard contract
                 let qb = n.div_ceil(16);
                 let ntile = nh * qb * qb;
                 let d = (ntile as u32).min(65535);
-                let prm = storage_buf(&device, &u32p(&[n as u32, nh as u32, hd as u32, d, qb as u32]), wgpu::BufferUsages::empty());
-                dispatch(&gpu, "scores2", &[&qa_b, &ka_b, &qs_b, &ks_b, &sc_b, &prm, &scst], d as usize * 256, 256, 0);
+                let prm = storage_buf(
+                    &device,
+                    &u32p(&[n as u32, nh as u32, hd as u32, d, qb as u32]),
+                    wgpu::BufferUsages::empty(),
+                );
+                dispatch(
+                    &gpu,
+                    "scores2",
+                    &[&qa_b, &ka_b, &qs_b, &ks_b, &sc_b, &prm, &scst],
+                    d as usize * 256,
+                    256,
+                    0,
+                );
             } else {
-                let prm = storage_buf(&device, &u32p(&[n as u32, nh as u32, hd as u32, kvh as u32]), wgpu::BufferUsages::empty());
-                dispatch(&gpu, "scores", &[&qa_b, &ka_b, &qs_b, &ks_b, &sc_b, &prm, &scst], n * nh * n, 256, 0);
+                let prm = storage_buf(
+                    &device,
+                    &u32p(&[n as u32, nh as u32, hd as u32, kvh as u32]),
+                    wgpu::BufferUsages::empty(),
+                );
+                dispatch(
+                    &gpu,
+                    "scores",
+                    &[&qa_b, &ka_b, &qs_b, &ks_b, &sc_b, &prm, &scst],
+                    n * nh * n,
+                    256,
+                    0,
+                );
             }
         }
         // 8. softmax (group0 params+log2e; group1 chain+atan)
         {
-            let prm = storage_buf(&device, &u32p(&[n as u32, nh as u32]), wgpu::BufferUsages::empty());
-            if fastgemm { dispatch2(&gpu, "softmax2", &[(0, vec![(0u32, &sc_b), (1u32, &probs_b), (2u32, &prm), (3u32, &log2e_b)]), (1, vec![(0u32, &chain_b)])], n * nh * 256, 256); } else { dispatch2(&gpu, "softmax", &[(0, vec![(0u32, &sc_b), (1u32, &probs_b), (2u32, &prm), (3u32, &log2e_b)]), (1, vec![(0u32, &chain_b)])], n * nh, 64); }
+            let prm = storage_buf(
+                &device,
+                &u32p(&[n as u32, nh as u32]),
+                wgpu::BufferUsages::empty(),
+            );
+            if fastgemm {
+                dispatch2(
+                    &gpu,
+                    "softmax2",
+                    &[
+                        (
+                            0,
+                            vec![
+                                (0u32, &sc_b),
+                                (1u32, &probs_b),
+                                (2u32, &prm),
+                                (3u32, &log2e_b),
+                            ],
+                        ),
+                        (1, vec![(0u32, &chain_b)]),
+                    ],
+                    n * nh * 256,
+                    256,
+                );
+            } else {
+                dispatch2(
+                    &gpu,
+                    "softmax",
+                    &[
+                        (
+                            0,
+                            vec![
+                                (0u32, &sc_b),
+                                (1u32, &probs_b),
+                                (2u32, &prm),
+                                (3u32, &log2e_b),
+                            ],
+                        ),
+                        (1, vec![(0u32, &chain_b)]),
+                    ],
+                    n * nh,
+                    64,
+                );
+            }
         }
         if trace && (li == 0 || li == 10) {
             let scb = readback(&device, &queue, &sc_b, 32);
@@ -1890,28 +2299,75 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
             println!("{tag} sc32[0,0,0..8] = {smp}");
             let pr = readback(&device, &queue, &probs_b, (n * 8) as u64);
             println!("{tag} probs_q0h0 {}", sha16(&pr));
-            if li == 0 { assert_eq!(sha16(&pr), "d14dd99905bc1986", "probs_q0h0"); }
+            if li == 0 {
+                assert_eq!(sha16(&pr), "d14dd99905bc1986", "probs_q0h0");
+            }
         }
         // 9. wsum → attn_T (i64) — wsum2 (4-way ILP chunked, branchless) is the default; P1_WSUM2=0 falls back to the v1 baseline
         {
-            let prm = storage_buf(&device, &u32p(&[n as u32, nh as u32, kvh as u32, hd as u32]), wgpu::BufferUsages::empty());
+            let prm = storage_buf(
+                &device,
+                &u32p(&[n as u32, nh as u32, kvh as u32, hd as u32]),
+                wgpu::BufferUsages::empty(),
+            );
             let fastwsum = std::env::var("P1_WSUM2").map(|v| v != "0").unwrap_or(true);
             if fastwsum {
-                dispatch(&gpu, "wsum2", &[&probs_b, &va_b, &attn_b, &prm], n * qdim, 256, 0);
+                dispatch(
+                    &gpu,
+                    "wsum2",
+                    &[&probs_b, &va_b, &attn_b, &prm],
+                    n * qdim,
+                    256,
+                    0,
+                );
             } else {
-                dispatch(&gpu, "wsum", &[&probs_b, &va_b, &attn_b, &prm], n * qdim, 256, 0);
+                dispatch(
+                    &gpu,
+                    "wsum",
+                    &[&probs_b, &va_b, &attn_b, &prm],
+                    n * qdim,
+                    256,
+                    0,
+                );
             }
         }
         if trace && (li == 0 || li == 10) {
             let ab = readback(&device, &queue, &attn_b, (n * qdim * 8) as u64);
             println!("{tag} attn_t {}", sha16(&ab));
-            if li == 0 { assert_eq!(sha16(&ab), "61bb80fd9f73b3b6", "attn_t"); }
+            if li == 0 {
+                assert_eq!(sha16(&ab), "61bb80fd9f73b3b6", "attn_t");
+            }
         }
         // 10. o_proj gemm (mode 1, i64 input) → residual add
-        gemm(&v_b, &attn_b, n, qdim, h_dim, 1, 1, &(pfx.clone() + "self_attn.o_proj.weight"), &dummy_b, &o_out_b, &vs_b, &gain_f_b, &zero_f_b);
+        gemm(
+            &v_b,
+            &attn_b,
+            n,
+            qdim,
+            h_dim,
+            1,
+            1,
+            &(pfx.clone() + "self_attn.o_proj.weight"),
+            &dummy_b,
+            &o_out_b,
+            &vs_b,
+            &gain_f_b,
+            &zero_f_b,
+        );
         {
-            let prm = storage_buf(&device, &u32p(&[(n * h_dim) as u32]), wgpu::BufferUsages::empty());
-            dispatch(&gpu, "addres", &[&x_b, &o_out_b, &x2_b, &prm], n * h_dim, 256, 0);
+            let prm = storage_buf(
+                &device,
+                &u32p(&[(n * h_dim) as u32]),
+                wgpu::BufferUsages::empty(),
+            );
+            dispatch(
+                &gpu,
+                "addres",
+                &[&x_b, &o_out_b, &x2_b, &prm],
+                n * h_dim,
+                256,
+                0,
+            );
         }
         std::mem::swap(&mut x_b, &mut x2_b);
         if trace && (li == 0 || li == 10) {
@@ -1927,17 +2383,64 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
                 println!("{tag} o_dbg [total,vs,o_s,v] = {gbits}");
             }
             println!("{tag} x_attn {}", sha16(&xb));
-            if li == 0 { assert_eq!(sha16(&xb), "37ecaf603b2810f9", "x_attn"); }
+            if li == 0 {
+                assert_eq!(sha16(&xb), "37ecaf603b2810f9", "x_attn");
+            }
         }
         // 11. post_attention_layernorm → gate/up gemm → silu·up → down → residual add
         {
-            let prm = storage_buf(&device, &u32p(&[n as u32, h_dim as u32, 1, 1]), wgpu::BufferUsages::empty());
-            let gb = gain_bufs.get(&(pfx.clone() + "post_attention_layernorm.weight")).unwrap();
-            if fastgemm { dispatch(&gpu, "norm2", &[&x_b, &x_b, gb, &h_b, &prm], n * 256, 256, 0); } else { dispatch(&gpu, "norm", &[&x_b, &x_b, gb, &h_b, &prm], n, 64, 0); }
+            let prm = storage_buf(
+                &device,
+                &u32p(&[n as u32, h_dim as u32, 1, 1]),
+                wgpu::BufferUsages::empty(),
+            );
+            let gb = gain_bufs
+                .get(&(pfx.clone() + "post_attention_layernorm.weight"))
+                .unwrap();
+            if fastgemm {
+                dispatch(
+                    &gpu,
+                    "norm2",
+                    &[&x_b, &x_b, gb, &h_b, &prm],
+                    n * 256,
+                    256,
+                    0,
+                );
+            } else {
+                dispatch(&gpu, "norm", &[&x_b, &x_b, gb, &h_b, &prm], n, 64, 0);
+            }
         }
         q16(&h_b, n * h_dim, n, h_dim, &a_b, &step_b);
-        gemm(&a_b, &a_b, n, h_dim, inter, 0, 0, &(pfx.clone() + "mlp.gate_proj.weight"), &g_rawb, &dummy_b, &zero_f_b, &zero_f_b, &step_b);
-        gemm(&a_b, &a_b, n, h_dim, inter, 0, 0, &(pfx.clone() + "mlp.up_proj.weight"), &u_rawb, &dummy_b, &zero_f_b, &zero_f_b, &step_b);
+        gemm(
+            &a_b,
+            &a_b,
+            n,
+            h_dim,
+            inter,
+            0,
+            0,
+            &(pfx.clone() + "mlp.gate_proj.weight"),
+            &g_rawb,
+            &dummy_b,
+            &zero_f_b,
+            &zero_f_b,
+            &step_b,
+        );
+        gemm(
+            &a_b,
+            &a_b,
+            n,
+            h_dim,
+            inter,
+            0,
+            0,
+            &(pfx.clone() + "mlp.up_proj.weight"),
+            &u_rawb,
+            &dummy_b,
+            &zero_f_b,
+            &zero_f_b,
+            &step_b,
+        );
         if trace && (li == 0 || li == 10) {
             for (nm, b, sz, exp) in [
                 ("g_raw", &g_rawb, n * inter * 4, "d72208467f185b25"),
@@ -1945,22 +2448,73 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
             ] {
                 let rb = readback(&device, &queue, b, sz as u64);
                 println!("{tag} {nm} {}", sha16(&rb));
-                if li == 0 { assert_eq!(sha16(&rb), exp, "{nm}"); }
+                if li == 0 {
+                    assert_eq!(sha16(&rb), exp, "{nm}");
+                }
             }
         }
         {
-            let prm = storage_buf(&device, &u32p(&[(n * inter) as u32]), wgpu::BufferUsages::empty());
-            dispatch2(&gpu, "silumul", &[(0, vec![(0u32, &g_rawb), (1u32, &u_rawb), (2u32, &act_b), (3u32, &prm), (4u32, &log2e_b)]), (1, vec![(0u32, &chain_b)])], n * inter, 256);
+            let prm = storage_buf(
+                &device,
+                &u32p(&[(n * inter) as u32]),
+                wgpu::BufferUsages::empty(),
+            );
+            dispatch2(
+                &gpu,
+                "silumul",
+                &[
+                    (
+                        0,
+                        vec![
+                            (0u32, &g_rawb),
+                            (1u32, &u_rawb),
+                            (2u32, &act_b),
+                            (3u32, &prm),
+                            (4u32, &log2e_b),
+                        ],
+                    ),
+                    (1, vec![(0u32, &chain_b)]),
+                ],
+                n * inter,
+                256,
+            );
         }
         if trace && (li == 0 || li == 10) {
             let ab = readback(&device, &queue, &act_b, (n * inter * 8) as u64);
             println!("{tag} act {}", sha16(&ab));
-            if li == 0 { assert_eq!(sha16(&ab), "b5094945b3575881", "act"); }
+            if li == 0 {
+                assert_eq!(sha16(&ab), "b5094945b3575881", "act");
+            }
         }
-        gemm(&act_b, &act_b, n, inter, h_dim, 2, 1, &(pfx.clone() + "mlp.down_proj.weight"), &dummy_b, &d_outb, &zero_f_b, &gain_f_b, &zero_f_b);
+        gemm(
+            &act_b,
+            &act_b,
+            n,
+            inter,
+            h_dim,
+            2,
+            1,
+            &(pfx.clone() + "mlp.down_proj.weight"),
+            &dummy_b,
+            &d_outb,
+            &zero_f_b,
+            &gain_f_b,
+            &zero_f_b,
+        );
         {
-            let prm = storage_buf(&device, &u32p(&[(n * h_dim) as u32]), wgpu::BufferUsages::empty());
-            dispatch(&gpu, "addres", &[&x_b, &d_outb, &x2_b, &prm], n * h_dim, 256, 0);
+            let prm = storage_buf(
+                &device,
+                &u32p(&[(n * h_dim) as u32]),
+                wgpu::BufferUsages::empty(),
+            );
+            dispatch(
+                &gpu,
+                "addres",
+                &[&x_b, &d_outb, &x2_b, &prm],
+                n * h_dim,
+                256,
+                0,
+            );
         }
         std::mem::swap(&mut x_b, &mut x2_b);
         if !timed {
@@ -1971,7 +2525,9 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
             if trace && (li == 0 || li == 10) {
                 let tag = if li == 0 { "L0" } else { "L10" };
                 println!("{tag} x_mlp {}", tape[tape.len() - 1]);
-                if li == 0 { assert_eq!(tape[0], "e2e9dbfb52bce502", "x_mlp"); }
+                if li == 0 {
+                    assert_eq!(tape[0], "e2e9dbfb52bce502", "x_mlp");
+                }
             }
         }
     }
@@ -1986,11 +2542,29 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
         "lm_head.weight"
     };
     {
-        let prm = storage_buf(&device, &u32p(&[n as u32, h_dim as u32, 1, 1]), wgpu::BufferUsages::empty());
+        let prm = storage_buf(
+            &device,
+            &u32p(&[n as u32, h_dim as u32, 1, 1]),
+            wgpu::BufferUsages::empty(),
+        );
         let gb = gain_bufs.get("model.norm.weight").unwrap();
-        if fastgemm { dispatch(&gpu, "norm2", &[&x_b, &x_b, gb, &h_b, &prm], n * 256, 256, 0); } else { dispatch(&gpu, "norm", &[&x_b, &x_b, gb, &h_b, &prm], n, 64, 0); }
+        if fastgemm {
+            dispatch(
+                &gpu,
+                "norm2",
+                &[&x_b, &x_b, gb, &h_b, &prm],
+                n * 256,
+                256,
+                0,
+            );
+        } else {
+            dispatch(&gpu, "norm", &[&x_b, &x_b, gb, &h_b, &prm], n, 64, 0);
+        }
         q16(&h_b, n * h_dim, n, h_dim, &a_b, &step_b); // placeholder (lm does not consume step; keeps the pipeline shape consistent)
-        gemm(&h_b, &h_b, n, h_dim, vocab, 3, 0, lm_wname, &dummy_b, &logits_b, &zero_f_b, &gain_f_b, &zero_f_b);
+        gemm(
+            &h_b, &h_b, n, h_dim, vocab, 3, 0, lm_wname, &dummy_b, &logits_b, &zero_f_b, &gain_f_b,
+            &zero_f_b,
+        );
     }
     let lg = readback(&device, &queue, &logits_b, (n * vocab * 8) as u64);
     let exp_full = read(&dir.join("expected/logits.bin"));
@@ -2012,7 +2586,8 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
                 usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            let mut renc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+            let mut renc =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
             renc.resolve_query_set(&prof.as_ref().unwrap().qs, 0..used, &rsrc, 0);
             renc.copy_buffer_to_buffer(&rsrc, 0, &rdst, 0, used as u64 * 8);
             queue.submit(Some(renc.finish()));
@@ -2047,14 +2622,20 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
             rows.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
             println!("P1 profile (device event clock, 1 pass, {used} timestamps):");
             for (k, t, c) in &rows {
-                println!("  {k:<10} {t:>8.2} ms  {c:>4} calls  {:>5.1}%", 100.0 * t / ksum);
+                println!(
+                    "  {k:<10} {t:>8.2} ms  {c:>4} calls  {:>5.1}%",
+                    100.0 * t / ksum
+                );
             }
         }
     }
 
     println!("elapsed {secs:.3}s");
     let tokps = if m1 { 1.0 / secs } else { n as f64 / secs };
-    println!("D8-PASS-SECS {secs:.3} tok/s {tokps:.2} (mode={})", if m1 { "M1" } else { "WIN384" });
+    println!(
+        "D8-PASS-SECS {secs:.3} tok/s {tokps:.2} (mode={})",
+        if m1 { "M1" } else { "WIN384" }
+    );
     // Mode-aware validation (2026-11-13 execution correction):
     // - in timed mode the tape is not read back (by design); comparison is delegated to the full 384 pass with D8_VALIDATE=1;
     // - M1 mode logits have no bitwise expectation — the activation q16amax2 step couples across the whole tensor (KV1 finding: scale coupling is causal),
@@ -2062,31 +2643,59 @@ dbg_layer_now.set(if li == 10 { 10u32 } else { u32::MAX });
     if timed {
         println!("tape: skipped (D8_TIMED timed pass; validation happens in the D8_VALIDATE=1 full 384 pass)");
     } else {
-        println!("tape {}/{} layers bitwise: {}", tape.iter().zip(exp_tape.iter()).filter(|(a, b)| a == b).count(), exp_tape.len(),
-            if tape == exp_tape { "match" } else { "diverge" });
+        println!(
+            "tape {}/{} layers bitwise: {}",
+            tape.iter()
+                .zip(exp_tape.iter())
+                .filter(|(a, b)| a == b)
+                .count(),
+            exp_tape.len(),
+            if tape == exp_tape { "match" } else { "diverge" }
+        );
     }
     if m1 {
         println!("logits: n/a (M1 timing-only; q16amax2 whole-tensor step coupling — KV1 scale-coupling semantics, see charter §6)");
     } else {
-        println!("logits byte-level: {}", if lg == exp_logits { "match" } else { "diverge" });
+        println!(
+            "logits byte-level: {}",
+            if lg == exp_logits { "match" } else { "diverge" }
+        );
     }
-    println!("logits_top1[:4] = {}",
-        {
-            let mut v = Vec::new();
-            for i in 0..4.min(n) {
-                let row = &lg[i * vocab * 8..(i + 1) * vocab * 8];
-                let mut best = (i64::MIN, 0usize);
-                for (j, c) in row.chunks_exact(8).enumerate() {
-                    let x = i64::from_le_bytes(c.try_into().unwrap());
-                    if x > best.0 { best = (x, j); }
+    println!("logits_top1[:4] = {}", {
+        let mut v = Vec::new();
+        for i in 0..4.min(n) {
+            let row = &lg[i * vocab * 8..(i + 1) * vocab * 8];
+            let mut best = (i64::MIN, 0usize);
+            for (j, c) in row.chunks_exact(8).enumerate() {
+                let x = i64::from_le_bytes(c.try_into().unwrap());
+                if x > best.0 {
+                    best = (x, j);
                 }
-                v.push(best.1);
             }
-            format!("{v:?} (exp {:?})", man["expected"]["logits_top1_first16"].as_array().unwrap().iter().take(4.min(n)).map(|x| x.as_i64().unwrap()).collect::<Vec<_>>())
+            v.push(best.1);
+        }
+        format!(
+            "{v:?} (exp {:?})",
+            man["expected"]["logits_top1_first16"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .take(4.min(n))
+                .map(|x| x.as_i64().unwrap())
+                .collect::<Vec<_>>()
+        )
+    });
+    let ok = (timed || tape == exp_tape) && (m1 || lg == exp_logits);
+    println!(
+        "P1 8B end-to-end: {}",
+        if ok {
+            "PASS (bit-exact)"
+        } else if timed || m1 {
+            "PASS (timed pass — bit-exact gate lives in D8_VALIDATE=1)"
+        } else {
+            "FAIL"
         }
     );
-    let ok = (timed || tape == exp_tape) && (m1 || lg == exp_logits);
-    println!("P1 8B end-to-end: {}", if ok { "PASS (bit-exact)" } else if timed || m1 { "PASS (timed pass — bit-exact gate lives in D8_VALIDATE=1)" } else { "FAIL" });
     if !ok {
         std::process::exit(1);
     }

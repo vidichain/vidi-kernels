@@ -13,14 +13,38 @@ use sha2::{Digest, Sha256};
 pub const Q: i64 = 30;
 
 pub const CORDIC_ATAN: [i64; 32] = [
-    843_314_857, 497_837_829, 263_043_837, 133_525_159,
-    67_021_687, 33_543_516, 16_775_851, 8_388_437,
-    4_194_283, 2_097_149, 1_048_576, 524_288,
-    262_144, 131_072, 65_536, 32_768,
-    16_384, 8_192, 4_096, 2_048,
-    1_024, 512, 256, 128,
-    64, 32, 16, 8,
-    4, 2, 1, 0,
+    843_314_857,
+    497_837_829,
+    263_043_837,
+    133_525_159,
+    67_021_687,
+    33_543_516,
+    16_775_851,
+    8_388_437,
+    4_194_283,
+    2_097_149,
+    1_048_576,
+    524_288,
+    262_144,
+    131_072,
+    65_536,
+    32_768,
+    16_384,
+    8_192,
+    4_096,
+    2_048,
+    1_024,
+    512,
+    256,
+    128,
+    64,
+    32,
+    16,
+    8,
+    4,
+    2,
+    1,
+    0,
 ];
 
 pub const LOG2E: i64 = 1_549_082_005;
@@ -42,7 +66,9 @@ pub fn verify_tables() -> Result<(), String> {
     }
     let gain_i = crate::quant::round_half_even_f64(gain * (1u64 << Q) as f64) as i64;
     if gain_i != CORDIC_GAIN {
-        return Err(format!("CORDIC_GAIN mismatch: expected {CORDIC_GAIN}, got {gain_i}"));
+        return Err(format!(
+            "CORDIC_GAIN mismatch: expected {CORDIC_GAIN}, got {gain_i}"
+        ));
     }
     let payload = CORDIC_ATAN
         .iter()

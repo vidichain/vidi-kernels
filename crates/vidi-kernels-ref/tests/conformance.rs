@@ -53,7 +53,11 @@ fn load_raw_inputs(
     // ---- raw weights (bin + index)
     let dtype = man["weights"]["dtype"].as_str().unwrap();
     let wbytes = read(&dir.join(format!("weights.{}.bin", dtype)));
-    assert_eq!(sha16(&wbytes), man["weights"]["sha16"].as_str().unwrap(), "weights sha");
+    assert_eq!(
+        sha16(&wbytes),
+        man["weights"]["sha16"].as_str().unwrap(),
+        "weights sha"
+    );
     let csize = if dtype == "float64" { 8 } else { 4 };
     let index = man["weights"]["index"].as_object().unwrap();
     let mut raw2d: Vec<vk::pack::RawTensor> = Vec::new();
@@ -131,7 +135,11 @@ fn conformance_p0_06b() {
 
     // ---- ids
     let ids_bytes = read(&dir.join("ids.i64.bin"));
-    assert_eq!(sha16(&ids_bytes), man["ids"]["sha16"].as_str().unwrap(), "ids sha");
+    assert_eq!(
+        sha16(&ids_bytes),
+        man["ids"]["sha16"].as_str().unwrap(),
+        "ids sha"
+    );
     let ids: Vec<i64> = ids_bytes
         .chunks_exact(8)
         .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
@@ -142,7 +150,11 @@ fn conformance_p0_06b() {
     let src_f32 = dtype == "float32";
     let pack = vk::pack::Pack::build(&raw2d, &gains_raw, tied, &freqs, sqrt_hd_bits, src_f32)
         .expect("pack build");
-    assert_eq!(pack.lm_key, man["pack"]["lm_key"].as_str().unwrap(), "lm_key resolution");
+    assert_eq!(
+        pack.lm_key,
+        man["pack"]["lm_key"].as_str().unwrap(),
+        "lm_key resolution"
+    );
 
     // ---- weight pack byte comparison per tensor (before the wq assertion — content evidence first)
     let mut tensor_checks = 0usize;
@@ -152,7 +164,11 @@ fn conformance_p0_06b() {
         let exp_w8 = read(&dir.join(format!("expected/pack/{sani}.w8.bin")));
         let got_w8: Vec<u8> = t.w8.iter().map(|&v| v as u8).collect();
         assert_eq!(got_w8.len(), exp_w8.len(), "{name}: w8 size");
-        let bad = got_w8.iter().zip(exp_w8.iter()).filter(|(a, b)| a != b).count();
+        let bad = got_w8
+            .iter()
+            .zip(exp_w8.iter())
+            .filter(|(a, b)| a != b)
+            .count();
         if bad > 0 {
             eprintln!("{name}: w8 byte mismatch {bad}/{}", got_w8.len());
             tensor_bad += 1;
@@ -160,7 +176,11 @@ fn conformance_p0_06b() {
                 // element-level diagnostics: differing s rows + first differing w8 position + raw weight values
                 let exp_s = read(&dir.join(format!("expected/pack/{sani}.s.bin")));
                 let got_s: Vec<u8> = t.s.iter().flat_map(|v| v.to_le_bytes()).collect();
-                let s_bad = got_s.iter().zip(exp_s.iter()).filter(|(a, b)| a != b).count();
+                let s_bad = got_s
+                    .iter()
+                    .zip(exp_s.iter())
+                    .filter(|(a, b)| a != b)
+                    .count();
                 eprintln!("  [diag] s differing bytes = {s_bad}/{}", got_s.len());
                 let mut s_row_diff = None;
                 for (r, chunk) in exp_s.chunks(8).enumerate() {
@@ -206,7 +226,12 @@ fn conformance_p0_06b() {
         assert_eq!(got_s, exp_s, "{name}: s byte mismatch");
         tensor_checks += 1;
     }
-    assert_eq!(tensor_bad, 0, "{tensor_bad} tensors with w8 mismatches (out of {})", pack.tensors.len());
+    assert_eq!(
+        tensor_bad,
+        0,
+        "{tensor_bad} tensors with w8 mismatches (out of {})",
+        pack.tensors.len()
+    );
     for (name, g) in &pack.gains {
         let sani = name.replace('/', "__");
         let exp_g = read(&dir.join(format!("expected/gains/{sani}.bin")));
@@ -223,7 +248,11 @@ fn conformance_p0_06b() {
             .collect::<Vec<_>>(),
         "freqs"
     );
-    assert_eq!(pack.wq_digest(), man["pack"]["wq"].as_str().unwrap(), "wq fingerprint");
+    assert_eq!(
+        pack.wq_digest(),
+        man["pack"]["wq"].as_str().unwrap(),
+        "wq fingerprint"
+    );
 
     // ---- forward
     let cfg = &man["config"];

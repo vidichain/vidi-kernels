@@ -22,8 +22,8 @@ pub struct TensorQ {
     pub rows: usize, // number of output rows (weight (rows, cols))
     pub cols: usize, // input dimension K
     pub kind: ScaleKind,
-    pub w8: Vec<i8>,   // rows×cols
-    pub s: Vec<f64>,   // Row: one per row; Scalar: exactly 1
+    pub w8: Vec<i8>, // rows×cols
+    pub s: Vec<f64>, // Row: one per row; Scalar: exactly 1
 }
 
 pub struct Pack {
@@ -65,13 +65,22 @@ impl Pack {
         } else if raw.iter().any(|r| r.name == "lm_head.weight") {
             "lm_head.weight".to_string()
         } else {
-            return Err("fail-closed: untied model is missing the lm_head weight key, refusing to start".to_string());
+            return Err(
+                "fail-closed: untied model is missing the lm_head weight key, refusing to start"
+                    .to_string(),
+            );
         };
 
         let mut tensors = BTreeMap::new();
         for r in raw {
             if r.rows * r.cols != r.data.len() {
-                return Err(format!("{}: shape {}×{} vs data {}", r.name, r.rows, r.cols, r.data.len()));
+                return Err(format!(
+                    "{}: shape {}×{} vs data {}",
+                    r.name,
+                    r.rows,
+                    r.cols,
+                    r.data.len()
+                ));
             }
             // row-granular branch: every *proj / *mlp / lm_head; other 2-D tensors (untied embed) = per-tensor
             let is_row = r.name.contains("proj") || r.name.contains("mlp") || r.name == lm_key;
@@ -93,8 +102,8 @@ impl Pack {
                         let sc32 = am32 / 127.0f32;
                         s[row] = sc32 as f64;
                         for (j, v) in r.data[off..off + r.cols].iter().enumerate() {
-                            let q = round_half_even_f32((*v as f32) / sc32)
-                                .clamp(-127.0, 127.0) as i64;
+                            let q =
+                                round_half_even_f32((*v as f32) / sc32).clamp(-127.0, 127.0) as i64;
                             w8[off + j] = q as i8;
                         }
                     } else {
@@ -134,7 +143,16 @@ impl Pack {
                 }
                 (w8, vec![am / 127.0], ScaleKind::Scalar)
             };
-            tensors.insert(r.name.clone(), TensorQ { rows: r.rows, cols: r.cols, kind, w8, s });
+            tensors.insert(
+                r.name.clone(),
+                TensorQ {
+                    rows: r.rows,
+                    cols: r.cols,
+                    kind,
+                    w8,
+                    s,
+                },
+            );
         }
 
         let mut gains = BTreeMap::new();

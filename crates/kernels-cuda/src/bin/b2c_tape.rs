@@ -8,8 +8,9 @@
 use std::path::Path;
 
 fn main() {
-    let pack_arg =
-        std::env::args().nth(1).expect("usage: b2c_tape <pack_dir> [--prompt-seed <64hex>]");
+    let pack_arg = std::env::args()
+        .nth(1)
+        .expect("usage: b2c_tape <pack_dir> [--prompt-seed <64hex>]");
     let pack = Path::new(&pack_arg);
     // optional: run over a seed-derived verify prompt instead of the pack ids
     // (the wgsl↔cuda reconciliation face — same prompt both arms, prompt_sha
@@ -67,7 +68,6 @@ fn main() {
         man["n_tokens"]
     );
 
-
     let man_n = man["n_tokens"].as_u64().expect("n_tokens") as usize;
     let mut f = kernels_cuda::Forward::load(pack, man_n)
         .map_err(|e| {
@@ -82,15 +82,13 @@ fn main() {
     // exact power-of-two row scaling, so the per-layer tape CANNOT see an
     // embed-scale bug. Pin the embed bits from the CPU oracle formula here:
     // x[t,j] = rne(w8[id_t, j] * s * GAIN), row-major i64 LE.
-    let s_bytes = std::fs::read(pack.join("expected/pack/model.embed_tokens.weight.s.bin"))
-        .expect("embed s");
+    let s_bytes =
+        std::fs::read(pack.join("expected/pack/model.embed_tokens.weight.s.bin")).expect("embed s");
     let s = f64::from_le_bytes(s_bytes[..8].try_into().unwrap());
     let h_dim = man["config"]["h"].as_u64().expect("h") as usize;
     let (cpu_hex, cpu_first) = {
-        let w8 = std::fs::read(
-            pack.join("expected/pack/model.embed_tokens.weight.w8.bin"),
-        )
-        .expect("embed w8");
+        let w8 = std::fs::read(pack.join("expected/pack/model.embed_tokens.weight.w8.bin"))
+            .expect("embed w8");
         const GAIN: f64 = 4096.0;
         let rne = |v: f64| -> i64 {
             let fl = v.floor();
@@ -121,7 +119,10 @@ fn main() {
         }
         let d = hh.finalize();
         (
-            d[..8].iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            d[..8]
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>(),
             first.unwrap(),
         )
     };
@@ -136,10 +137,8 @@ fn main() {
         let n_elem = ids.len() * h_dim;
         let mut cpu_re = Vec::with_capacity(n_elem);
         {
-            let w8 = std::fs::read(
-                pack.join("expected/pack/model.embed_tokens.weight.w8.bin"),
-            )
-            .expect("embed w8");
+            let w8 = std::fs::read(pack.join("expected/pack/model.embed_tokens.weight.w8.bin"))
+                .expect("embed w8");
             const GAIN: f64 = 4096.0;
             let rne = |v: f64| -> i64 {
                 let fl = v.floor();
@@ -178,9 +177,7 @@ fn main() {
             diffs as f64 * 100.0 / n_elem as f64,
             first_diff_elem,
             first_diff_elem.map(|e| cpu_re[e]),
-            first_diff_elem.map(|e| i64::from_le_bytes(
-                gb[e * 8..e * 8 + 8].try_into().unwrap()
-            )),
+            first_diff_elem.map(|e| i64::from_le_bytes(gb[e * 8..e * 8 + 8].try_into().unwrap())),
         );
         // diagnosis: first 8 elements side by side + where gpu[2]'s value sits
         // in the cpu array (row-shift detector) + the s table sanity
@@ -216,7 +213,11 @@ fn main() {
         .iter()
         .map(|v| v.as_str().expect("tape str").to_string())
         .collect();
-    println!("tape entries: cuda={} oracle={}", tape.len(), exp_tape.len());
+    println!(
+        "tape entries: cuda={} oracle={}",
+        tape.len(),
+        exp_tape.len()
+    );
     let mut first_bad: Option<usize> = None;
     for (i, h) in tape.iter().enumerate() {
         let same = exp_tape.get(i).map(|e| e == h).unwrap_or(false);

@@ -89,8 +89,15 @@ fn main() {
         .collect();
     let sqrt_hd_bits = u64::from_le_bytes(hd_bytes.try_into().unwrap());
     let tied = man["tied"].as_bool().unwrap();
-    let pack = vk::pack::Pack::build(&raw2d, &gains_raw, tied, &freqs, sqrt_hd_bits, dtype == "float32")
-        .expect("pack build");
+    let pack = vk::pack::Pack::build(
+        &raw2d,
+        &gains_raw,
+        tied,
+        &freqs,
+        sqrt_hd_bits,
+        dtype == "float32",
+    )
+    .expect("pack build");
 
     let cfg = &man["config"];
     let dims = vk::engine::Dims {
@@ -111,14 +118,24 @@ fn main() {
     let (tape, logits, xs) = engine.forward_snapshots(&ids);
     let full = t0.elapsed().as_secs_f64();
     let exp_tape0 = man["expected"]["tape"][0].as_str().unwrap();
-    assert_eq!(&tape[0], exp_tape0, "tape[0] does not match the vectors — bench refuses to report numbers");
-    println!("full forward (embed+28L+head): {full:.2} s  ({:.0} tok/s)", n as f64 / full);
+    assert_eq!(
+        &tape[0], exp_tape0,
+        "tape[0] does not match the vectors — bench refuses to report numbers"
+    );
+    println!(
+        "full forward (embed+28L+head): {full:.2} s  ({:.0} tok/s)",
+        n as f64 / full
+    );
 
     // ---- tail replay curve: k=0 runs head only (from=L); k>=1 replays L-k..L from xs[L-k-1]
     println!("k_replay  from  seconds  %_of_full  tok/s  (tail tape+logits bit-exact cross-check)");
     for &k in &[0usize, 1, 2, 4, 7, 14, 21] {
         let from = dims.l - k;
-        let x_init: &[i64] = if k == 0 { &xs[dims.l - 1] } else { &xs[from - 1] };
+        let x_init: &[i64] = if k == 0 {
+            &xs[dims.l - 1]
+        } else {
+            &xs[from - 1]
+        };
         let t1 = Instant::now();
         let (t_tail, lg_tail) = engine.replay_tail(x_init, from);
         let dt = t1.elapsed().as_secs_f64();

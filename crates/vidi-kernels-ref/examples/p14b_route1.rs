@@ -38,13 +38,20 @@ fn main() {
         serde_json::from_str(&String::from_utf8(read(&dir.join("manifest.json"))).unwrap())
             .expect("manifest.json");
     vk::tables::verify_tables().expect("fx_tables fingerprint check fail-closed");
-    assert!(!man["tied"].as_bool().unwrap(), "p0-14b must be untied (this example's acceptance point)");
+    assert!(
+        !man["tied"].as_bool().unwrap(),
+        "p0-14b must be untied (this example's acceptance point)"
+    );
 
     let t0_load = Instant::now();
 
     // ---- ids
     let ids_bytes = read(&dir.join("ids.i64.bin"));
-    assert_eq!(sha16(&ids_bytes), man["ids"]["sha16"].as_str().unwrap(), "ids sha");
+    assert_eq!(
+        sha16(&ids_bytes),
+        man["ids"]["sha16"].as_str().unwrap(),
+        "ids sha"
+    );
     let ids: Vec<i64> = ids_bytes
         .chunks_exact(8)
         .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
@@ -65,7 +72,11 @@ fn main() {
             h.update(&buf[..n]);
         }
         let got = format!("{:x}", h.finalize());
-        assert_eq!(&got[..16], man["weights"]["sha16"].as_str().unwrap(), "weights sha (streaming)");
+        assert_eq!(
+            &got[..16],
+            man["weights"]["sha16"].as_str().unwrap(),
+            "weights sha (streaming)"
+        );
     }
 
     // ---- per-tensor seek reads (the whole file never stays resident; f32→f64 lossless widening) — Rust-side independent requantization (dual-derivation mode)
@@ -126,7 +137,11 @@ fn main() {
         man["pack"]["lm_key"].as_str().unwrap(),
         pack.tensors.len()
     );
-    assert_eq!(pack.lm_key, man["pack"]["lm_key"].as_str().unwrap(), "lm_key resolution");
+    assert_eq!(
+        pack.lm_key,
+        man["pack"]["lm_key"].as_str().unwrap(),
+        "lm_key resolution"
+    );
     assert_eq!(
         pack.wq_digest(),
         man["pack"]["wq"].as_str().unwrap(),
@@ -158,8 +173,18 @@ fn main() {
         .map(|v| v.as_str().unwrap().to_string())
         .collect();
     assert_eq!(tape.len(), exp_tape.len(), "tape layer count");
-    let mism = tape.iter().zip(exp_tape.iter()).filter(|(a, b)| a != b).count();
-    assert_eq!(mism, 0, "tape bitwise diverged ({}/{} layers match)", tape.len() - mism, tape.len());
+    let mism = tape
+        .iter()
+        .zip(exp_tape.iter())
+        .filter(|(a, b)| a != b)
+        .count();
+    assert_eq!(
+        mism,
+        0,
+        "tape bitwise diverged ({}/{} layers match)",
+        tape.len() - mism,
+        tape.len()
+    );
     let exp_logits = read(&dir.join("expected/logits.bin"));
     assert_eq!(logits.len() * 8, exp_logits.len(), "logits size");
     let lg_bytes: Vec<u8> = logits.iter().flat_map(|v| v.to_le_bytes()).collect();
@@ -176,7 +201,11 @@ fn main() {
     println!("k_replay  from  seconds  %_of_full  tok/s  (tail tape+logits bit-exact cross-check)");
     for &k in &[0usize, 1, 2, 4, 7, 14, 21, 28] {
         let from = dims.l - k;
-        let x_init: &[i64] = if k == 0 { &xs[dims.l - 1] } else { &xs[from - 1] };
+        let x_init: &[i64] = if k == 0 {
+            &xs[dims.l - 1]
+        } else {
+            &xs[from - 1]
+        };
         let t1 = Instant::now();
         let (t_tail, lg_tail) = engine.replay_tail(x_init, from);
         let dt = t1.elapsed().as_secs_f64();

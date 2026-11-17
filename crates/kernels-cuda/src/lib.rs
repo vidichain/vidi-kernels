@@ -35,7 +35,11 @@ extern "system" {
     fn cuDeviceGetAttribute(pi: *mut i32, attrib: i32, dev: i32) -> CUresult;
     fn cuCtxSetCurrent(ctx: *mut c_void) -> CUresult;
     fn cuModuleLoadData(module: *mut *mut c_void, image: *const c_void) -> CUresult;
-    fn cuModuleGetFunction(func: *mut *mut c_void, module: *mut c_void, name: *const c_char) -> CUresult;
+    fn cuModuleGetFunction(
+        func: *mut *mut c_void,
+        module: *mut c_void,
+        name: *const c_char,
+    ) -> CUresult;
     fn cuMemAlloc_v2(ptr: *mut u64, size: usize) -> CUresult;
     fn cuMemcpyHtoD_v2(dst: u64, src: *const c_void, n: usize) -> CUresult;
     fn cuMemcpyDtoH_v2(dst: *mut c_void, src: u64, n: usize) -> CUresult;
@@ -46,8 +50,12 @@ extern "system" {
     fn cuEventDestroy(ev: *mut c_void) -> CUresult;
     fn cuLaunchKernel(
         f: *mut c_void,
-        gx: u32, gy: u32, gz: u32,
-        bx: u32, by: u32, bz: u32,
+        gx: u32,
+        gy: u32,
+        gz: u32,
+        bx: u32,
+        by: u32,
+        bz: u32,
         shared: u32,
         stream: *mut c_void,
         params: *mut *mut c_void,
@@ -108,7 +116,12 @@ impl Buf {
         Buf { ptr: p, bytes }
     }
     fn upload(&self, data: &[u8]) {
-        assert!(data.len() <= self.bytes, "upload {} > buf {}", data.len(), self.bytes);
+        assert!(
+            data.len() <= self.bytes,
+            "upload {} > buf {}",
+            data.len(),
+            self.bytes
+        );
         if !data.is_empty() {
             ck(
                 unsafe { cuMemcpyHtoD_v2(self.ptr, data.as_ptr() as *const c_void, data.len()) },
@@ -117,7 +130,10 @@ impl Buf {
         }
     }
     fn zero(&self) {
-        ck(unsafe { cuMemsetD8_v2(self.ptr, 0, self.bytes) }, "cuMemsetD8");
+        ck(
+            unsafe { cuMemsetD8_v2(self.ptr, 0, self.bytes) },
+            "cuMemsetD8",
+        );
     }
     fn download(&self) -> Vec<u8> {
         let mut v = vec![0u8; self.bytes];
@@ -173,14 +189,23 @@ fn evt_create() -> *mut c_void {
 
 impl Gpu {
     fn launch(&self, name: &'static str, threads: usize, block: u32, args: &[A]) {
-        let f = *self.funcs.get(name).unwrap_or_else(|| panic!("missing kernel {name}"));
+        let f = *self
+            .funcs
+            .get(name)
+            .unwrap_or_else(|| panic!("missing kernel {name}"));
         let grid = ((threads as u32).div_ceil(block)).max(1);
         let mut vals: Vec<[u8; 8]> = args.iter().map(|a| a.bytes()).collect();
-        let mut ptrs: Vec<*mut c_void> = vals.iter_mut().map(|v| v.as_mut_ptr() as *mut c_void).collect();
+        let mut ptrs: Vec<*mut c_void> = vals
+            .iter_mut()
+            .map(|v| v.as_mut_ptr() as *mut c_void)
+            .collect();
         let evs = if self.profiling {
             let e0 = evt_create();
             let e1 = evt_create();
-            ck(unsafe { cuEventRecord(e0, std::ptr::null_mut()) }, "evRecord0");
+            ck(
+                unsafe { cuEventRecord(e0, std::ptr::null_mut()) },
+                "evRecord0",
+            );
             Some((e0, e1))
         } else {
             None
@@ -189,8 +214,12 @@ impl Gpu {
             unsafe {
                 cuLaunchKernel(
                     f,
-                    grid, 1, 1,
-                    block, 1, 1,
+                    grid,
+                    1,
+                    1,
+                    block,
+                    1,
+                    1,
                     0,
                     std::ptr::null_mut(),
                     ptrs.as_mut_ptr(),
@@ -200,7 +229,10 @@ impl Gpu {
             name,
         );
         if let Some((_, e1)) = evs {
-            ck(unsafe { cuEventRecord(e1, std::ptr::null_mut()) }, "evRecord1");
+            ck(
+                unsafe { cuEventRecord(e1, std::ptr::null_mut()) },
+                "evRecord1",
+            );
             self.prof.borrow_mut().push((name, evs.unwrap().0, e1));
         }
     }
@@ -315,16 +347,30 @@ pub fn open_device() -> Result<Device, String> {
     let mut dev: i32 = 0;
     try_ck(unsafe { cuDeviceGet(&mut dev, 0) }, "cuDeviceGet")?;
     let mut nm = [0 as c_char; 256];
-    try_ck(unsafe { cuDeviceGetName(nm.as_mut_ptr(), 256, dev) }, "cuDeviceGetName")?;
-    let name = unsafe { CStr::from_ptr(nm.as_ptr()) }.to_string_lossy().into_owned();
+    try_ck(
+        unsafe { cuDeviceGetName(nm.as_mut_ptr(), 256, dev) },
+        "cuDeviceGetName",
+    )?;
+    let name = unsafe { CStr::from_ptr(nm.as_ptr()) }
+        .to_string_lossy()
+        .into_owned();
     let mut ctx: *mut c_void = std::ptr::null_mut();
-    try_ck(unsafe { cuDevicePrimaryCtxRetain(&mut ctx, dev) }, "cuDevicePrimaryCtxRetain")?;
+    try_ck(
+        unsafe { cuDevicePrimaryCtxRetain(&mut ctx, dev) },
+        "cuDevicePrimaryCtxRetain",
+    )?;
     try_ck(unsafe { cuCtxSetCurrent(ctx) }, "cuCtxSetCurrent")?;
 
     let mut major: i32 = 0;
     let mut minor: i32 = 0;
-    ck(unsafe { cuDeviceGetAttribute(&mut major, 75, dev) }, "CC major");
-    ck(unsafe { cuDeviceGetAttribute(&mut minor, 76, dev) }, "CC minor");
+    ck(
+        unsafe { cuDeviceGetAttribute(&mut major, 75, dev) },
+        "CC major",
+    );
+    ck(
+        unsafe { cuDeviceGetAttribute(&mut minor, 76, dev) },
+        "CC minor",
+    );
     let cubin_path = match (major, minor) {
         (8, 6) => env!("P2_CUBIN_SM86"),
         (8, 9) => env!("P2_CUBIN_SM89"),
@@ -333,16 +379,26 @@ pub fn open_device() -> Result<Device, String> {
     };
     let cubin = std::fs::read(cubin_path).expect("failed to read cubin");
     let mut module: *mut c_void = std::ptr::null_mut();
-    ck(unsafe { cuModuleLoadData(&mut module, cubin.as_ptr() as *const c_void) }, "cuModuleLoadData");
+    ck(
+        unsafe { cuModuleLoadData(&mut module, cubin.as_ptr() as *const c_void) },
+        "cuModuleLoadData",
+    );
     let mut funcs: HashMap<&'static str, *mut c_void> = HashMap::new();
     for name in KERNEL_NAMES {
         // entries in the cubin all carry the k_ prefix (bare names like norm clash with the CUDA math headers' C linkage)
         let c = std::ffi::CString::new(format!("k_{name}")).unwrap();
         let mut f: *mut c_void = std::ptr::null_mut();
-        ck(unsafe { cuModuleGetFunction(&mut f, module, c.as_ptr()) }, name);
+        ck(
+            unsafe { cuModuleGetFunction(&mut f, module, c.as_ptr()) },
+            name,
+        );
         funcs.insert(name, f);
     }
-    Ok(Device { name, cc: (major, minor), funcs })
+    Ok(Device {
+        name,
+        cc: (major, minor),
+        funcs,
+    })
 }
 
 // ---------------------------------------------------------------- Forward (B1b-1 extraction)
@@ -469,7 +525,9 @@ impl Forward {
         let inter = jusize(cfg, "inter")?;
         let n = jusize(&man, "n_tokens")?;
         if n != n_tokens {
-            return Err(format!("dimension mismatch: manifest n_tokens {n} != requested {n_tokens}"));
+            return Err(format!(
+                "dimension mismatch: manifest n_tokens {n} != requested {n_tokens}"
+            ));
         }
         let qdim = nh * hd;
         let kvdim = kvh * hd;
@@ -510,7 +568,10 @@ impl Forward {
         }
         let ids_bytes = try_read(&pack_dir.join("ids.i64.bin"))?;
         if ids_bytes.len() % 8 != 0 {
-            return Err(format!("ids.i64.bin: length {} not a multiple of 8", ids_bytes.len()));
+            return Err(format!(
+                "ids.i64.bin: length {} not a multiple of 8",
+                ids_bytes.len()
+            ));
         }
         let ids: Vec<i64> = ids_bytes
             .chunks_exact(8)
@@ -530,7 +591,10 @@ impl Forward {
             .and_then(|f| f.as_array())
             .ok_or_else(|| "manifest field 'freqs_q' missing or not an array".to_string())?
             .iter()
-            .map(|v| v.as_i64().ok_or_else(|| "freqs_q: non-integer entry".to_string()))
+            .map(|v| {
+                v.as_i64()
+                    .ok_or_else(|| "freqs_q: non-integer entry".to_string())
+            })
             .collect::<Result<Vec<i64>, String>>()?;
         let chain = sqrt_chain_host();
         let atan: [i32; 32] = [
@@ -547,7 +611,10 @@ impl Forward {
             .and_then(|b| b.as_str())
             .ok_or_else(|| "manifest field 'sqrt_hd_bits' missing or not a string".to_string())?;
         if bits_hex.len() != 16 {
-            return Err(format!("sqrt_hd_bits: expected 16 hex chars, got {}", bits_hex.len()));
+            return Err(format!(
+                "sqrt_hd_bits: expected 16 hex chars, got {}",
+                bits_hex.len()
+            ));
         }
         let mut bits = [0u8; 8];
         for i in 0..8 {
@@ -563,9 +630,18 @@ impl Forward {
         let chain_b = Buf::alloc(chain.len() * 8);
         chain_b.upload(&i64s(&chain));
         let atan_b = Buf::alloc(atan.len() * 4);
-        atan_b.upload(&atan.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
+        atan_b.upload(
+            &atan
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect::<Vec<u8>>(),
+        );
         let pos_b = Buf::alloc(n * 4);
-        pos_b.upload(&(0..n as i32).flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
+        pos_b.upload(
+            &(0..n as i32)
+                .flat_map(|v| v.to_le_bytes())
+                .collect::<Vec<u8>>(),
+        );
         let idsb = Buf::alloc(n * 4);
         idsb.upload(&ids_i32);
 
@@ -603,7 +679,10 @@ impl Forward {
             gains.insert(name.clone(), b);
         }
         println!("tensors uploaded: {tcount}");
-        println!("resident weights: {:.1} MiB (int8, packed)", wbytes as f64 / (1024.0 * 1024.0));
+        println!(
+            "resident weights: {:.1} MiB (int8, packed)",
+            wbytes as f64 / (1024.0 * 1024.0)
+        );
 
         // fail-closed: the passes look these up by exact name — a missing entry
         // must be a load error, not a first-launch panic.
@@ -612,11 +691,7 @@ impl Forward {
         }
         // B1b-2c: resolve the lm_head weight from the manifest's tied flag and
         // hold the untied set to the same fail-closed standard.
-        let lm_key: &'static str = if man
-            .get("tied")
-            .and_then(|t| t.as_bool())
-            .unwrap_or(false)
-        {
+        let lm_key: &'static str = if man.get("tied").and_then(|t| t.as_bool()).unwrap_or(false) {
             "model.embed_tokens.weight"
         } else {
             "lm_head.weight"
@@ -642,7 +717,11 @@ impl Forward {
                 ("mlp.down_proj.weight", false),
             ] {
                 let key = format!("model.layers.{li}.{tail}");
-                let have = if is_gain { gains.contains_key(&key) } else { tb_w8.contains_key(&key) };
+                let have = if is_gain {
+                    gains.contains_key(&key)
+                } else {
+                    tb_w8.contains_key(&key)
+                };
                 if !have {
                     return Err(format!("pack index missing '{key}'"));
                 }
@@ -781,33 +860,81 @@ impl Forward {
             "q16amax",
             trows,
             64,
-            &[A::P(input.ptr), A::P(self.amax_b.ptr), A::U32(trows as u32), A::U32(k as u32)],
+            &[
+                A::P(input.ptr),
+                A::P(self.amax_b.ptr),
+                A::U32(trows as u32),
+                A::U32(k as u32),
+            ],
         );
         self.gpu.launch(
             "q16quant",
             nelem,
             256,
-            &[A::P(input.ptr), A::P(self.amax_b.ptr), A::P(out.ptr), A::P(step.ptr), A::U32(nelem as u32)],
+            &[
+                A::P(input.ptr),
+                A::P(self.amax_b.ptr),
+                A::P(out.ptr),
+                A::P(step.ptr),
+                A::U32(nelem as u32),
+            ],
         );
     }
 
     // norm wrapper
-    fn norm(&self, in32: &Buf, in64: &Buf, gain: &Buf, out: &Buf, t: usize, nn: usize, in_i64: u32, shared: u32) {
+    fn norm(
+        &self,
+        in32: &Buf,
+        in64: &Buf,
+        gain: &Buf,
+        out: &Buf,
+        t: usize,
+        nn: usize,
+        in_i64: u32,
+        shared: u32,
+    ) {
         self.gpu.launch(
             "norm",
             t,
             64,
-            &[A::P(in32.ptr), A::P(in64.ptr), A::P(gain.ptr), A::P(out.ptr), A::U32(t as u32), A::U32(nn as u32), A::U32(in_i64), A::U32(shared)],
+            &[
+                A::P(in32.ptr),
+                A::P(in64.ptr),
+                A::P(gain.ptr),
+                A::P(out.ptr),
+                A::U32(t as u32),
+                A::U32(nn as u32),
+                A::U32(in_i64),
+                A::U32(shared),
+            ],
         );
     }
 
     fn addres(&self, x: &Buf, d: &Buf, out: &Buf, cnt: usize) {
-        self.gpu.launch("addres", cnt, 256, &[A::P(x.ptr), A::P(d.ptr), A::P(out.ptr), A::U32(cnt as u32)]);
+        self.gpu.launch(
+            "addres",
+            cnt,
+            256,
+            &[A::P(x.ptr), A::P(d.ptr), A::P(out.ptr), A::U32(cnt as u32)],
+        );
     }
 
     // gemm wrapper
-    fn gemm(&self, in32: &Buf, in64: &Buf, trows: usize, k: usize, rows: usize, mode: u32, in_i64: u32,
-            wname: &str, out32: &Buf, out64: &Buf, vs: f64, stepa: f64) {
+    fn gemm(
+        &self,
+        in32: &Buf,
+        in64: &Buf,
+        trows: usize,
+        k: usize,
+        rows: usize,
+        mode: u32,
+        in_i64: u32,
+        wname: &str,
+        out32: &Buf,
+        out64: &Buf,
+        vs: f64,
+        stepa: f64,
+    ) {
         let w = self.tb_w8.get(wname).unwrap();
         let s = self.tb_s.get(wname).unwrap();
         self.gpu.launch(
@@ -815,10 +942,21 @@ impl Forward {
             trows * rows,
             256,
             &[
-                A::P(in32.ptr), A::P(in64.ptr), A::P(w.ptr), A::P(s.ptr),
-                A::P(out32.ptr), A::P(out64.ptr), A::P(self.err_b.ptr),
-                A::U32(trows as u32), A::U32(k as u32), A::U32(rows as u32), A::U32(mode),
-                A::U32(in_i64), A::F64(vs), A::F64(self.gain_f), A::F64(stepa),
+                A::P(in32.ptr),
+                A::P(in64.ptr),
+                A::P(w.ptr),
+                A::P(s.ptr),
+                A::P(out32.ptr),
+                A::P(out64.ptr),
+                A::P(self.err_b.ptr),
+                A::U32(trows as u32),
+                A::U32(k as u32),
+                A::U32(rows as u32),
+                A::U32(mode),
+                A::U32(in_i64),
+                A::F64(vs),
+                A::F64(self.gain_f),
+                A::F64(stepa),
             ],
         );
     }
@@ -842,7 +980,16 @@ impl Forward {
                 "embed_i8",
                 n * self.h_dim,
                 64,
-                &[A::P(w.ptr), A::P(s.ptr), A::P(self.idsb.ptr), A::P(x_b.ptr), A::F64(self.gain_f), A::U32(self.h_dim as u32), A::U32(n as u32), A::U32(if self.tied { 0 } else { 1 })],
+                &[
+                    A::P(w.ptr),
+                    A::P(s.ptr),
+                    A::P(self.idsb.ptr),
+                    A::P(x_b.ptr),
+                    A::F64(self.gain_f),
+                    A::U32(self.h_dim as u32),
+                    A::U32(n as u32),
+                    A::U32(if self.tied { 0 } else { 1 }),
+                ],
             );
         }
         if rec {
@@ -864,10 +1011,27 @@ impl Forward {
         // ---- 28 layers
         for li in 0..self.layers {
             let pfx = format!("model.layers.{li}.");
-            let tag = if li == 0 { "L0" } else if li == 10 { "L10" } else { "L?" };
+            let tag = if li == 0 {
+                "L0"
+            } else if li == 10 {
+                "L10"
+            } else {
+                "L?"
+            };
 
             // 1. input_layernorm
-            self.norm(&x_b, &x_b, self.gains.get(&(pfx.clone() + "input_layernorm.weight")).unwrap(), &self.h_b, n, self.h_dim, 1, 1);
+            self.norm(
+                &x_b,
+                &x_b,
+                self.gains
+                    .get(&(pfx.clone() + "input_layernorm.weight"))
+                    .unwrap(),
+                &self.h_b,
+                n,
+                self.h_dim,
+                1,
+                1,
+            );
             if self.trace && (li == 0 || li == 10) {
                 let hh = sha16(&self.h_b.download());
                 println!("{tag} h_fx {hh}");
@@ -876,15 +1040,37 @@ impl Forward {
                 }
             }
             // 2. q16(h)
-            self.q16(&self.h_b, n * self.h_dim, n, self.h_dim, &self.a_b, &self.step_b);
+            self.q16(
+                &self.h_b,
+                n * self.h_dim,
+                n,
+                self.h_dim,
+                &self.a_b,
+                &self.step_b,
+            );
             let step_h = f64::from_le_bytes(self.step_b.download().try_into().unwrap());
             // 3. q/k/v gemm (mode 0: round((S·step)·s))
             for (wname, outb, rows) in [
-                (pfx.clone() + "self_attn.q_proj.weight", &self.q_raw_b, self.qdim),
-                (pfx.clone() + "self_attn.k_proj.weight", &self.k_raw_b, self.kvdim),
-                (pfx.clone() + "self_attn.v_proj.weight", &self.v_b, self.kvdim),
+                (
+                    pfx.clone() + "self_attn.q_proj.weight",
+                    &self.q_raw_b,
+                    self.qdim,
+                ),
+                (
+                    pfx.clone() + "self_attn.k_proj.weight",
+                    &self.k_raw_b,
+                    self.kvdim,
+                ),
+                (
+                    pfx.clone() + "self_attn.v_proj.weight",
+                    &self.v_b,
+                    self.kvdim,
+                ),
             ] {
-                self.gemm(&self.a_b, &self.a_b, n, self.h_dim, rows, 0, 0, &wname, outb, &x2_b, 0.0, step_h);
+                self.gemm(
+                    &self.a_b, &self.a_b, n, self.h_dim, rows, 0, 0, &wname, outb, &x2_b, 0.0,
+                    step_h,
+                );
             }
             if self.trace && (li == 0 || li == 10) {
                 for (nm, b, exp) in [
@@ -900,20 +1086,68 @@ impl Forward {
                 }
             }
             // 4. QK-Norm
-            self.norm(&self.q_raw_b, &self.q_raw_b, self.gains.get(&(pfx.clone() + "self_attn.q_norm.weight")).unwrap(), &self.qn_b, n * self.nh, self.hd, 0, 1);
-            self.norm(&self.k_raw_b, &self.k_raw_b, self.gains.get(&(pfx.clone() + "self_attn.k_norm.weight")).unwrap(), &self.kn_b, n * self.kvh, self.hd, 0, 1);
+            self.norm(
+                &self.q_raw_b,
+                &self.q_raw_b,
+                self.gains
+                    .get(&(pfx.clone() + "self_attn.q_norm.weight"))
+                    .unwrap(),
+                &self.qn_b,
+                n * self.nh,
+                self.hd,
+                0,
+                1,
+            );
+            self.norm(
+                &self.k_raw_b,
+                &self.k_raw_b,
+                self.gains
+                    .get(&(pfx.clone() + "self_attn.k_norm.weight"))
+                    .unwrap(),
+                &self.kn_b,
+                n * self.kvh,
+                self.hd,
+                0,
+                1,
+            );
             // 5. rope
             self.gpu.launch(
                 "rope",
                 n * self.nh * (self.hd / 2),
                 256,
-                &[A::P(self.qn_b.ptr), A::P(self.q_fx_b.ptr), A::P(self.freqs_b.ptr), A::P(self.pos_b.ptr), A::P(self.atan_b.ptr), A::I64(self.pi), A::I64(self.two_pi), A::I64(self.cgain), A::U32(n as u32), A::U32(self.nh as u32), A::U32(self.hd as u32), A::U32(1)],
+                &[
+                    A::P(self.qn_b.ptr),
+                    A::P(self.q_fx_b.ptr),
+                    A::P(self.freqs_b.ptr),
+                    A::P(self.pos_b.ptr),
+                    A::P(self.atan_b.ptr),
+                    A::I64(self.pi),
+                    A::I64(self.two_pi),
+                    A::I64(self.cgain),
+                    A::U32(n as u32),
+                    A::U32(self.nh as u32),
+                    A::U32(self.hd as u32),
+                    A::U32(1),
+                ],
             );
             self.gpu.launch(
                 "rope",
                 n * self.nh * (self.hd / 2),
                 256,
-                &[A::P(self.kn_b.ptr), A::P(self.k_fx_b.ptr), A::P(self.freqs_b.ptr), A::P(self.pos_b.ptr), A::P(self.atan_b.ptr), A::I64(self.pi), A::I64(self.two_pi), A::I64(self.cgain), A::U32(n as u32), A::U32(self.kvh as u32), A::U32(self.hd as u32), A::U32(self.rep as u32)],
+                &[
+                    A::P(self.kn_b.ptr),
+                    A::P(self.k_fx_b.ptr),
+                    A::P(self.freqs_b.ptr),
+                    A::P(self.pos_b.ptr),
+                    A::P(self.atan_b.ptr),
+                    A::I64(self.pi),
+                    A::I64(self.two_pi),
+                    A::I64(self.cgain),
+                    A::U32(n as u32),
+                    A::U32(self.kvh as u32),
+                    A::U32(self.hd as u32),
+                    A::U32(self.rep as u32),
+                ],
             );
             if self.trace && (li == 0 || li == 10) {
                 for (nm, b, exp) in [
@@ -928,9 +1162,30 @@ impl Forward {
                 }
             }
             // 6. q16(q/k/v)
-            self.q16(&self.q_fx_b, n * self.qdim, n, self.qdim, &self.qa_b, &self.qs_b);
-            self.q16(&self.k_fx_b, n * self.qdim, n, self.qdim, &self.ka_b, &self.ks_b);
-            self.q16(&self.v_b, n * self.kvdim, n, self.kvdim, &self.va_b, &self.vs_b);
+            self.q16(
+                &self.q_fx_b,
+                n * self.qdim,
+                n,
+                self.qdim,
+                &self.qa_b,
+                &self.qs_b,
+            );
+            self.q16(
+                &self.k_fx_b,
+                n * self.qdim,
+                n,
+                self.qdim,
+                &self.ka_b,
+                &self.ks_b,
+            );
+            self.q16(
+                &self.v_b,
+                n * self.kvdim,
+                n,
+                self.kvdim,
+                &self.va_b,
+                &self.vs_b,
+            );
             if self.trace && (li == 0 || li == 10) {
                 for (nm, b, exp) in [
                     ("q16m", &self.qa_b, "e020563a5286fcd6"),
@@ -948,14 +1203,32 @@ impl Forward {
                 "scores",
                 n * self.nh * n,
                 256,
-                &[A::P(self.qa_b.ptr), A::P(self.ka_b.ptr), A::P(self.qs_b.ptr), A::P(self.ks_b.ptr), A::P(self.sc_b.ptr), A::F64(self.sqrt_hd), A::F64(self.gain_f), A::U32(n as u32), A::U32(self.nh as u32), A::U32(self.hd as u32)],
+                &[
+                    A::P(self.qa_b.ptr),
+                    A::P(self.ka_b.ptr),
+                    A::P(self.qs_b.ptr),
+                    A::P(self.ks_b.ptr),
+                    A::P(self.sc_b.ptr),
+                    A::F64(self.sqrt_hd),
+                    A::F64(self.gain_f),
+                    A::U32(n as u32),
+                    A::U32(self.nh as u32),
+                    A::U32(self.hd as u32),
+                ],
             );
             // 8. softmax
             self.gpu.launch(
                 "softmax",
                 n * self.nh,
                 64,
-                &[A::P(self.sc_b.ptr), A::P(self.probs_b.ptr), A::P(self.chain_b.ptr), A::I64(self.log2e), A::U32(n as u32), A::U32(self.nh as u32)],
+                &[
+                    A::P(self.sc_b.ptr),
+                    A::P(self.probs_b.ptr),
+                    A::P(self.chain_b.ptr),
+                    A::I64(self.log2e),
+                    A::U32(n as u32),
+                    A::U32(self.nh as u32),
+                ],
             );
             if self.trace && (li == 0 || li == 10) {
                 let pr = sha16(&self.probs_b.download_n(n * 8));
@@ -969,7 +1242,15 @@ impl Forward {
                 "wsum",
                 n * self.qdim,
                 256,
-                &[A::P(self.probs_b.ptr), A::P(self.va_b.ptr), A::P(self.attn_b.ptr), A::U32(n as u32), A::U32(self.nh as u32), A::U32(self.kvh as u32), A::U32(self.hd as u32)],
+                &[
+                    A::P(self.probs_b.ptr),
+                    A::P(self.va_b.ptr),
+                    A::P(self.attn_b.ptr),
+                    A::U32(n as u32),
+                    A::U32(self.nh as u32),
+                    A::U32(self.kvh as u32),
+                    A::U32(self.hd as u32),
+                ],
             );
             if self.trace && (li == 0 || li == 10) {
                 let hh = sha16(&self.attn_b.download());
@@ -980,7 +1261,20 @@ impl Forward {
             }
             // 10. o_proj (mode 1) + residual
             let vs_val = f64::from_le_bytes(self.vs_b.download().try_into().unwrap());
-            self.gemm(&self.v_b, &self.attn_b, n, self.qdim, self.h_dim, 1, 1, &(pfx.clone() + "self_attn.o_proj.weight"), &x2_b, &self.o_out_b, vs_val, 0.0);
+            self.gemm(
+                &self.v_b,
+                &self.attn_b,
+                n,
+                self.qdim,
+                self.h_dim,
+                1,
+                1,
+                &(pfx.clone() + "self_attn.o_proj.weight"),
+                &x2_b,
+                &self.o_out_b,
+                vs_val,
+                0.0,
+            );
             self.addres(&x_b, &self.o_out_b, &x2_b, n * self.h_dim);
             std::mem::swap(&mut x_b, &mut x2_b);
             if self.trace && (li == 0 || li == 10) {
@@ -991,11 +1285,55 @@ impl Forward {
                 }
             }
             // 11. post_attention_layernorm → gate/up → silu·up → down → residual
-            self.norm(&x_b, &x_b, self.gains.get(&(pfx.clone() + "post_attention_layernorm.weight")).unwrap(), &self.h_b, n, self.h_dim, 1, 1);
-            self.q16(&self.h_b, n * self.h_dim, n, self.h_dim, &self.a_b, &self.step_b);
+            self.norm(
+                &x_b,
+                &x_b,
+                self.gains
+                    .get(&(pfx.clone() + "post_attention_layernorm.weight"))
+                    .unwrap(),
+                &self.h_b,
+                n,
+                self.h_dim,
+                1,
+                1,
+            );
+            self.q16(
+                &self.h_b,
+                n * self.h_dim,
+                n,
+                self.h_dim,
+                &self.a_b,
+                &self.step_b,
+            );
             let stepa = f64::from_le_bytes(self.step_b.download().try_into().unwrap());
-            self.gemm(&self.a_b, &self.a_b, n, self.h_dim, self.inter, 0, 0, &(pfx.clone() + "mlp.gate_proj.weight"), &self.g_rawb, &x2_b, 0.0, stepa);
-            self.gemm(&self.a_b, &self.a_b, n, self.h_dim, self.inter, 0, 0, &(pfx.clone() + "mlp.up_proj.weight"), &self.u_rawb, &x2_b, 0.0, stepa);
+            self.gemm(
+                &self.a_b,
+                &self.a_b,
+                n,
+                self.h_dim,
+                self.inter,
+                0,
+                0,
+                &(pfx.clone() + "mlp.gate_proj.weight"),
+                &self.g_rawb,
+                &x2_b,
+                0.0,
+                stepa,
+            );
+            self.gemm(
+                &self.a_b,
+                &self.a_b,
+                n,
+                self.h_dim,
+                self.inter,
+                0,
+                0,
+                &(pfx.clone() + "mlp.up_proj.weight"),
+                &self.u_rawb,
+                &x2_b,
+                0.0,
+                stepa,
+            );
             if self.trace && (li == 0 || li == 10) {
                 for (nm, b, exp) in [
                     ("g_raw", &self.g_rawb, "d72208467f185b25"),
@@ -1012,7 +1350,14 @@ impl Forward {
                 "silumul",
                 n * self.inter,
                 256,
-                &[A::P(self.g_rawb.ptr), A::P(self.u_rawb.ptr), A::P(self.act_b.ptr), A::P(self.chain_b.ptr), A::I64(self.log2e), A::U32((n * self.inter) as u32)],
+                &[
+                    A::P(self.g_rawb.ptr),
+                    A::P(self.u_rawb.ptr),
+                    A::P(self.act_b.ptr),
+                    A::P(self.chain_b.ptr),
+                    A::I64(self.log2e),
+                    A::U32((n * self.inter) as u32),
+                ],
             );
             if self.trace && (li == 0 || li == 10) {
                 let hh = sha16(&self.act_b.download());
@@ -1021,7 +1366,20 @@ impl Forward {
                     assert_eq!(hh, "b5094945b3575881", "act");
                 }
             }
-            self.gemm(&self.act_b, &self.act_b, n, self.inter, self.h_dim, 2, 1, &(pfx.clone() + "mlp.down_proj.weight"), &x2_b, &self.d_outb, 0.0, 0.0);
+            self.gemm(
+                &self.act_b,
+                &self.act_b,
+                n,
+                self.inter,
+                self.h_dim,
+                2,
+                1,
+                &(pfx.clone() + "mlp.down_proj.weight"),
+                &x2_b,
+                &self.d_outb,
+                0.0,
+                0.0,
+            );
             self.addres(&x_b, &self.d_outb, &x2_b, n * self.h_dim);
             std::mem::swap(&mut x_b, &mut x2_b);
             if rec {
@@ -1047,8 +1405,30 @@ impl Forward {
         // untied -> lm_head.weight). The old hardcoded embed_tokens name was
         // correct only for tied packs and silently projected logits through the
         // embed matrix on untied packs (p0-8b): 99.7% of elements wrong.
-        self.norm(&x_b, &x_b, self.gains.get("model.norm.weight").unwrap(), &self.h_b, n, self.h_dim, 1, 1);
-        self.gemm(&self.h_b, &self.h_b, n, self.h_dim, self.vocab, 3, 0, self.lm_key, &self.logits_b, &self.logits_b, 0.0, 0.0);
+        self.norm(
+            &x_b,
+            &x_b,
+            self.gains.get("model.norm.weight").unwrap(),
+            &self.h_b,
+            n,
+            self.h_dim,
+            1,
+            1,
+        );
+        self.gemm(
+            &self.h_b,
+            &self.h_b,
+            n,
+            self.h_dim,
+            self.vocab,
+            3,
+            0,
+            self.lm_key,
+            &self.logits_b,
+            &self.logits_b,
+            0.0,
+            0.0,
+        );
     }
 
     /// Tape-free forward for the miner: no tape, no per-stage downloads.
@@ -1070,7 +1450,10 @@ impl Forward {
         self.run(Some(&mut tape));
         let err = u32::from_le_bytes(self.err_b.download().try_into().unwrap());
         ck(unsafe { cuCtxSynchronize() }, "logits sync");
-        assert_eq!(err, 0, "fail-closed: gemm block-bound guard tripped (int32 chunk out of bounds)");
+        assert_eq!(
+            err, 0,
+            "fail-closed: gemm block-bound guard tripped (int32 chunk out of bounds)"
+        );
         let lg = self
             .logits_b
             .download()
@@ -1176,13 +1559,19 @@ pub fn run_prototype() {
     // block-bound guard and async errors
     let err = u32::from_le_bytes(fwd.err_b.download().try_into().unwrap());
     ck(unsafe { cuCtxSynchronize() }, "cuCtxSynchronize");
-    assert_eq!(err, 0, "fail-closed: gemm block-bound guard tripped (int32 chunk out of bounds)");
+    assert_eq!(
+        err, 0,
+        "fail-closed: gemm block-bound guard tripped (int32 chunk out of bounds)"
+    );
 
     println!("elapsed {secs:.2}s");
     let tape_ok = tape == exp_tape;
     println!(
         "tape {}/{} layers bit-exact: {}",
-        tape.iter().zip(exp_tape.iter()).filter(|(a, b)| a == b).count(),
+        tape.iter()
+            .zip(exp_tape.iter())
+            .filter(|(a, b)| a == b)
+            .count(),
         exp_tape.len(),
         if tape_ok { "match" } else { "diverged" }
     );
@@ -1194,36 +1583,44 @@ pub fn run_prototype() {
             }
         }
     }
-    println!("logits byte-level: {}", if lg == exp_logits { "match" } else { "diverged" });
     println!(
-        "logits_top1[:4] = {}",
-        {
-            let mut v = Vec::new();
-            for i in 0..4 {
-                let row = &lg[i * vocab * 8..(i + 1) * vocab * 8];
-                let mut best = (i64::MIN, 0usize);
-                for (j, c) in row.chunks_exact(8).enumerate() {
-                    let x = i64::from_le_bytes(c.try_into().unwrap());
-                    if x > best.0 {
-                        best = (x, j);
-                    }
-                }
-                v.push(best.1);
-            }
-            format!(
-                "{v:?} (exp {:?})",
-                man["expected"]["logits_top1_first16"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .take(4)
-                    .map(|x| x.as_i64().unwrap())
-                    .collect::<Vec<_>>()
-            )
+        "logits byte-level: {}",
+        if lg == exp_logits {
+            "match"
+        } else {
+            "diverged"
         }
     );
+    println!("logits_top1[:4] = {}", {
+        let mut v = Vec::new();
+        for i in 0..4 {
+            let row = &lg[i * vocab * 8..(i + 1) * vocab * 8];
+            let mut best = (i64::MIN, 0usize);
+            for (j, c) in row.chunks_exact(8).enumerate() {
+                let x = i64::from_le_bytes(c.try_into().unwrap());
+                if x > best.0 {
+                    best = (x, j);
+                }
+            }
+            v.push(best.1);
+        }
+        format!(
+            "{v:?} (exp {:?})",
+            man["expected"]["logits_top1_first16"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .take(4)
+                .map(|x| x.as_i64().unwrap())
+                .collect::<Vec<_>>()
+        )
+    });
     let ok = tape_ok && lg == exp_logits;
-    println!("P2 0.6B end-to-end (CUDA/{}): {}", fwd.dev_name, if ok { "PASS (bit-exact)" } else { "FAIL" });
+    println!(
+        "P2 0.6B end-to-end (CUDA/{}): {}",
+        fwd.dev_name,
+        if ok { "PASS (bit-exact)" } else { "FAIL" }
+    );
     if !ok {
         std::process::exit(1);
     }
@@ -1240,7 +1637,10 @@ pub fn run_prototype() {
         ck(unsafe { cuCtxSynchronize() }, "bench final sync");
         let dt = tb.elapsed().as_secs_f64();
         let err2 = u32::from_le_bytes(fwd.err_b.download().try_into().unwrap());
-        assert_eq!(err2, 0, "fail-closed: block-bound guard tripped during the bench run");
+        assert_eq!(
+            err2, 0,
+            "fail-closed: block-bound guard tripped during the bench run"
+        );
         println!(
             "P3 bench ({}): {bench_reps} passes x {} tok prefill | {:.1} ms/pass | {:.0} tok/s",
             fwd.dev_name,
@@ -1339,7 +1739,11 @@ pub fn kat_gemm() -> Result<String, String> {
     let mut a: Vec<i32> = Vec::with_capacity(T * K);
     for i in 0..T * K {
         let v = if i % 7 == 0 {
-            if i % 14 == 0 { 32767 } else { -32768 }
+            if i % 14 == 0 {
+                32767
+            } else {
+                -32768
+            }
         } else {
             (next() % 65536) - 32768
         };
@@ -1350,13 +1754,19 @@ pub fn kat_gemm() -> Result<String, String> {
     let mut w: Vec<i32> = Vec::with_capacity(ROWS * K);
     for i in 0..ROWS * K {
         let v = if i % 11 == 0 {
-            if i % 22 == 0 { 127 } else { -128 }
+            if i % 22 == 0 {
+                127
+            } else {
+                -128
+            }
         } else {
             ((next() % 256) as i8) as i32
         };
         w.push(v);
     }
-    let s: Vec<f64> = (0..ROWS).map(|r| 1.0 / 65536.0 / (1.0 + r as f64)).collect();
+    let s: Vec<f64> = (0..ROWS)
+        .map(|r| 1.0 / 65536.0 / (1.0 + r as f64))
+        .collect();
 
     // Host reference: one 512 block per output, int64 accumulation, int32 guard.
     let mut expect: Vec<i32> = Vec::with_capacity(T * ROWS);
@@ -1377,7 +1787,11 @@ pub fn kat_gemm() -> Result<String, String> {
     // cross-check) and k_gemm_i8 (int8-resident weights). They must agree with
     // each other and with the host reference, bit for bit.
     let dev = open_device()?;
-    let gpu = Gpu { funcs: dev.funcs, prof: RefCell::new(Vec::new()), profiling: false };
+    let gpu = Gpu {
+        funcs: dev.funcs,
+        prof: RefCell::new(Vec::new()),
+        profiling: false,
+    };
     let a32: Vec<u8> = a.iter().flat_map(|v| v.to_le_bytes()).collect();
     let w32: Vec<u8> = w.iter().flat_map(|v| v.to_le_bytes()).collect();
     let w8b: Vec<u8> = w.iter().map(|v| *v as i8 as u8).collect();
@@ -1436,7 +1850,9 @@ pub fn kat_gemm() -> Result<String, String> {
         ck(unsafe { cuCtxSynchronize() }, "kat sync");
         let err = u32::from_le_bytes(buf_err.download().try_into().unwrap());
         if err != 0 {
-            return Err(format!("{kname}: block-bound overflow guard tripped on the KAT input"));
+            return Err(format!(
+                "{kname}: block-bound overflow guard tripped on the KAT input"
+            ));
         }
         Ok(buf_out.download())
     };
@@ -1469,7 +1885,10 @@ mod kat_gate_tests {
         bad[17] ^= 0x80; // one byte, one flip
         let err = kat_check_arm("corrupted", &bad, &expect)
             .expect_err("corrupted expectation must be refused");
-        assert!(err.contains(KAT_FAIL_MARKER), "rejection must carry the pinned marker: {err}");
+        assert!(
+            err.contains(KAT_FAIL_MARKER),
+            "rejection must carry the pinned marker: {err}"
+        );
         // a wrong-length output is a refusal too, never an index panic
         assert!(kat_check_arm("short", &got[..16], &expect).is_err());
     }

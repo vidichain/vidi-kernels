@@ -41,7 +41,10 @@ fn vector_root(crate_dir: &Path) -> PathBuf {
 fn sha16(b: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(b);
-    h.finalize()[..8].iter().map(|x| format!("{x:02x}")).collect()
+    h.finalize()[..8]
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
 }
 
 fn read(p: &Path) -> Vec<u8> {
@@ -49,7 +52,10 @@ fn read(p: &Path) -> Vec<u8> {
 }
 
 fn extract_literal(src: &str, anchor: &str) -> String {
-    let i = src.find(anchor).unwrap_or_else(|| panic!("anchor not found: {anchor}")) + anchor.len();
+    let i = src
+        .find(anchor)
+        .unwrap_or_else(|| panic!("anchor not found: {anchor}"))
+        + anchor.len();
     let j = src[i..].find("\"#;").expect("terminator not found") + i;
     src[i..j].to_string()
 }
@@ -78,8 +84,14 @@ fn main() {
     let shader_fp = sha16(format!("{common}{shaders}").as_bytes());
     println!("main.rs fp = {mainrs_fp} (pinned {PINNED_MAINRS_FP})");
     println!("shader  fp = {shader_fp} (pinned {PINNED_SHADER_FP})");
-    assert_eq!(mainrs_fp, PINNED_MAINRS_FP, "main.rs drifted: update the fingerprint pin and re-run");
-    assert_eq!(shader_fp, PINNED_SHADER_FP, "SHADER source drifted: update the fingerprint pin and re-run");
+    assert_eq!(
+        mainrs_fp, PINNED_MAINRS_FP,
+        "main.rs drifted: update the fingerprint pin and re-run"
+    );
+    assert_eq!(
+        shader_fp, PINNED_SHADER_FP,
+        "SHADER source drifted: update the fingerprint pin and re-run"
+    );
 
     let man: serde_json::Value =
         serde_json::from_slice(&read(&vset.join("manifest.json"))).expect("manifest");
@@ -96,7 +108,15 @@ fn main() {
             }
         }
     }
-    println!("vector set: all {} file fingerprints verified", man["files"].as_object().unwrap().values().map(|v| v.as_object().unwrap().len()).sum::<usize>());
+    println!(
+        "vector set: all {} file fingerprints verified",
+        man["files"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|v| v.as_object().unwrap().len())
+            .sum::<usize>()
+    );
 
     // ---- Device ----
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
@@ -107,11 +127,17 @@ fn main() {
     }))
     .expect("no adapter");
     let feats = adapter.features();
-    assert!(feats.contains(wgpu::Features::SHADER_F64 | wgpu::Features::SHADER_INT64), "fail-closed: missing features");
+    assert!(
+        feats.contains(wgpu::Features::SHADER_F64 | wgpu::Features::SHADER_INT64),
+        "fail-closed: missing features"
+    );
     let al = adapter.limits();
-    println!("device limits: max_buffer={}MB max_binding={}MB shared={}",
-        al.max_buffer_size >> 20, al.max_storage_buffer_binding_size >> 20,
-        al.max_compute_workgroup_storage_size);
+    println!(
+        "device limits: max_buffer={}MB max_binding={}MB shared={}",
+        al.max_buffer_size >> 20,
+        al.max_storage_buffer_binding_size >> 20,
+        al.max_compute_workgroup_storage_size
+    );
     let (device, queue) = pollster::block_on(adapter.request_device(
         &wgpu::DeviceDescriptor {
             label: Some("recon-gemm-8b"),
@@ -131,27 +157,41 @@ fn main() {
         source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(format!("{common}{shaders}"))),
     });
     let pipe_gemm2 = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("gemm2"), layout: None, module: &module,
-        entry_point: "gemm2", compilation_options: wgpu::PipelineCompilationOptions::default(),
+        label: Some("gemm2"),
+        layout: None,
+        module: &module,
+        entry_point: "gemm2",
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
     });
     let pipe_gemm2i = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("gemm2i"), layout: None, module: &module,
-        entry_point: "gemm2i", compilation_options: wgpu::PipelineCompilationOptions::default(),
+        label: Some("gemm2i"),
+        layout: None,
+        module: &module,
+        entry_point: "gemm2i",
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
     });
     let pipe_q16amax2 = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("q16amax2"), layout: None, module: &module,
-        entry_point: "q16amax2", compilation_options: wgpu::PipelineCompilationOptions::default(),
+        label: Some("q16amax2"),
+        layout: None,
+        module: &module,
+        entry_point: "q16amax2",
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
     });
     let pipe_q16quant = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("q16quant"), layout: None, module: &module,
-        entry_point: "q16quant", compilation_options: wgpu::PipelineCompilationOptions::default(),
+        label: Some("q16quant"),
+        layout: None,
+        module: &module,
+        entry_point: "q16quant",
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
     });
 
     fn storage_buf(device: &wgpu::Device, bytes: &[u8]) -> wgpu::Buffer {
         let b = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: (bytes.len() as u64).max(16),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: true,
         });
         if !bytes.is_empty() {
@@ -160,18 +200,27 @@ fn main() {
         b.unmap();
         b
     }
-    fn readback(device: &wgpu::Device, queue: &wgpu::Queue, b: &wgpu::Buffer, size: u64) -> Vec<u8> {
+    fn readback(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        b: &wgpu::Buffer,
+        size: u64,
+    ) -> Vec<u8> {
         let rb = device.create_buffer(&wgpu::BufferDescriptor {
-            label: None, size,
+            label: None,
+            size,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let mut enc =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         enc.copy_buffer_to_buffer(b, 0, &rb, 0, size);
         queue.submit(Some(enc.finish()));
         let s = rb.slice(..);
         let (t, r) = std::sync::mpsc::channel();
-        s.map_async(wgpu::MapMode::Read, move |res| { t.send(res).unwrap(); });
+        s.map_async(wgpu::MapMode::Read, move |res| {
+            t.send(res).unwrap();
+        });
         let _ = device.poll(wgpu::Maintain::Wait);
         r.recv().unwrap().expect("map");
         let out = s.get_mapped_range().to_vec();
@@ -182,8 +231,12 @@ fn main() {
 
     // ---- Weight k-major packing cache (same scheme as main.rs: wt[ki*r4+q], byte j = row 4q+j int8) ----
     let mut pack_cache: HashMap<String, (Vec<u8>, Vec<u8>)> = HashMap::new();
-    fn load_weight8(pack_dir: &Path, man: &serde_json::Value, name: &str,
-                    cache: &mut HashMap<String, (Vec<u8>, Vec<u8>)>) -> (Vec<u8>, Vec<u8>) {
+    fn load_weight8(
+        pack_dir: &Path,
+        man: &serde_json::Value,
+        name: &str,
+        cache: &mut HashMap<String, (Vec<u8>, Vec<u8>)>,
+    ) -> (Vec<u8>, Vec<u8>) {
         if let Some(v) = cache.get(name) {
             return v.clone();
         }
@@ -217,11 +270,21 @@ fn main() {
     // ---- Single gemm invocation (mode routing same as main.rs) ----
     #[allow(clippy::too_many_arguments)]
     fn run_gemm(
-        device: &wgpu::Device, queue: &wgpu::Queue,
-        pipe_gemm2: &wgpu::ComputePipeline, pipe_gemm2i: &wgpu::ComputePipeline,
-        p: &serde_json::Value, in32: &[u8], in64: &[u8], wt: &[u8], sb: &[u8],
-        amax: u32, vs: f64, gainf: f64, stepa: f64,
-        out_elems: usize, out_i64: bool,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pipe_gemm2: &wgpu::ComputePipeline,
+        pipe_gemm2i: &wgpu::ComputePipeline,
+        p: &serde_json::Value,
+        in32: &[u8],
+        in64: &[u8],
+        wt: &[u8],
+        sb: &[u8],
+        amax: u32,
+        vs: f64,
+        gainf: f64,
+        stepa: f64,
+        out_elems: usize,
+        out_i64: bool,
     ) -> (Vec<u8>, u32) {
         let t = p["T"].as_u64().unwrap() as u32;
         let k = p["K"].as_u64().unwrap() as u32;
@@ -233,7 +296,10 @@ fn main() {
         let gate = p["gate"].as_u64().unwrap() as u32;
         let d = p["D"].as_u64().unwrap() as u32;
         let in_i64: u32 = if mode == 1 || mode == 2 { 1 } else { 0 };
-        let prm = storage_buf(device, &u32p(&[t, k, rows, mode, in_i64, d, rb, rowsp4, win, gate, 0]));
+        let prm = storage_buf(
+            device,
+            &u32p(&[t, k, rows, mode, in_i64, d, rb, rowsp4, win, gate, 0]),
+        );
         let out_size = out_elems * if out_i64 { 8 } else { 4 };
         let out32_b = storage_buf(device, &vec![0u8; if out_i64 { 4 } else { out_size }]);
         let out64_b = storage_buf(device, &vec![0u8; if out_i64 { out_size } else { 4 }]);
@@ -250,19 +316,44 @@ fn main() {
             let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 layout: &pipe_gemm2i.get_bind_group_layout(0),
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 1, resource: in64_b.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: wt_b.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 4, resource: sb_b.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 6, resource: out64_b.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 8, resource: prm.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 9, resource: gsc0.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 10, resource: gsc1.as_entire_binding() },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: in64_b.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wt_b.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: sb_b.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: out64_b.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: prm.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 9,
+                        resource: gsc0.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 10,
+                        resource: gsc1.as_entire_binding(),
+                    },
                 ],
                 label: None,
             });
-            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+            let mut enc =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
             {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: None, timestamp_writes: None });
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: None,
+                    timestamp_writes: None,
+                });
                 pass.set_pipeline(pipe_gemm2i);
                 pass.set_bind_group(0, &bg, &[]);
                 pass.dispatch_workgroups(d, 1, 1);
@@ -272,24 +363,64 @@ fn main() {
             let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 layout: &pipe_gemm2.get_bind_group_layout(0),
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: in32_b.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: in64_b.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: wt_b.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: amax_b.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 4, resource: sb_b.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 5, resource: out32_b.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 6, resource: out64_b.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 7, resource: err.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 8, resource: prm.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 9, resource: gsc0.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 10, resource: gsc1.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 11, resource: gsc2.as_entire_binding() },
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: in32_b.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: in64_b.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wt_b.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: amax_b.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: sb_b.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: out32_b.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: out64_b.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: err.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: prm.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 9,
+                        resource: gsc0.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 10,
+                        resource: gsc1.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 11,
+                        resource: gsc2.as_entire_binding(),
+                    },
                 ],
                 label: None,
             });
-            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+            let mut enc =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
             {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: None, timestamp_writes: None });
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: None,
+                    timestamp_writes: None,
+                });
                 pass.set_pipeline(pipe_gemm2);
                 pass.set_bind_group(0, &bg, &[]);
                 pass.dispatch_workgroups(d, 1, 1);
@@ -323,13 +454,62 @@ fn main() {
         let lp = format!("proxy8/L{l:02}");
         let d8 = vset.join("proxy8").join(&format!("L{l:02}"));
         let calls: [(&str, &Vec<u8>, [u8; 8], f64, &str, bool); 7] = [
-            ("out_q", &qa_attn, step_attn, stepa_a, &format!("model.layers.{l}.self_attn.q_proj.weight"), false),
-            ("out_k", &qa_attn, step_attn, stepa_a, &format!("model.layers.{l}.self_attn.k_proj.weight"), false),
-            ("out_v", &qa_attn, step_attn, stepa_a, &format!("model.layers.{l}.self_attn.v_proj.weight"), false),
-            ("out_gate", &qa_mlp, step_mlp, stepa_m, &format!("model.layers.{l}.mlp.gate_proj.weight"), false),
-            ("out_up", &qa_mlp, step_mlp, stepa_m, &format!("model.layers.{l}.mlp.up_proj.weight"), false),
-            ("out_afx", &attn_in, vs, vs_f, &format!("model.layers.{l}.self_attn.o_proj.weight"), true),
-            ("out_dfx", &act_in, [0u8; 8], 1.0, &format!("model.layers.{l}.mlp.down_proj.weight"), true),
+            (
+                "out_q",
+                &qa_attn,
+                step_attn,
+                stepa_a,
+                &format!("model.layers.{l}.self_attn.q_proj.weight"),
+                false,
+            ),
+            (
+                "out_k",
+                &qa_attn,
+                step_attn,
+                stepa_a,
+                &format!("model.layers.{l}.self_attn.k_proj.weight"),
+                false,
+            ),
+            (
+                "out_v",
+                &qa_attn,
+                step_attn,
+                stepa_a,
+                &format!("model.layers.{l}.self_attn.v_proj.weight"),
+                false,
+            ),
+            (
+                "out_gate",
+                &qa_mlp,
+                step_mlp,
+                stepa_m,
+                &format!("model.layers.{l}.mlp.gate_proj.weight"),
+                false,
+            ),
+            (
+                "out_up",
+                &qa_mlp,
+                step_mlp,
+                stepa_m,
+                &format!("model.layers.{l}.mlp.up_proj.weight"),
+                false,
+            ),
+            (
+                "out_afx",
+                &attn_in,
+                vs,
+                vs_f,
+                &format!("model.layers.{l}.self_attn.o_proj.weight"),
+                true,
+            ),
+            (
+                "out_dfx",
+                &act_in,
+                [0u8; 8],
+                1.0,
+                &format!("model.layers.{l}.mlp.down_proj.weight"),
+                true,
+            ),
         ];
         for (out_name, inb, _sc, _scf, wname, out_i64) in &calls {
             let key = format!("{lp}/{out_name}");
@@ -339,14 +519,33 @@ fn main() {
             let t_n = p["T"].as_u64().unwrap() as usize;
             let exp = read(&d8.join(format!("{out_name}.bin")));
             let oi = *out_i64;
-            let (got, errv) = run_gemm(&device, &queue, &pipe_gemm2, &pipe_gemm2i, p,
-                if oi { &[] } else { inb }, if oi { inb } else { &[] },
-                &wt, &sb, 0u32, vs_f, 4096.0, *_scf, t_n * rows_n, oi);
+            let (got, errv) = run_gemm(
+                &device,
+                &queue,
+                &pipe_gemm2,
+                &pipe_gemm2i,
+                p,
+                if oi { &[] } else { inb },
+                if oi { inb } else { &[] },
+                &wt,
+                &sb,
+                0u32,
+                vs_f,
+                4096.0,
+                *_scf,
+                t_n * rows_n,
+                oi,
+            );
             let ok = got == exp && errv == 0;
             all_ok &= ok;
             rows.push(serde_json::json!({"call": key, "match": ok,
                 "got": sha16(&got), "exp": sha16(&exp)}));
-            println!("{key}: {} {}|{}", if ok { "OK " } else { "FAIL" }, sha16(&got), sha16(&exp));
+            println!(
+                "{key}: {} {}|{}",
+                if ok { "OK " } else { "FAIL" },
+                sha16(&got),
+                sha16(&exp)
+            );
         }
     }
 
@@ -366,15 +565,28 @@ fn main() {
         let bg1 = device.create_bind_group(&wgpu::BindGroupDescriptor {
             layout: &pipe_q16amax2.get_bind_group_layout(0),
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: in_b.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: amax_b.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: p1.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: in_b.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: amax_b.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: p1.as_entire_binding(),
+                },
             ],
             label: None,
         });
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let mut enc =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         {
-            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: None, timestamp_writes: None });
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: None,
+                timestamp_writes: None,
+            });
             pass.set_pipeline(&pipe_q16amax2);
             pass.set_bind_group(0, &bg1, &[]);
             pass.dispatch_workgroups(trows as u32, 1, 1);
@@ -383,18 +595,40 @@ fn main() {
         let bg2 = device.create_bind_group(&wgpu::BindGroupDescriptor {
             layout: &pipe_q16quant.get_bind_group_layout(0),
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: in_b.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: amax_b.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: qa_b.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: step_b.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: p2.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: dbg.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: in_b.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: amax_b.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: qa_b.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: step_b.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: p2.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: dbg.as_entire_binding(),
+                },
             ],
             label: None,
         });
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let mut enc =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         {
-            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: None, timestamp_writes: None });
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: None,
+                timestamp_writes: None,
+            });
             pass.set_pipeline(&pipe_q16quant);
             pass.set_bind_group(0, &bg2, &[]);
             pass.dispatch_workgroups(nelem.div_ceil(256) as u32, 1, 1);
@@ -408,8 +642,14 @@ fn main() {
         all_ok &= ok;
         rows.push(serde_json::json!({"call": "proxy8/inputs/q16", "match": ok,
             "got": sha16(&qa_got), "exp": sha16(&qa_exp)}));
-        println!("proxy8/inputs/q16 [384,{kk}]: {} qa {}|{} step {}|{}", if ok { "OK " } else { "FAIL" },
-            sha16(&qa_got), sha16(&qa_exp), sha16(&step_got), sha16(&step_exp));
+        println!(
+            "proxy8/inputs/q16 [384,{kk}]: {} qa {}|{} step {}|{}",
+            if ok { "OK " } else { "FAIL" },
+            sha16(&qa_got),
+            sha16(&qa_exp),
+            sha16(&step_got),
+            sha16(&step_exp)
+        );
     }
 
     // PROXY8 lm (mode 3, untied lm_head 151,936 rows — first GPU dispatch at 8B scale)
@@ -418,16 +658,44 @@ fn main() {
         let (wt, sb) = load_weight8(&pack8, &man, "lm_head.weight", &mut pack_cache);
         let hfx = read(&din.join("hfx_final.i32.bin"));
         let exp = read(&vset.join("proxy8/lm/logits.i64.bin"));
-        let hfx_i32: Vec<i32> = hfx.chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect();
-        let amax = hfx_i32.iter().fold(0.0f64, |a, &v| a.max((v as f64).abs())).to_bits() as u32;
+        let hfx_i32: Vec<i32> = hfx
+            .chunks_exact(4)
+            .map(|c| i32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        let amax = hfx_i32
+            .iter()
+            .fold(0.0f64, |a, &v| a.max((v as f64).abs()))
+            .to_bits() as u32;
         let t_n = p["T"].as_u64().unwrap() as usize;
         let rows_n = p["ROWS"].as_u64().unwrap() as usize;
-        println!("proxy8/lm: uploading {:.0}MB of weights…", wt.len() as f64 / 1048576.0);
-        let (got, errv) = run_gemm(&device, &queue, &pipe_gemm2, &pipe_gemm2i, p,
-            &hfx, &[], &wt, &sb, amax, 1.0, 4096.0, 1.0, t_n * rows_n, true);
+        println!(
+            "proxy8/lm: uploading {:.0}MB of weights…",
+            wt.len() as f64 / 1048576.0
+        );
+        let (got, errv) = run_gemm(
+            &device,
+            &queue,
+            &pipe_gemm2,
+            &pipe_gemm2i,
+            p,
+            &hfx,
+            &[],
+            &wt,
+            &sb,
+            amax,
+            1.0,
+            4096.0,
+            1.0,
+            t_n * rows_n,
+            true,
+        );
         let ok = got == exp && errv == 0;
         if got != exp {
-            let nd = got.iter().zip(exp.iter()).position(|(a, b)| a != b).unwrap_or(0);
+            let nd = got
+                .iter()
+                .zip(exp.iter())
+                .position(|(a, b)| a != b)
+                .unwrap_or(0);
             let gv = i64::from_le_bytes(got[nd..nd + 8].try_into().unwrap());
             let ev = i64::from_le_bytes(exp[nd..nd + 8].try_into().unwrap());
             println!("proxy8/lm first difference: byte {nd} got={gv} exp={ev}");
@@ -435,14 +703,24 @@ fn main() {
         let _ = errv;
         all_ok &= ok;
         rows.push(serde_json::json!({"call": "proxy8/lm", "match": ok, "got": sha16(&got), "exp": sha16(&exp)}));
-        println!("proxy8/lm: {} {}|{}", if ok { "OK " } else { "FAIL" }, sha16(&got), sha16(&exp));
+        println!(
+            "proxy8/lm: {} {}|{}",
+            if ok { "OK " } else { "FAIL" },
+            sha16(&got),
+            sha16(&exp)
+        );
     }
 
     // ===== KAT: bound/* discovered dynamically from host_params (kat_mode0/1/2; missing fixtures skipped with a trace) =====
     // (The 8B volume has no large synthetic out-of-range-domain suites — those reuse the 14B volume 2; this section only consumes the self-proving KATs shipped with the volume)
-    let mut bound_suites: Vec<String> = hp.as_object()
-        .map(|o| o.keys().filter(|k| k.starts_with("bound/") && !k.ends_with("_gatepair"))
-            .map(|k| k.trim_start_matches("bound/").to_string()).collect())
+    let mut bound_suites: Vec<String> = hp
+        .as_object()
+        .map(|o| {
+            o.keys()
+                .filter(|k| k.starts_with("bound/") && !k.ends_with("_gatepair"))
+                .map(|k| k.trim_start_matches("bound/").to_string())
+                .collect()
+        })
         .unwrap_or_default();
     bound_suites.sort();
     for suite in &bound_suites {
@@ -505,8 +783,13 @@ fn main() {
             let amax = if d.join("amax.u32.bin").exists() {
                 u32::from_le_bytes(read(&d.join("amax.u32.bin")).try_into().unwrap())
             } else {
-                let hi: Vec<i32> = h.chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect();
-                hi.iter().fold(0.0f64, |a, &v| a.max((v as f64).abs())).to_bits() as u32
+                let hi: Vec<i32> = h
+                    .chunks_exact(4)
+                    .map(|c| i32::from_le_bytes(c.try_into().unwrap()))
+                    .collect();
+                hi.iter()
+                    .fold(0.0f64, |a, &v| a.max((v as f64).abs()))
+                    .to_bits() as u32
             };
             (h, vec![], amax)
         } else {
@@ -514,17 +797,43 @@ fn main() {
         };
         let exp = read(&d.join("out.bin"));
         let out_i64 = mode != 0;
-        let (got, errv) = run_gemm(&device, &queue, &pipe_gemm2, &pipe_gemm2i, p,
-            &in32, &in64, &wt_bytes, &sb, amax, vs_f, 4096.0, stepa_f, t_n * rows_n, out_i64);
+        let (got, errv) = run_gemm(
+            &device,
+            &queue,
+            &pipe_gemm2,
+            &pipe_gemm2i,
+            p,
+            &in32,
+            &in64,
+            &wt_bytes,
+            &sb,
+            amax,
+            vs_f,
+            4096.0,
+            stepa_f,
+            t_n * rows_n,
+            out_i64,
+        );
         let ok = got == exp && errv == 0;
         all_ok &= ok;
-        rows.push(serde_json::json!({"call": format!("bound/{suite}"), "match": ok,
-            "got": sha16(&got), "exp": sha16(&exp)}));
-        println!("bound/{suite}: {} {}|{}", if ok { "OK " } else { "FAIL" }, sha16(&got), sha16(&exp));
+        rows.push(
+            serde_json::json!({"call": format!("bound/{suite}"), "match": ok,
+            "got": sha16(&got), "exp": sha16(&exp)}),
+        );
+        println!(
+            "bound/{suite}: {} {}|{}",
+            if ok { "OK " } else { "FAIL" },
+            sha16(&got),
+            sha16(&exp)
+        );
     }
 
-    println!("T0-{} ({} rows, {:.1}s)", if all_ok { "ALL-PASS" } else { "FAIL" },
-        rows.len(), t_all.elapsed().as_secs_f64());
+    println!(
+        "T0-{} ({} rows, {:.1}s)",
+        if all_ok { "ALL-PASS" } else { "FAIL" },
+        rows.len(),
+        t_all.elapsed().as_secs_f64()
+    );
     let res = serde_json::json!({
         "role": "gemm full-suite reconciliation side, 8B volume (PROXY8 real 8B weights + q16 accounting + KAT, kernel untouched)",
         "vector_set": "gemm_vectors_8bshape",

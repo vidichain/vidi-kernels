@@ -41,7 +41,10 @@ fn vector_root(crate_dir: &Path) -> PathBuf {
 fn sha16(b: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(b);
-    h.finalize()[..8].iter().map(|x| format!("{x:02x}")).collect()
+    h.finalize()[..8]
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
 }
 
 fn read(p: &Path) -> Vec<u8> {
@@ -50,7 +53,10 @@ fn read(p: &Path) -> Vec<u8> {
 
 /// Extract the r#"..."# literal from the main.rs source text (anchors fixed)
 fn extract_literal(src: &str, anchor: &str) -> String {
-    let i = src.find(anchor).unwrap_or_else(|| panic!("anchor not found: {anchor}")) + anchor.len();
+    let i = src
+        .find(anchor)
+        .unwrap_or_else(|| panic!("anchor not found: {anchor}"))
+        + anchor.len();
     let j = src[i..].find("\"#;").expect("terminator not found") + i;
     src[i..j].to_string()
 }
@@ -82,7 +88,8 @@ fn bits_bytes(hp: &serde_json::Value, suite: &str) -> Vec<u8> {
         Some(a) => a.clone(),
         None => {
             return hp[suite]["scst_f64"]
-                .as_array().unwrap()
+                .as_array()
+                .unwrap()
                 .iter()
                 .flat_map(|v| v.as_f64().unwrap().to_le_bytes().to_vec())
                 .collect();
@@ -113,8 +120,14 @@ fn main() {
     let shader_fp = sha16(format!("{common}{shaders}").as_bytes());
     println!("main.rs fp = {mainrs_fp} (pinned {PINNED_MAINRS_FP})");
     println!("shader  fp = {shader_fp} (pinned {PINNED_SHADER_FP})");
-    assert_eq!(mainrs_fp, PINNED_MAINRS_FP, "main.rs drifted: reconciliation baseline invalidated, update the fingerprint and re-run");
-    assert_eq!(shader_fp, PINNED_SHADER_FP, "SHADER source drifted: kernel bytes no longer match the reconciliation baseline");
+    assert_eq!(
+        mainrs_fp, PINNED_MAINRS_FP,
+        "main.rs drifted: reconciliation baseline invalidated, update the fingerprint and re-run"
+    );
+    assert_eq!(
+        shader_fp, PINNED_SHADER_FP,
+        "SHADER source drifted: kernel bytes no longer match the reconciliation baseline"
+    );
     let man_fp = sha16(&read(&vset.join("manifest.json")));
     let hp_fp = sha16(&read(&vset.join("host_params.json")));
     println!("manifest fp = {man_fp} | host_params fp = {hp_fp}");
@@ -173,7 +186,9 @@ fn main() {
         let b = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: (bytes.len() as u64).max(4),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: true,
         });
         if !bytes.is_empty() {
@@ -182,14 +197,20 @@ fn main() {
         b.unmap();
         b
     }
-    fn readback(device: &wgpu::Device, queue: &wgpu::Queue, b: &wgpu::Buffer, size: u64) -> Vec<u8> {
+    fn readback(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        b: &wgpu::Buffer,
+        size: u64,
+    ) -> Vec<u8> {
         let rb = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let mut enc =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         enc.copy_buffer_to_buffer(b, 0, &rb, 0, size);
         queue.submit(Some(enc.finish()));
         let s = rb.slice(..);
@@ -207,9 +228,21 @@ fn main() {
 
     // ---- 2. suites: (host_params key, directory, meta key, layer list) ----
     let suites: Vec<(&str, &str, &str, Vec<String>)> = vec![
-        ("real", "real", "real", (0..28).map(|l| format!("L{l:02}")).collect()),
-        ("proxy14", "proxy14", "proxy14",
-         ["L00", "L09", "L19", "L27"].iter().map(|s| s.to_string()).collect()),
+        (
+            "real",
+            "real",
+            "real",
+            (0..28).map(|l| format!("L{l:02}")).collect(),
+        ),
+        (
+            "proxy14",
+            "proxy14",
+            "proxy14",
+            ["L00", "L09", "L19", "L27"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        ),
         ("bound_t70", "bound", "bound", vec!["t070".into()]),
         ("bound_t64", "bound", "bound", vec!["t064".into()]),
         ("bound_t1", "bound", "bound", vec!["t001".into()]),
@@ -222,9 +255,17 @@ fn main() {
 
     for (hpkey, dir, metakey, layers) in &suites {
         let prm_s2: Vec<u32> = hp[*hpkey]["scores2_prm_u32"]
-            .as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect();
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap() as u32)
+            .collect();
         let prm_ws: Vec<u32> = hp[*hpkey]["wsum_prm_u32"]
-            .as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect();
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap() as u32)
+            .collect();
         let scst_b = bits_bytes(&hp, hpkey);
         for layer in layers {
             let sub = format!("{dir}/{layer}");
@@ -235,10 +276,18 @@ fn main() {
             let hd = t_m["HD"].as_u64().unwrap() as usize;
             let ntot = t * nh * t;
             // Per-file fingerprint checks (fail-closed)
-            for f in ["qa.i32.bin", "ka.i32.bin", "va.i32.bin", "probs.i64.bin",
-                      "sc32.i32.bin", "attn.i64.bin"] {
+            for f in [
+                "qa.i32.bin",
+                "ka.i32.bin",
+                "va.i32.bin",
+                "probs.i64.bin",
+                "sc32.i32.bin",
+                "attn.i64.bin",
+            ] {
                 let full = format!("{sub}/{f}");
-                let fp = man["files"][*dir][full.as_str()]["sha16"].as_str().expect("sha16");
+                let fp = man["files"][*dir][full.as_str()]["sha16"]
+                    .as_str()
+                    .expect("sha16");
                 let got = sha16(&read(&subd.join(f)));
                 assert_eq!(got, fp, "vector fingerprint mismatch: {sub}/{f}");
             }
@@ -251,35 +300,76 @@ fn main() {
 
             // ---- scores2 (buffer order same as main.rs: qa,ka,qs,ks,sc,prm,scst) ----
             let bits_on = *metakey != "proxy14";
-            let (qs_bytes, qm_ok) = f64_upload(&t_m["qs"], bits_on.then(|| t_m["qs_bits"].as_str()).map(serde_json::Value::from).as_ref());
-            let (ks_bytes, km_ok) = f64_upload(&t_m["ks"], bits_on.then(|| t_m["ks_bits"].as_str()).map(serde_json::Value::from).as_ref());
+            let (qs_bytes, qm_ok) = f64_upload(
+                &t_m["qs"],
+                bits_on
+                    .then(|| t_m["qs_bits"].as_str())
+                    .map(serde_json::Value::from)
+                    .as_ref(),
+            );
+            let (ks_bytes, km_ok) = f64_upload(
+                &t_m["ks"],
+                bits_on
+                    .then(|| t_m["ks_bits"].as_str())
+                    .map(serde_json::Value::from)
+                    .as_ref(),
+            );
             let run_scores2 = |qs_le: &[u8], ks_le: &[u8]| -> (Vec<u8>, f64) {
                 let qs_b = storage_buf(&device, qs_le);
                 let ks_b = storage_buf(&device, ks_le);
                 let qa_b = storage_buf(&device, &qa);
                 let ka_b = storage_buf(&device, &ka);
                 let sc_b = storage_buf(&device, &vec![0u8; ntot * 4]);
-                let prm_b = storage_buf(&device, &prm_s2.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
+                let prm_b = storage_buf(
+                    &device,
+                    &prm_s2
+                        .iter()
+                        .flat_map(|v| v.to_le_bytes())
+                        .collect::<Vec<u8>>(),
+                );
                 let scst_b = storage_buf(&device, &scst_b);
                 let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     layout: &pipe_scores2.get_bind_group_layout(0),
                     entries: &[
-                        wgpu::BindGroupEntry { binding: 0, resource: qa_b.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 1, resource: ka_b.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 2, resource: qs_b.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 3, resource: ks_b.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 4, resource: sc_b.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 5, resource: prm_b.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 6, resource: scst_b.as_entire_binding() },
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: qa_b.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: ka_b.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: qs_b.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: ks_b.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: sc_b.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: prm_b.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: scst_b.as_entire_binding(),
+                        },
                     ],
                     label: None,
                 });
                 let t0 = std::time::Instant::now();
                 {
-                    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+                    let mut enc = device
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
                     {
                         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                            label: None, timestamp_writes: None,
+                            label: None,
+                            timestamp_writes: None,
                         });
                         pass.set_pipeline(&pipe_scores2);
                         pass.set_bind_group(0, &bg, &[]);
@@ -288,7 +378,10 @@ fn main() {
                     queue.submit(Some(enc.finish()));
                 }
                 let t_s2_ms = t0.elapsed().as_secs_f64() * 1000.0;
-                (readback(&device, &queue, &sc_b, sc_exp.len() as u64), t_s2_ms)
+                (
+                    readback(&device, &queue, &sc_b, sc_exp.len() as u64),
+                    t_s2_ms,
+                )
             };
             let (sc_got0, t_s2) = run_scores2(&qs_bytes, &ks_bytes);
             let mut s2_ok = sc_got0 == sc_exp;
@@ -310,24 +403,44 @@ fn main() {
             let probs_b = storage_buf(&device, &probs);
             let va_b = storage_buf(&device, &va);
             let attn_b = storage_buf(&device, &vec![0u8; t * nh * hd * 8]);
-            let prm_b2 = storage_buf(&device, &prm_ws.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
+            let prm_b2 = storage_buf(
+                &device,
+                &prm_ws
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect::<Vec<u8>>(),
+            );
             let bg2 = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 layout: &pipe_wsum.get_bind_group_layout(0),
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: probs_b.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: va_b.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: attn_b.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: prm_b2.as_entire_binding() },
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: probs_b.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: va_b.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: attn_b.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: prm_b2.as_entire_binding(),
+                    },
                 ],
                 label: None,
             });
             let wg_ws = (t * nh * hd).div_ceil(256);
             let t1 = std::time::Instant::now();
             {
-                let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+                let mut enc =
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
                 {
                     let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                        label: None, timestamp_writes: None,
+                        label: None,
+                        timestamp_writes: None,
                     });
                     pass.set_pipeline(&pipe_wsum);
                     pass.set_bind_group(0, &bg2, &[]);
@@ -366,7 +479,9 @@ fn main() {
     println!(
         "T0-{} ({} suites, {} rows, {:.1}s)",
         if all_ok { "ALL-PASS" } else { "FAIL" },
-        suites.len(), rows.len(), t_all.elapsed().as_secs_f64()
+        suites.len(),
+        rows.len(),
+        t_all.elapsed().as_secs_f64()
     );
     let res = serde_json::json!({
         "role": "S2W vector-set reconciliation side (scores2+wsum, main.rs untouched)",

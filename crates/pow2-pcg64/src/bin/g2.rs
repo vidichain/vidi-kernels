@@ -49,7 +49,8 @@ fn main() {
     let mut n_seed_ok = 0usize;
     for u in units {
         let seed_expect = u["seed_hex"].as_str().unwrap();
-        let prev_u = u.get("prev_hash_hex")
+        let prev_u = u
+            .get("prev_hash_hex")
             .and_then(|v| v.as_str())
             .map(|s| hex_bytes(s))
             .unwrap_or_else(|| prev_global.clone());
@@ -76,8 +77,12 @@ fn main() {
         for t in prompt_from_seed(&seed, 151936, 384) {
             h.update(t.to_le_bytes());
         }
-        let sha16 = h.finalize().iter().map(|b| format!("{b:02x}"))
-            .collect::<String>()[..16].to_string();
+        let sha16 = h
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()[..16]
+            .to_string();
         if sha16 != u["prompt_sha16"].as_str().unwrap() {
             eprintln!("FIXTURE PROMPT FAIL {}", u["id"]);
             fail += 1;
@@ -118,10 +123,22 @@ fn main() {
                 let miner_b = hex_bytes(t[2]);
                 let nonce: u64 = t[3].parse().unwrap();
                 let height: u64 = t[4].parse().unwrap();
-                let n_got: String = pow_seed_with_domain(DOM_SEED_NORMA, &prev, &miner_b, nonce, height, &[0u8; 32])
-                    .iter().map(|b| format!("{b:02x}")).collect();
-                let t_got: String = pow_seed_with_domain(DOM_SEED_TEST, &prev, &miner_b, nonce, height, &[0u8; 32])
-                    .iter().map(|b| format!("{b:02x}")).collect();
+                let n_got: String = pow_seed_with_domain(
+                    DOM_SEED_NORMA,
+                    &prev,
+                    &miner_b,
+                    nonce,
+                    height,
+                    &[0u8; 32],
+                )
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+                let t_got: String =
+                    pow_seed_with_domain(DOM_SEED_TEST, &prev, &miner_b, nonce, height, &[0u8; 32])
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect();
                 if n_got != t[5] || t_got != t[6] {
                     eprintln!("PS FAIL nonce={nonce}");
                     fail += 1;
@@ -158,12 +175,19 @@ fn main() {
                     let parts: Vec<&str> = f.splitn(3, '^').collect();
                     let shape = parts[1].replace('_', " ");
                     let bytes = hex_bytes(parts[2]);
-                    arrays.push(DigestArray { dtype: parts[0], shape: Box::leak(shape.into_boxed_str()), bytes: Box::leak(bytes.into_boxed_slice()) });
+                    arrays.push(DigestArray {
+                        dtype: parts[0],
+                        shape: Box::leak(shape.into_boxed_str()),
+                        bytes: Box::leak(bytes.into_boxed_slice()),
+                    });
                 }
                 let n_got = fx_digest(DOM_FX_NORMA, &hex_bytes(t[1]), &arrays);
                 let t_got = fx_digest(DOM_FX_TEST, &hex_bytes(t[1]), &arrays);
                 if n_got != t[3] || t_got != t[4] {
-                    eprintln!("FX FAIL tag={} n_got={n_got} want={} | t_got={t_got} want={}", t[1], t[3], t[4]);
+                    eprintln!(
+                        "FX FAIL tag={} n_got={n_got} want={} | t_got={t_got} want={}",
+                        t[1], t[3], t[4]
+                    );
                     fail += 1;
                 }
                 fx += 1;
@@ -185,11 +209,12 @@ fn main() {
             }
         }
     }
-    println!(
-        "G2 KAT: PS={ps} TG={tg} CC={cc} FX={fx} DR={dr} fail={fail}"
-    );
+    println!("G2 KAT: PS={ps} TG={tg} CC={cc} FX={fx} DR={dr} fail={fail}");
     if fail == 0 {
-        println!("tnet-prims G2: ALL PASS (fixtures 106-seed norma anchor + KAT {} cases)", ps + tg + cc + fx + dr);
+        println!(
+            "tnet-prims G2: ALL PASS (fixtures 106-seed norma anchor + KAT {} cases)",
+            ps + tg + cc + fx + dr
+        );
     } else {
         eprintln!("tnet-prims G2: FAIL — fail-closed");
         std::process::exit(1);
