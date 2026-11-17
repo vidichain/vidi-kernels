@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------- driver API
 
@@ -72,6 +72,9 @@ fn ck(code: CUresult, what: &str) {
 
 // ---------------------------------------------------------------- device buffers
 
+/// A device allocation handle (plain ptr+size pair; the device memory itself
+/// lives for the process lifetime, exactly as before — no Drop semantics).
+#[derive(Clone, Copy)]
 struct Buf {
     ptr: u64,
     bytes: usize,
@@ -217,8 +220,29 @@ fn sha16(bytes: &[u8]) -> String {
     format!("{:x}", h.finalize())[..16].to_string()
 }
 
-fn read(p: &PathBuf) -> Vec<u8> {
+fn read(p: &Path) -> Vec<u8> {
     std::fs::read(p).unwrap_or_else(|e| panic!("read {:?}: {e}", p))
+}
+
+/// Non-panicking twin of [`read`] for the fail-closed loader.
+fn try_read(p: &Path) -> Result<Vec<u8>, String> {
+    std::fs::read(p).map_err(|e| format!("read {:?}: {e}", p))
+}
+
+/// Manifest field accessor, fail-closed: a missing field or a wrong type is an
+/// Err, never a silent default.
+fn jusize(v: &serde_json::Value, key: &str) -> Result<usize, String> {
+    v.get(key)
+        .and_then(|x| x.as_u64())
+        .map(|x| x as usize)
+        .ok_or_else(|| format!("manifest field '{key}' missing or not an unsigned integer"))
+}
+
+/// Manifest field accessor, fail-closed (see [`jusize`]).
+fn jbool(v: &serde_json::Value, key: &str) -> Result<bool, String> {
+    v.get(key)
+        .and_then(|x| x.as_bool())
+        .ok_or_else(|| format!("manifest field '{key}' missing or not a boolean"))
 }
 
 fn isqrt_host(n: i64) -> i64 {
@@ -298,408 +322,617 @@ pub fn open_device() -> Device {
     Device { name, cc: (major, minor), funcs }
 }
 
-/// Full 0.6B prefill prototype against the P0 vector set (the C6 P2 pass line).
-pub fn run_prototype() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/p0-06b");
-    let man: serde_json::Value =
-        serde_json::from_str(&String::from_utf8(read(&dir.join("manifest.json"))).unwrap())
-            .expect("manifest");
-    let h_dim = man["config"]["h"].as_u64().unwrap() as usize;
-    let layers = man["config"]["l"].as_u64().unwrap() as usize;
-    let nh = man["config"]["nh"].as_u64().unwrap() as usize;
-    let kvh = man["config"]["kvh"].as_u64().unwrap() as usize;
-    let hd = man["config"]["hd"].as_u64().unwrap() as usize;
-    let rep = man["config"]["rep"].as_u64().unwrap() as usize;
-    let vocab = man["config"]["vocab"].as_u64().unwrap() as usize;
-    let inter = man["config"]["inter"].as_u64().unwrap() as usize;
-    let n = man["n_tokens"].as_u64().unwrap() as usize;
-    let qdim = nh * hd;
-    let kvdim = kvh * hd;
-    let tied = man["tied"].as_bool().unwrap();
+// ---------------------------------------------------------------- Forward (B1b-1 extraction)
 
-    // ---- device and module
-    let dev = open_device();
-    let dev_name = dev.name.clone();
-    println!("device: {dev_name}");
-    println!("compute capability: {}.{}", dev.cc.0, dev.cc.1);
-    let funcs = dev.funcs;
-    let profiling = std::env::var("P3_PROFILE").is_ok();
-    let gpu = Gpu {
-        funcs,
-        prof: RefCell::new(Vec::new()),
-        profiling,
-    };
+/// The loaded 0.6B forward pass: the GPU context/handles, the packed int8
+/// weight/gain buffers (tb_w8/tb_s/gains), the workspace buffers, the frozen
+/// constants and the dimensions the passes need.
+///
+/// B1b-1 extraction of the former `run_prototype` pass closures — the math,
+/// the kernel names, the 512 chunking, the tape strings and the sha16 anchor
+/// values are unchanged; `run` reproduces the old pass byte-identically.
+pub struct Forward {
+    // device / kernel table
+    gpu: Gpu,
+    dev_name: String,
+    // dimensions
+    n: usize,
+    h_dim: usize,
+    layers: usize,
+    nh: usize,
+    kvh: usize,
+    hd: usize,
+    rep: usize,
+    vocab: usize,
+    inter: usize,
+    qdim: usize,
+    kvdim: usize,
+    tied: bool,
+    // frozen constants (burned in at build time on the device side; host twins here)
+    sqrt_hd: f64,
+    gain_f: f64,
+    pi: i64,
+    two_pi: i64,
+    cgain: i64,
+    log2e: i64,
+    // constant buffers
+    freqs_b: Buf,
+    chain_b: Buf,
+    atan_b: Buf,
+    pos_b: Buf,
+    idsb: Buf,
+    // packed int8 weights + gains
+    tb_w8: HashMap<String, Buf>,
+    tb_s: HashMap<String, Buf>,
+    gains: HashMap<String, Buf>,
+    // workspace
+    x_b: Buf,
+    x2_b: Buf,
+    h_b: Buf,
+    a_b: Buf,
+    step_b: Buf,
+    amax_b: Buf,
+    q_raw_b: Buf,
+    k_raw_b: Buf,
+    v_b: Buf,
+    qn_b: Buf,
+    kn_b: Buf,
+    q_fx_b: Buf,
+    k_fx_b: Buf,
+    qa_b: Buf,
+    ka_b: Buf,
+    qs_b: Buf,
+    ks_b: Buf,
+    va_b: Buf,
+    vs_b: Buf,
+    sc_b: Buf,
+    probs_b: Buf,
+    attn_b: Buf,
+    o_out_b: Buf,
+    act_b: Buf,
+    g_rawb: Buf,
+    u_rawb: Buf,
+    d_outb: Buf,
+    err_b: Buf,
+    logits_b: Buf,
+    // P2_TRACE: per-stage hash prints + anchor asserts (captured at load, as before)
+    trace: bool,
+}
 
-    // ---- side-load: all expected pack tensors + gains + ids
-    let index = man["weights"]["index"].as_object().unwrap();
-    let mut gains_host: HashMap<String, Vec<u8>> = HashMap::new();
-    for (name, ent) in index {
-        if ent["shape"].as_array().unwrap().len() == 1 {
+impl Forward {
+    /// Side-load the vector pack (`pack_dir`, e.g. `vectors/p0-06b`) and build
+    /// the forward pass for `n_tokens` tokens. Fail-closed: any missing file,
+    /// unparsable manifest field or dimension mismatch (including `n_tokens`
+    /// vs the manifest and the id count) is an Err — never a silent default.
+    pub fn load(pack_dir: &Path, n_tokens: usize) -> Result<Forward, String> {
+        let man: serde_json::Value = serde_json::from_str(
+            &String::from_utf8(try_read(&pack_dir.join("manifest.json"))?)
+                .map_err(|e| format!("manifest.json: {e}"))?,
+        )
+        .map_err(|e| format!("manifest.json: {e}"))?;
+        let cfg = man
+            .get("config")
+            .ok_or_else(|| "manifest field 'config' missing".to_string())?;
+        let h_dim = jusize(cfg, "h")?;
+        let layers = jusize(cfg, "l")?;
+        let nh = jusize(cfg, "nh")?;
+        let kvh = jusize(cfg, "kvh")?;
+        let hd = jusize(cfg, "hd")?;
+        let rep = jusize(cfg, "rep")?;
+        let vocab = jusize(cfg, "vocab")?;
+        let inter = jusize(cfg, "inter")?;
+        let n = jusize(&man, "n_tokens")?;
+        if n != n_tokens {
+            return Err(format!("dimension mismatch: manifest n_tokens {n} != requested {n_tokens}"));
+        }
+        let qdim = nh * hd;
+        let kvdim = kvh * hd;
+        let tied = jbool(&man, "tied")?;
+
+        // ---- device and module
+        let dev = open_device();
+        let dev_name = dev.name.clone();
+        println!("device: {dev_name}");
+        println!("compute capability: {}.{}", dev.cc.0, dev.cc.1);
+        let funcs = dev.funcs;
+        let profiling = std::env::var("P3_PROFILE").is_ok();
+        let gpu = Gpu {
+            funcs,
+            prof: RefCell::new(Vec::new()),
+            profiling,
+        };
+
+        // ---- side-load: all expected pack tensors + gains + ids
+        let index = man
+            .get("weights")
+            .and_then(|w| w.get("index"))
+            .and_then(|i| i.as_object())
+            .ok_or_else(|| "manifest field 'weights.index' missing or not an object".to_string())?;
+        let mut gains_host: HashMap<String, Vec<u8>> = HashMap::new();
+        for (name, ent) in index {
+            let shape = ent
+                .get("shape")
+                .and_then(|s| s.as_array())
+                .ok_or_else(|| format!("weights.index['{name}'].shape missing or not an array"))?;
+            if shape.len() == 1 {
+                let sani = name.replace('/', "__");
+                gains_host.insert(
+                    name.clone(),
+                    try_read(&pack_dir.join(format!("expected/gains/{sani}.bin")))?,
+                );
+            }
+        }
+        let ids_bytes = try_read(&pack_dir.join("ids.i64.bin"))?;
+        if ids_bytes.len() % 8 != 0 {
+            return Err(format!("ids.i64.bin: length {} not a multiple of 8", ids_bytes.len()));
+        }
+        let ids: Vec<i64> = ids_bytes
+            .chunks_exact(8)
+            .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        if ids.len() != n {
+            return Err(format!(
+                "dimension mismatch: ids.i64.bin holds {} ids, manifest n_tokens {n}",
+                ids.len()
+            ));
+        }
+        let ids_i32: Vec<u8> = ids.iter().flat_map(|v| (*v as i32).to_le_bytes()).collect();
+
+        // ---- constants
+        let freqs: Vec<i64> = man
+            .get("freqs_q")
+            .and_then(|f| f.as_array())
+            .ok_or_else(|| "manifest field 'freqs_q' missing or not an array".to_string())?
+            .iter()
+            .map(|v| v.as_i64().ok_or_else(|| "freqs_q: non-integer entry".to_string()))
+            .collect::<Result<Vec<i64>, String>>()?;
+        let chain = sqrt_chain_host();
+        let atan: [i32; 32] = [
+            843314857, 497837829, 263043837, 133525159, 67021687, 33543516, 16775851, 8388437,
+            4194283, 2097149, 1048576, 524288, 262144, 131072, 65536, 32768, 16384, 8192, 4096,
+            2048, 1024, 512, 256, 128, 64, 32, 16, 8, 4, 2, 1, 0,
+        ];
+        let pi: i64 = 3373259426;
+        let two_pi: i64 = 6746518852;
+        let cgain: i64 = 652032874;
+        let log2e: i64 = 1549082005;
+        let bits_hex = man
+            .get("sqrt_hd_bits")
+            .and_then(|b| b.as_str())
+            .ok_or_else(|| "manifest field 'sqrt_hd_bits' missing or not a string".to_string())?;
+        if bits_hex.len() != 16 {
+            return Err(format!("sqrt_hd_bits: expected 16 hex chars, got {}", bits_hex.len()));
+        }
+        let mut bits = [0u8; 8];
+        for i in 0..8 {
+            bits[i] = u8::from_str_radix(&bits_hex[i * 2..i * 2 + 2], 16)
+                .map_err(|e| format!("sqrt_hd_bits: bad hex at byte {i}: {e}"))?;
+        }
+        let sqrt_hd = f64::from_bits(u64::from_le_bytes(bits));
+        let gain_f = 4096.0f64;
+
+        // ---- upload constants and pack
+        let freqs_b = Buf::alloc(freqs.len() * 8);
+        freqs_b.upload(&i64s(&freqs));
+        let chain_b = Buf::alloc(chain.len() * 8);
+        chain_b.upload(&i64s(&chain));
+        let atan_b = Buf::alloc(atan.len() * 4);
+        atan_b.upload(&atan.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
+        let pos_b = Buf::alloc(n * 4);
+        pos_b.upload(&(0..n as i32).flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
+        let idsb = Buf::alloc(n * 4);
+        idsb.upload(&ids_i32);
+
+        let mut tb_w8: HashMap<String, Buf> = HashMap::new();
+        let mut tb_s: HashMap<String, Buf> = HashMap::new();
+        let mut tcount = 0;
+        let mut wbytes: usize = 0;
+        for name in index.keys() {
+            if name.ends_with("q_norm.weight")
+                || name.ends_with("k_norm.weight")
+                || name.ends_with("input_layernorm.weight")
+                || name.ends_with("post_attention_layernorm.weight")
+                || name == "model.norm.weight"
+            {
+                continue;
+            }
             let sani = name.replace('/', "__");
-            gains_host.insert(name.clone(), read(&dir.join(format!("expected/gains/{sani}.bin"))));
+            let wb = try_read(&pack_dir.join(format!("expected/pack/{sani}.w8.bin")))?;
+            let sb = try_read(&pack_dir.join(format!("expected/pack/{sani}.s.bin")))?;
+            // int8-resident weights (k_gemm_i8): no host-side widening, so the
+            // resident weight set is exactly the packed artifact size.
+            wbytes += wb.len();
+            let bw = Buf::alloc(wb.len());
+            bw.upload(&wb);
+            let bs = Buf::alloc(sb.len());
+            bs.upload(&sb);
+            tb_w8.insert(name.clone(), bw);
+            tb_s.insert(name.clone(), bs);
+            tcount += 1;
         }
-    }
-    let ids_bytes = read(&dir.join("ids.i64.bin"));
-    let ids: Vec<i64> = ids_bytes
-        .chunks_exact(8)
-        .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
-        .collect();
-    let ids_i32: Vec<u8> = ids.iter().flat_map(|v| (*v as i32).to_le_bytes()).collect();
-    let exp_tape: Vec<String> = man["expected"]["tape"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_str().unwrap().to_string())
-        .collect();
-
-    // ---- constants
-    let freqs: Vec<i64> = man["freqs_q"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_i64().unwrap())
-        .collect();
-    let chain = sqrt_chain_host();
-    let atan: [i32; 32] = [
-        843314857, 497837829, 263043837, 133525159, 67021687, 33543516, 16775851, 8388437,
-        4194283, 2097149, 1048576, 524288, 262144, 131072, 65536, 32768, 16384, 8192, 4096,
-        2048, 1024, 512, 256, 128, 64, 32, 16, 8, 4, 2, 1, 0,
-    ];
-    let pi: i64 = 3373259426;
-    let two_pi: i64 = 6746518852;
-    let cgain: i64 = 652032874;
-    let log2e: i64 = 1549082005;
-    let sqrt_hd = f64::from_bits(u64::from_le_bytes(
-        (0..8)
-            .map(|i| {
-                u8::from_str_radix(&man["sqrt_hd_bits"].as_str().unwrap()[i * 2..i * 2 + 2], 16)
-                    .unwrap()
-            })
-            .collect::<Vec<u8>>()
-            .try_into()
-            .unwrap(),
-    ));
-    let gain_f = 4096.0f64;
-
-    // ---- upload constants and pack
-    let freqs_b = Buf::alloc(freqs.len() * 8);
-    freqs_b.upload(&i64s(&freqs));
-    let chain_b = Buf::alloc(chain.len() * 8);
-    chain_b.upload(&i64s(&chain));
-    let atan_b = Buf::alloc(atan.len() * 4);
-    atan_b.upload(&atan.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
-    let pos_b = Buf::alloc(n * 4);
-    pos_b.upload(&(0..n as i32).flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
-    let idsb = Buf::alloc(n * 4);
-    idsb.upload(&ids_i32);
-
-    let mut tb_w8: HashMap<String, Buf> = HashMap::new();
-    let mut tb_s: HashMap<String, Buf> = HashMap::new();
-    let mut tcount = 0;
-    let mut wbytes: usize = 0;
-    for name in index.keys() {
-        if name.ends_with("q_norm.weight")
-            || name.ends_with("k_norm.weight")
-            || name.ends_with("input_layernorm.weight")
-            || name.ends_with("post_attention_layernorm.weight")
-            || name == "model.norm.weight"
-        {
-            continue;
+        let mut gains: HashMap<String, Buf> = HashMap::new();
+        for (name, bytes) in &gains_host {
+            let b = Buf::alloc(bytes.len());
+            b.upload(bytes);
+            gains.insert(name.clone(), b);
         }
-        let sani = name.replace('/', "__");
-        let wb = read(&dir.join(format!("expected/pack/{sani}.w8.bin")));
-        let sb = read(&dir.join(format!("expected/pack/{sani}.s.bin")));
-        // int8-resident weights (k_gemm_i8): no host-side widening, so the
-        // resident weight set is exactly the packed artifact size.
-        wbytes += wb.len();
-        let bw = Buf::alloc(wb.len());
-        bw.upload(&wb);
-        let bs = Buf::alloc(sb.len());
-        bs.upload(&sb);
-        tb_w8.insert(name.clone(), bw);
-        tb_s.insert(name.clone(), bs);
-        tcount += 1;
-    }
-    let mut gain_bufs: HashMap<String, Buf> = HashMap::new();
-    for (name, bytes) in &gains_host {
-        let b = Buf::alloc(bytes.len());
-        b.upload(bytes);
-        gain_bufs.insert(name.clone(), b);
-    }
-    println!("tensors uploaded: {tcount}");
-    println!("resident weights: {:.1} MiB (int8, packed)", wbytes as f64 / (1024.0 * 1024.0));
+        println!("tensors uploaded: {tcount}");
+        println!("resident weights: {:.1} MiB (int8, packed)", wbytes as f64 / (1024.0 * 1024.0));
 
-    // ---- workspace
-    let x_b = Buf::alloc(n * h_dim * 8);
-    let x2_b = Buf::alloc(n * h_dim * 8);
-    let h_b = Buf::alloc(n * h_dim * 4);
-    let a_b = Buf::alloc(n * h_dim * 4);
-    let step_b = Buf::alloc(8);
-    let amax_b = Buf::alloc(4);
-    let q_raw_b = Buf::alloc(n * qdim * 4);
-    let k_raw_b = Buf::alloc(n * kvdim * 4);
-    let v_b = Buf::alloc(n * kvdim * 4);
-    let qn_b = Buf::alloc(n * qdim * 4);
-    let kn_b = Buf::alloc(n * kvdim * 4);
-    let q_fx_b = Buf::alloc(n * qdim * 4);
-    let k_fx_b = Buf::alloc(n * qdim * 4);
-    let qa_b = Buf::alloc(n * qdim * 4);
-    let ka_b = Buf::alloc(n * qdim * 4);
-    let qs_b = Buf::alloc(8);
-    let ks_b = Buf::alloc(8);
-    let va_b = Buf::alloc(n * kvdim * 4);
-    let vs_b = Buf::alloc(8);
-    let sc_b = Buf::alloc(n * nh * n * 4);
-    let probs_b = Buf::alloc(n * nh * n * 8);
-    let attn_b = Buf::alloc(n * qdim * 8);
-    let o_out_b = Buf::alloc(n * h_dim * 8);
-    let act_b = Buf::alloc(n * inter * 8);
-    let g_rawb = Buf::alloc(n * inter * 4);
-    let u_rawb = Buf::alloc(n * inter * 4);
-    let d_outb = Buf::alloc(n * h_dim * 8);
-    let err_b = Buf::alloc(4);
-    let logits_b = Buf::alloc(n * vocab * 8);
+        // fail-closed: the passes look these up by exact name — a missing entry
+        // must be a load error, not a first-launch panic.
+        if !tb_w8.contains_key("model.embed_tokens.weight") {
+            return Err("pack index missing 'model.embed_tokens.weight'".into());
+        }
+        if !gains.contains_key("model.norm.weight") {
+            return Err("pack index missing 'model.norm.weight'".into());
+        }
+        for li in 0..layers {
+            for (tail, is_gain) in [
+                ("input_layernorm.weight", true),
+                ("post_attention_layernorm.weight", true),
+                ("self_attn.q_norm.weight", true),
+                ("self_attn.k_norm.weight", true),
+                ("self_attn.q_proj.weight", false),
+                ("self_attn.k_proj.weight", false),
+                ("self_attn.v_proj.weight", false),
+                ("self_attn.o_proj.weight", false),
+                ("mlp.gate_proj.weight", false),
+                ("mlp.up_proj.weight", false),
+                ("mlp.down_proj.weight", false),
+            ] {
+                let key = format!("model.layers.{li}.{tail}");
+                let have = if is_gain { gains.contains_key(&key) } else { tb_w8.contains_key(&key) };
+                if !have {
+                    return Err(format!("pack index missing '{key}'"));
+                }
+            }
+        }
 
-    let trace = std::env::var("P2_TRACE").is_ok();
-    // P3 bench: timing only after the correctness gate PASSes; P3_BENCH_REPS is adjustable (default 20)
-    let bench = std::env::var("P3_BENCH").is_ok();
-    let bench_reps: usize = std::env::var("P3_BENCH_REPS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(20);
+        // ---- workspace
+        let x_b = Buf::alloc(n * h_dim * 8);
+        let x2_b = Buf::alloc(n * h_dim * 8);
+        let h_b = Buf::alloc(n * h_dim * 4);
+        let a_b = Buf::alloc(n * h_dim * 4);
+        let step_b = Buf::alloc(8);
+        let amax_b = Buf::alloc(4);
+        let q_raw_b = Buf::alloc(n * qdim * 4);
+        let k_raw_b = Buf::alloc(n * kvdim * 4);
+        let v_b = Buf::alloc(n * kvdim * 4);
+        let qn_b = Buf::alloc(n * qdim * 4);
+        let kn_b = Buf::alloc(n * kvdim * 4);
+        let q_fx_b = Buf::alloc(n * qdim * 4);
+        let k_fx_b = Buf::alloc(n * qdim * 4);
+        let qa_b = Buf::alloc(n * qdim * 4);
+        let ka_b = Buf::alloc(n * qdim * 4);
+        let qs_b = Buf::alloc(8);
+        let ks_b = Buf::alloc(8);
+        let va_b = Buf::alloc(n * kvdim * 4);
+        let vs_b = Buf::alloc(8);
+        let sc_b = Buf::alloc(n * nh * n * 4);
+        let probs_b = Buf::alloc(n * nh * n * 8);
+        let attn_b = Buf::alloc(n * qdim * 8);
+        let o_out_b = Buf::alloc(n * h_dim * 8);
+        let act_b = Buf::alloc(n * inter * 8);
+        let g_rawb = Buf::alloc(n * inter * 4);
+        let u_rawb = Buf::alloc(n * inter * 4);
+        let d_outb = Buf::alloc(n * h_dim * 8);
+        let err_b = Buf::alloc(4);
+        let logits_b = Buf::alloc(n * vocab * 8);
+
+        // P2_TRACE: per-stage hash prints + anchor asserts (the tape/None paths keep them, as before)
+        let trace = std::env::var("P2_TRACE").is_ok();
+
+        Ok(Forward {
+            gpu,
+            dev_name,
+            n,
+            h_dim,
+            layers,
+            nh,
+            kvh,
+            hd,
+            rep,
+            vocab,
+            inter,
+            qdim,
+            kvdim,
+            tied,
+            sqrt_hd,
+            gain_f,
+            pi,
+            two_pi,
+            cgain,
+            log2e,
+            freqs_b,
+            chain_b,
+            atan_b,
+            pos_b,
+            idsb,
+            tb_w8,
+            tb_s,
+            gains,
+            x_b,
+            x2_b,
+            h_b,
+            a_b,
+            step_b,
+            amax_b,
+            q_raw_b,
+            k_raw_b,
+            v_b,
+            qn_b,
+            kn_b,
+            q_fx_b,
+            k_fx_b,
+            qa_b,
+            ka_b,
+            qs_b,
+            ks_b,
+            va_b,
+            vs_b,
+            sc_b,
+            probs_b,
+            attn_b,
+            o_out_b,
+            act_b,
+            g_rawb,
+            u_rawb,
+            d_outb,
+            err_b,
+            logits_b,
+            trace,
+        })
+    }
 
     // q16 two-phase wrapper
-    let q16 = |input: &Buf, nelem: usize, trows: usize, k: usize, out: &Buf, step: &Buf| {
-        amax_b.zero();
-        gpu.launch("q16amax", trows, 64, &[A::P(input.ptr), A::P(amax_b.ptr), A::U32(trows as u32), A::U32(k as u32)]);
-        gpu.launch("q16quant", nelem, 256, &[A::P(input.ptr), A::P(amax_b.ptr), A::P(out.ptr), A::P(step.ptr), A::U32(nelem as u32)]);
-    };
+    fn q16(&self, input: &Buf, nelem: usize, trows: usize, k: usize, out: &Buf, step: &Buf) {
+        self.amax_b.zero();
+        self.gpu.launch(
+            "q16amax",
+            trows,
+            64,
+            &[A::P(input.ptr), A::P(self.amax_b.ptr), A::U32(trows as u32), A::U32(k as u32)],
+        );
+        self.gpu.launch(
+            "q16quant",
+            nelem,
+            256,
+            &[A::P(input.ptr), A::P(self.amax_b.ptr), A::P(out.ptr), A::P(step.ptr), A::U32(nelem as u32)],
+        );
+    }
+
     // norm wrapper
-    let norm = |in32: &Buf, in64: &Buf, gain: &Buf, out: &Buf, t: usize, nn: usize, in_i64: u32, shared: u32| {
-        gpu.launch(
+    fn norm(&self, in32: &Buf, in64: &Buf, gain: &Buf, out: &Buf, t: usize, nn: usize, in_i64: u32, shared: u32) {
+        self.gpu.launch(
             "norm",
             t,
             64,
             &[A::P(in32.ptr), A::P(in64.ptr), A::P(gain.ptr), A::P(out.ptr), A::U32(t as u32), A::U32(nn as u32), A::U32(in_i64), A::U32(shared)],
         );
-    };
-    let addres = |x: &Buf, d: &Buf, out: &Buf, cnt: usize| {
-        gpu.launch("addres", cnt, 256, &[A::P(x.ptr), A::P(d.ptr), A::P(out.ptr), A::U32(cnt as u32)]);
-    };
+    }
+
+    fn addres(&self, x: &Buf, d: &Buf, out: &Buf, cnt: usize) {
+        self.gpu.launch("addres", cnt, 256, &[A::P(x.ptr), A::P(d.ptr), A::P(out.ptr), A::U32(cnt as u32)]);
+    }
+
     // gemm wrapper
-    let gemm = |in32: &Buf, in64: &Buf, trows: usize, k: usize, rows: usize, mode: u32, in_i64: u32,
-                wname: &str, out32: &Buf, out64: &Buf, vs: f64, stepa: f64| {
-        let w = tb_w8.get(wname).unwrap();
-        let s = tb_s.get(wname).unwrap();
-        gpu.launch(
+    fn gemm(&self, in32: &Buf, in64: &Buf, trows: usize, k: usize, rows: usize, mode: u32, in_i64: u32,
+            wname: &str, out32: &Buf, out64: &Buf, vs: f64, stepa: f64) {
+        let w = self.tb_w8.get(wname).unwrap();
+        let s = self.tb_s.get(wname).unwrap();
+        self.gpu.launch(
             "gemm_i8",
             trows * rows,
             256,
             &[
                 A::P(in32.ptr), A::P(in64.ptr), A::P(w.ptr), A::P(s.ptr),
-                A::P(out32.ptr), A::P(out64.ptr), A::P(err_b.ptr),
+                A::P(out32.ptr), A::P(out64.ptr), A::P(self.err_b.ptr),
                 A::U32(trows as u32), A::U32(k as u32), A::U32(rows as u32), A::U32(mode),
-                A::U32(in_i64), A::F64(vs), A::F64(gain_f), A::F64(stepa),
+                A::U32(in_i64), A::F64(vs), A::F64(self.gain_f), A::F64(stepa),
             ],
         );
-    };
+    }
 
-    let mut x_b = x_b;
-    let mut x2_b = x2_b;
-    let mut tape: Vec<String> = Vec::new();
+    /// One forward pass: embed → 28 layers → final norm → lm_head.
+    /// tape=Some records the tape + prints/asserts anchors (correctness run);
+    /// None is pure compute with zero downloads (bench/miner path — P2_TRACE
+    /// still prints, exactly as the former closure did).
+    pub fn run(&self, mut tape: Option<&mut Vec<String>>) {
+        let rec = tape.is_some();
+        let n = self.n;
+        // Buf is a plain handle: local copies, so the x/x2 swap works under &self
+        let mut x_b = self.x_b;
+        let mut x2_b = self.x2_b;
 
-    // One forward pass: embed → 28 layers → final norm → lm_head.
-    // tape_sink=Some records the tape + prints/asserts anchors (correctness run); None is pure compute with zero downloads (bench run).
-    let mut pass = |mut tape_sink: Option<&mut Vec<String>>| {
-        let rec = tape_sink.is_some();
         // ---- embed
         {
-            let w = tb_w8.get("model.embed_tokens.weight").unwrap();
-            let s = tb_s.get("model.embed_tokens.weight").unwrap();
-            gpu.launch(
+            let w = self.tb_w8.get("model.embed_tokens.weight").unwrap();
+            let s = self.tb_s.get("model.embed_tokens.weight").unwrap();
+            self.gpu.launch(
                 "embed_i8",
-                n * h_dim,
+                n * self.h_dim,
                 64,
-                &[A::P(w.ptr), A::P(s.ptr), A::P(idsb.ptr), A::P(x_b.ptr), A::F64(gain_f), A::U32(h_dim as u32), A::U32(n as u32), A::U32(if tied { 0 } else { 1 })],
+                &[A::P(w.ptr), A::P(s.ptr), A::P(self.idsb.ptr), A::P(x_b.ptr), A::F64(self.gain_f), A::U32(self.h_dim as u32), A::U32(n as u32), A::U32(if self.tied { 0 } else { 1 })],
             );
         }
         if rec {
             let x_in_hash = sha16(&x_b.download());
             println!("L0 x_in {x_in_hash}");
-            if trace {
+            if self.trace {
                 assert_eq!(x_in_hash, "127da75c5951a3ec", "x_in does not match oracle");
             }
         }
 
         // ---- 28 layers
-        for li in 0..layers {
-        let pfx = format!("model.layers.{li}.");
-        let tag = if li == 0 { "L0" } else if li == 10 { "L10" } else { "L?" };
+        for li in 0..self.layers {
+            let pfx = format!("model.layers.{li}.");
+            let tag = if li == 0 { "L0" } else if li == 10 { "L10" } else { "L?" };
 
-        // 1. input_layernorm
-        norm(&x_b, &x_b, gain_bufs.get(&(pfx.clone() + "input_layernorm.weight")).unwrap(), &h_b, n, h_dim, 1, 1);
-        if trace && (li == 0 || li == 10) {
-            let hh = sha16(&h_b.download());
-            println!("{tag} h_fx {hh}");
-            if li == 0 {
-                assert_eq!(hh, "2098dc4e225f0cc9", "h_fx");
-            }
-        }
-        // 2. q16(h)
-        q16(&h_b, n * h_dim, n, h_dim, &a_b, &step_b);
-        let step_h = f64::from_le_bytes(step_b.download().try_into().unwrap());
-        // 3. q/k/v gemm (mode 0: round((S·step)·s))
-        for (wname, outb, rows) in [
-            (pfx.clone() + "self_attn.q_proj.weight", &q_raw_b, qdim),
-            (pfx.clone() + "self_attn.k_proj.weight", &k_raw_b, kvdim),
-            (pfx.clone() + "self_attn.v_proj.weight", &v_b, kvdim),
-        ] {
-            gemm(&a_b, &a_b, n, h_dim, rows, 0, 0, &wname, outb, &x2_b, 0.0, step_h);
-        }
-        if trace && (li == 0 || li == 10) {
-            for (nm, b, exp) in [
-                ("q_raw", &q_raw_b, "58cc4674f323c519"),
-                ("k_raw", &k_raw_b, "b702d8af6e57787e"),
-                ("v_fx", &v_b, "fea8cde9ab3f2065"),
-            ] {
-                let hh = sha16(&b.download());
-                println!("{tag} {nm} {hh}");
+            // 1. input_layernorm
+            self.norm(&x_b, &x_b, self.gains.get(&(pfx.clone() + "input_layernorm.weight")).unwrap(), &self.h_b, n, self.h_dim, 1, 1);
+            if self.trace && (li == 0 || li == 10) {
+                let hh = sha16(&self.h_b.download());
+                println!("{tag} h_fx {hh}");
                 if li == 0 {
-                    assert_eq!(hh, exp, "{nm}");
+                    assert_eq!(hh, "2098dc4e225f0cc9", "h_fx");
                 }
             }
-        }
-        // 4. QK-Norm
-        norm(&q_raw_b, &q_raw_b, gain_bufs.get(&(pfx.clone() + "self_attn.q_norm.weight")).unwrap(), &qn_b, n * nh, hd, 0, 1);
-        norm(&k_raw_b, &k_raw_b, gain_bufs.get(&(pfx.clone() + "self_attn.k_norm.weight")).unwrap(), &kn_b, n * kvh, hd, 0, 1);
-        // 5. rope
-        gpu.launch(
-            "rope",
-            n * nh * (hd / 2),
-            256,
-            &[A::P(qn_b.ptr), A::P(q_fx_b.ptr), A::P(freqs_b.ptr), A::P(pos_b.ptr), A::P(atan_b.ptr), A::I64(pi), A::I64(two_pi), A::I64(cgain), A::U32(n as u32), A::U32(nh as u32), A::U32(hd as u32), A::U32(1)],
-        );
-        gpu.launch(
-            "rope",
-            n * nh * (hd / 2),
-            256,
-            &[A::P(kn_b.ptr), A::P(k_fx_b.ptr), A::P(freqs_b.ptr), A::P(pos_b.ptr), A::P(atan_b.ptr), A::I64(pi), A::I64(two_pi), A::I64(cgain), A::U32(n as u32), A::U32(kvh as u32), A::U32(hd as u32), A::U32(rep as u32)],
-        );
-        if trace && (li == 0 || li == 10) {
-            for (nm, b, exp) in [
-                ("q_fx", &q_fx_b, "701a4c3f0de8e7f3"),
-                ("k_fx_rep", &k_fx_b, "c4e828459aea5ee2"),
+            // 2. q16(h)
+            self.q16(&self.h_b, n * self.h_dim, n, self.h_dim, &self.a_b, &self.step_b);
+            let step_h = f64::from_le_bytes(self.step_b.download().try_into().unwrap());
+            // 3. q/k/v gemm (mode 0: round((S·step)·s))
+            for (wname, outb, rows) in [
+                (pfx.clone() + "self_attn.q_proj.weight", &self.q_raw_b, self.qdim),
+                (pfx.clone() + "self_attn.k_proj.weight", &self.k_raw_b, self.kvdim),
+                (pfx.clone() + "self_attn.v_proj.weight", &self.v_b, self.kvdim),
             ] {
-                let hh = sha16(&b.download());
-                println!("{tag} {nm} {hh}");
-                if li == 0 {
-                    assert_eq!(hh, exp, "{nm}");
+                self.gemm(&self.a_b, &self.a_b, n, self.h_dim, rows, 0, 0, &wname, outb, &x2_b, 0.0, step_h);
+            }
+            if self.trace && (li == 0 || li == 10) {
+                for (nm, b, exp) in [
+                    ("q_raw", &self.q_raw_b, "58cc4674f323c519"),
+                    ("k_raw", &self.k_raw_b, "b702d8af6e57787e"),
+                    ("v_fx", &self.v_b, "fea8cde9ab3f2065"),
+                ] {
+                    let hh = sha16(&b.download());
+                    println!("{tag} {nm} {hh}");
+                    if li == 0 {
+                        assert_eq!(hh, exp, "{nm}");
+                    }
                 }
             }
-        }
-        // 6. q16(q/k/v)
-        q16(&q_fx_b, n * qdim, n, qdim, &qa_b, &qs_b);
-        q16(&k_fx_b, n * qdim, n, qdim, &ka_b, &ks_b);
-        q16(&v_b, n * kvdim, n, kvdim, &va_b, &vs_b);
-        if trace && (li == 0 || li == 10) {
-            for (nm, b, exp) in [
-                ("q16m", &qa_b, "e020563a5286fcd6"),
-                ("k16m", &ka_b, "bca08d94eb4dc7d2"),
-            ] {
-                let hh = sha16(&b.download());
-                println!("{tag} {nm} {hh}");
-                if li == 0 {
-                    assert_eq!(hh, exp, "{nm}");
+            // 4. QK-Norm
+            self.norm(&self.q_raw_b, &self.q_raw_b, self.gains.get(&(pfx.clone() + "self_attn.q_norm.weight")).unwrap(), &self.qn_b, n * self.nh, self.hd, 0, 1);
+            self.norm(&self.k_raw_b, &self.k_raw_b, self.gains.get(&(pfx.clone() + "self_attn.k_norm.weight")).unwrap(), &self.kn_b, n * self.kvh, self.hd, 0, 1);
+            // 5. rope
+            self.gpu.launch(
+                "rope",
+                n * self.nh * (self.hd / 2),
+                256,
+                &[A::P(self.qn_b.ptr), A::P(self.q_fx_b.ptr), A::P(self.freqs_b.ptr), A::P(self.pos_b.ptr), A::P(self.atan_b.ptr), A::I64(self.pi), A::I64(self.two_pi), A::I64(self.cgain), A::U32(n as u32), A::U32(self.nh as u32), A::U32(self.hd as u32), A::U32(1)],
+            );
+            self.gpu.launch(
+                "rope",
+                n * self.nh * (self.hd / 2),
+                256,
+                &[A::P(self.kn_b.ptr), A::P(self.k_fx_b.ptr), A::P(self.freqs_b.ptr), A::P(self.pos_b.ptr), A::P(self.atan_b.ptr), A::I64(self.pi), A::I64(self.two_pi), A::I64(self.cgain), A::U32(n as u32), A::U32(self.kvh as u32), A::U32(self.hd as u32), A::U32(self.rep as u32)],
+            );
+            if self.trace && (li == 0 || li == 10) {
+                for (nm, b, exp) in [
+                    ("q_fx", &self.q_fx_b, "701a4c3f0de8e7f3"),
+                    ("k_fx_rep", &self.k_fx_b, "c4e828459aea5ee2"),
+                ] {
+                    let hh = sha16(&b.download());
+                    println!("{tag} {nm} {hh}");
+                    if li == 0 {
+                        assert_eq!(hh, exp, "{nm}");
+                    }
                 }
             }
-        }
-        // 7. scores
-        gpu.launch(
-            "scores",
-            n * nh * n,
-            256,
-            &[A::P(qa_b.ptr), A::P(ka_b.ptr), A::P(qs_b.ptr), A::P(ks_b.ptr), A::P(sc_b.ptr), A::F64(sqrt_hd), A::F64(gain_f), A::U32(n as u32), A::U32(nh as u32), A::U32(hd as u32)],
-        );
-        // 8. softmax
-        gpu.launch(
-            "softmax",
-            n * nh,
-            64,
-            &[A::P(sc_b.ptr), A::P(probs_b.ptr), A::P(chain_b.ptr), A::I64(log2e), A::U32(n as u32), A::U32(nh as u32)],
-        );
-        if trace && (li == 0 || li == 10) {
-            let pr = sha16(&probs_b.download_n(n * 8));
-            println!("{tag} probs_q0h0 {pr}");
-            if li == 0 {
-                assert_eq!(pr, "d14dd99905bc1986", "probs_q0h0");
-            }
-        }
-        // 9. wsum
-        gpu.launch(
-            "wsum",
-            n * qdim,
-            256,
-            &[A::P(probs_b.ptr), A::P(va_b.ptr), A::P(attn_b.ptr), A::U32(n as u32), A::U32(nh as u32), A::U32(kvh as u32), A::U32(hd as u32)],
-        );
-        if trace && (li == 0 || li == 10) {
-            let hh = sha16(&attn_b.download());
-            println!("{tag} attn_t {hh}");
-            if li == 0 {
-                assert_eq!(hh, "61bb80fd9f73b3b6", "attn_t");
-            }
-        }
-        // 10. o_proj (mode 1) + residual
-        let vs_val = f64::from_le_bytes(vs_b.download().try_into().unwrap());
-        gemm(&v_b, &attn_b, n, qdim, h_dim, 1, 1, &(pfx.clone() + "self_attn.o_proj.weight"), &x2_b, &o_out_b, vs_val, 0.0);
-        addres(&x_b, &o_out_b, &x2_b, n * h_dim);
-        std::mem::swap(&mut x_b, &mut x2_b);
-        if trace && (li == 0 || li == 10) {
-            let hh = sha16(&x_b.download());
-            println!("{tag} x_attn {hh}");
-            if li == 0 {
-                assert_eq!(hh, "37ecaf603b2810f9", "x_attn");
-            }
-        }
-        // 11. post_attention_layernorm → gate/up → silu·up → down → residual
-        norm(&x_b, &x_b, gain_bufs.get(&(pfx.clone() + "post_attention_layernorm.weight")).unwrap(), &h_b, n, h_dim, 1, 1);
-        q16(&h_b, n * h_dim, n, h_dim, &a_b, &step_b);
-        let stepa = f64::from_le_bytes(step_b.download().try_into().unwrap());
-        gemm(&a_b, &a_b, n, h_dim, inter, 0, 0, &(pfx.clone() + "mlp.gate_proj.weight"), &g_rawb, &x2_b, 0.0, stepa);
-        gemm(&a_b, &a_b, n, h_dim, inter, 0, 0, &(pfx.clone() + "mlp.up_proj.weight"), &u_rawb, &x2_b, 0.0, stepa);
-        if trace && (li == 0 || li == 10) {
-            for (nm, b, exp) in [
-                ("g_raw", &g_rawb, "d72208467f185b25"),
-                ("u_raw", &u_rawb, "a588892a141213d2"),
-            ] {
-                let hh = sha16(&b.download());
-                println!("{tag} {nm} {hh}");
-                if li == 0 {
-                    assert_eq!(hh, exp, "{nm}");
+            // 6. q16(q/k/v)
+            self.q16(&self.q_fx_b, n * self.qdim, n, self.qdim, &self.qa_b, &self.qs_b);
+            self.q16(&self.k_fx_b, n * self.qdim, n, self.qdim, &self.ka_b, &self.ks_b);
+            self.q16(&self.v_b, n * self.kvdim, n, self.kvdim, &self.va_b, &self.vs_b);
+            if self.trace && (li == 0 || li == 10) {
+                for (nm, b, exp) in [
+                    ("q16m", &self.qa_b, "e020563a5286fcd6"),
+                    ("k16m", &self.ka_b, "bca08d94eb4dc7d2"),
+                ] {
+                    let hh = sha16(&b.download());
+                    println!("{tag} {nm} {hh}");
+                    if li == 0 {
+                        assert_eq!(hh, exp, "{nm}");
+                    }
                 }
             }
-        }
-        gpu.launch(
-            "silumul",
-            n * inter,
-            256,
-            &[A::P(g_rawb.ptr), A::P(u_rawb.ptr), A::P(act_b.ptr), A::P(chain_b.ptr), A::I64(log2e), A::U32((n * inter) as u32)],
-        );
-        if trace && (li == 0 || li == 10) {
-            let hh = sha16(&act_b.download());
-            println!("{tag} act {hh}");
-            if li == 0 {
-                assert_eq!(hh, "b5094945b3575881", "act");
+            // 7. scores
+            self.gpu.launch(
+                "scores",
+                n * self.nh * n,
+                256,
+                &[A::P(self.qa_b.ptr), A::P(self.ka_b.ptr), A::P(self.qs_b.ptr), A::P(self.ks_b.ptr), A::P(self.sc_b.ptr), A::F64(self.sqrt_hd), A::F64(self.gain_f), A::U32(n as u32), A::U32(self.nh as u32), A::U32(self.hd as u32)],
+            );
+            // 8. softmax
+            self.gpu.launch(
+                "softmax",
+                n * self.nh,
+                64,
+                &[A::P(self.sc_b.ptr), A::P(self.probs_b.ptr), A::P(self.chain_b.ptr), A::I64(self.log2e), A::U32(n as u32), A::U32(self.nh as u32)],
+            );
+            if self.trace && (li == 0 || li == 10) {
+                let pr = sha16(&self.probs_b.download_n(n * 8));
+                println!("{tag} probs_q0h0 {pr}");
+                if li == 0 {
+                    assert_eq!(pr, "d14dd99905bc1986", "probs_q0h0");
+                }
             }
-        }
-        gemm(&act_b, &act_b, n, inter, h_dim, 2, 1, &(pfx.clone() + "mlp.down_proj.weight"), &x2_b, &d_outb, 0.0, 0.0);
-        addres(&x_b, &d_outb, &x2_b, n * h_dim);
-        std::mem::swap(&mut x_b, &mut x2_b);
+            // 9. wsum
+            self.gpu.launch(
+                "wsum",
+                n * self.qdim,
+                256,
+                &[A::P(self.probs_b.ptr), A::P(self.va_b.ptr), A::P(self.attn_b.ptr), A::U32(n as u32), A::U32(self.nh as u32), A::U32(self.kvh as u32), A::U32(self.hd as u32)],
+            );
+            if self.trace && (li == 0 || li == 10) {
+                let hh = sha16(&self.attn_b.download());
+                println!("{tag} attn_t {hh}");
+                if li == 0 {
+                    assert_eq!(hh, "61bb80fd9f73b3b6", "attn_t");
+                }
+            }
+            // 10. o_proj (mode 1) + residual
+            let vs_val = f64::from_le_bytes(self.vs_b.download().try_into().unwrap());
+            self.gemm(&self.v_b, &self.attn_b, n, self.qdim, self.h_dim, 1, 1, &(pfx.clone() + "self_attn.o_proj.weight"), &x2_b, &self.o_out_b, vs_val, 0.0);
+            self.addres(&x_b, &self.o_out_b, &x2_b, n * self.h_dim);
+            std::mem::swap(&mut x_b, &mut x2_b);
+            if self.trace && (li == 0 || li == 10) {
+                let hh = sha16(&x_b.download());
+                println!("{tag} x_attn {hh}");
+                if li == 0 {
+                    assert_eq!(hh, "37ecaf603b2810f9", "x_attn");
+                }
+            }
+            // 11. post_attention_layernorm → gate/up → silu·up → down → residual
+            self.norm(&x_b, &x_b, self.gains.get(&(pfx.clone() + "post_attention_layernorm.weight")).unwrap(), &self.h_b, n, self.h_dim, 1, 1);
+            self.q16(&self.h_b, n * self.h_dim, n, self.h_dim, &self.a_b, &self.step_b);
+            let stepa = f64::from_le_bytes(self.step_b.download().try_into().unwrap());
+            self.gemm(&self.a_b, &self.a_b, n, self.h_dim, self.inter, 0, 0, &(pfx.clone() + "mlp.gate_proj.weight"), &self.g_rawb, &x2_b, 0.0, stepa);
+            self.gemm(&self.a_b, &self.a_b, n, self.h_dim, self.inter, 0, 0, &(pfx.clone() + "mlp.up_proj.weight"), &self.u_rawb, &x2_b, 0.0, stepa);
+            if self.trace && (li == 0 || li == 10) {
+                for (nm, b, exp) in [
+                    ("g_raw", &self.g_rawb, "d72208467f185b25"),
+                    ("u_raw", &self.u_rawb, "a588892a141213d2"),
+                ] {
+                    let hh = sha16(&b.download());
+                    println!("{tag} {nm} {hh}");
+                    if li == 0 {
+                        assert_eq!(hh, exp, "{nm}");
+                    }
+                }
+            }
+            self.gpu.launch(
+                "silumul",
+                n * self.inter,
+                256,
+                &[A::P(self.g_rawb.ptr), A::P(self.u_rawb.ptr), A::P(self.act_b.ptr), A::P(self.chain_b.ptr), A::I64(self.log2e), A::U32((n * self.inter) as u32)],
+            );
+            if self.trace && (li == 0 || li == 10) {
+                let hh = sha16(&self.act_b.download());
+                println!("{tag} act {hh}");
+                if li == 0 {
+                    assert_eq!(hh, "b5094945b3575881", "act");
+                }
+            }
+            self.gemm(&self.act_b, &self.act_b, n, self.inter, self.h_dim, 2, 1, &(pfx.clone() + "mlp.down_proj.weight"), &x2_b, &self.d_outb, 0.0, 0.0);
+            self.addres(&x_b, &self.d_outb, &x2_b, n * self.h_dim);
+            std::mem::swap(&mut x_b, &mut x2_b);
             if rec {
                 let hh = sha16(&x_b.download());
-                if let Some(t) = tape_sink.as_mut() {
+                if let Some(t) = tape.as_mut() {
                     t.push(hh.clone());
                 }
-                if trace && (li == 0 || li == 10) {
+                if self.trace && (li == 0 || li == 10) {
                     println!("{tag} x_mlp {hh}");
                     if li == 0 {
                         assert_eq!(hh, "e2e9dbfb52bce502", "x_mlp");
@@ -709,18 +942,69 @@ pub fn run_prototype() {
         }
 
         // ---- final norm + lm_head (mode 3)
-        norm(&x_b, &x_b, gain_bufs.get("model.norm.weight").unwrap(), &h_b, n, h_dim, 1, 1);
-        gemm(&h_b, &h_b, n, h_dim, vocab, 3, 0, "model.embed_tokens.weight", &logits_b, &logits_b, 0.0, 0.0);
-    };
+        self.norm(&x_b, &x_b, self.gains.get("model.norm.weight").unwrap(), &self.h_b, n, self.h_dim, 1, 1);
+        self.gemm(&self.h_b, &self.h_b, n, self.h_dim, self.vocab, 3, 0, "model.embed_tokens.weight", &self.logits_b, &self.logits_b, 0.0, 0.0);
+    }
 
+    /// Tape-free forward for the miner: no tape, no per-stage downloads.
+    /// Returns the int64 logits for all `n` tokens (row-major n×vocab,
+    /// little-endian on the wire only through this Vec). The block-bound
+    /// overflow guard is checked fail-closed before anything is returned —
+    /// a tripped guard is a hard error, never silently degraded logits.
+    pub fn logits(&self) -> Vec<i64> {
+        self.run(None);
+        let err = u32::from_le_bytes(self.err_b.download().try_into().unwrap());
+        ck(unsafe { cuCtxSynchronize() }, "logits sync");
+        assert_eq!(err, 0, "fail-closed: gemm block-bound guard tripped (int32 chunk out of bounds)");
+        self.logits_b
+            .download()
+            .chunks_exact(8)
+            .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+            .collect()
+    }
+}
+
+/// Full 0.6B prefill prototype against the P0 vector set (the C6 P2 pass line).
+/// Thin orchestration over [`Forward`]: load → correctness pass with tape →
+/// reconciliation prints → optional P3 bench. The pass bodies live in Forward;
+/// the observable output is unchanged from the pre-extraction prototype.
+pub fn run_prototype() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/p0-06b");
+    let man: serde_json::Value =
+        serde_json::from_str(&String::from_utf8(read(&dir.join("manifest.json"))).unwrap())
+            .expect("manifest");
+    let n = man["n_tokens"].as_u64().unwrap() as usize;
+    let vocab = man["config"]["vocab"].as_u64().unwrap() as usize;
+    let fwd = match Forward::load(&dir, n) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("fail-closed: {e}");
+            std::process::exit(1);
+        }
+    };
+    let exp_tape: Vec<String> = man["expected"]["tape"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+
+    // P3 bench: timing only after the correctness gate PASSes; P3_BENCH_REPS is adjustable (default 20)
+    let bench = std::env::var("P3_BENCH").is_ok();
+    let bench_reps: usize = std::env::var("P3_BENCH_REPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(20);
+
+    let mut tape: Vec<String> = Vec::new();
     let t0 = std::time::Instant::now();
-    pass(Some(&mut tape));
+    fwd.run(Some(&mut tape));
     let secs = t0.elapsed().as_secs_f64();
-    let lg = logits_b.download();
+    let lg = fwd.logits_b.download();
     let exp_logits = read(&dir.join("expected/logits.bin"));
 
     // block-bound guard and async errors
-    let err = u32::from_le_bytes(err_b.download().try_into().unwrap());
+    let err = u32::from_le_bytes(fwd.err_b.download().try_into().unwrap());
     ck(unsafe { cuCtxSynchronize() }, "cuCtxSynchronize");
     assert_eq!(err, 0, "fail-closed: gemm block-bound guard tripped (int32 chunk out of bounds)");
 
@@ -769,31 +1053,33 @@ pub fn run_prototype() {
         }
     );
     let ok = tape_ok && lg == exp_logits;
-    println!("P2 0.6B end-to-end (CUDA/{dev_name}): {}", if ok { "PASS (bit-exact)" } else { "FAIL" });
+    println!("P2 0.6B end-to-end (CUDA/{}): {}", fwd.dev_name, if ok { "PASS (bit-exact)" } else { "FAIL" });
     if !ok {
         std::process::exit(1);
     }
 
     // ---- P3 bench (reached only after the correctness gate PASSes; pure compute with zero downloads, warmup pass then timing)
     if bench {
-        pass(None);
+        fwd.run(None);
         ck(unsafe { cuCtxSynchronize() }, "bench warmup sync");
-        gpu.prof_discard(); // correctness-run/warmup events outside the timing window stay out of the profile
+        fwd.gpu.prof_discard(); // correctness-run/warmup events outside the timing window stay out of the profile
         let tb = std::time::Instant::now();
         for _ in 0..bench_reps {
-            pass(None);
+            fwd.run(None);
         }
         ck(unsafe { cuCtxSynchronize() }, "bench final sync");
         let dt = tb.elapsed().as_secs_f64();
-        let err2 = u32::from_le_bytes(err_b.download().try_into().unwrap());
+        let err2 = u32::from_le_bytes(fwd.err_b.download().try_into().unwrap());
         assert_eq!(err2, 0, "fail-closed: block-bound guard tripped during the bench run");
         println!(
-            "P3 bench ({dev_name}): {bench_reps} passes x {n} tok prefill | {:.1} ms/pass | {:.0} tok/s",
+            "P3 bench ({}): {bench_reps} passes x {} tok prefill | {:.1} ms/pass | {:.0} tok/s",
+            fwd.dev_name,
+            fwd.n,
             dt * 1000.0 / bench_reps as f64,
-            (n as f64) * (bench_reps as f64) / dt
+            (fwd.n as f64) * (bench_reps as f64) / dt
         );
-        if profiling {
-            let rows = gpu.prof_report();
+        if fwd.gpu.profiling {
+            let rows = fwd.gpu.prof_report();
             let ksum: f64 = rows.iter().map(|r| r.1).sum();
             let wall = dt * 1000.0;
             println!("P3 profile (device event clock, {bench_reps} passes):");
