@@ -337,6 +337,10 @@ pub struct Forward {
     dev_name: String,
     // dimensions
     n: usize,
+    /// Active sequence length for the NEXT run() (mining autoregression:
+    /// set_ids grows it from prefill up to n). Defaults to n, so the pack's
+    /// canonical path is bit-identical to pre-B1b-2 behavior.
+    cur_n: usize,
     h_dim: usize,
     layers: usize,
     nh: usize,
@@ -682,6 +686,7 @@ impl Forward {
             err_b,
             logits_b,
             trace,
+            cur_n: n,
         })
     }
 
@@ -740,7 +745,7 @@ impl Forward {
     /// still prints, exactly as the former closure did).
     pub fn run(&self, mut tape: Option<&mut Vec<String>>) {
         let rec = tape.is_some();
-        let n = self.n;
+        let n = self.cur_n;
         // Buf is a plain handle: local copies, so the x/x2 swap works under &self
         let mut x_b = self.x_b;
         let mut x2_b = self.x2_b;
@@ -962,6 +967,59 @@ impl Forward {
             .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
             .collect()
     }
+
+    /// Mining-side input (B1b-2): replace the id vector and the active
+    /// sequence length for the NEXT run(). Buffers stay sized for the loaded
+    /// n_tokens; `seq.len()` must be 1..=n_tokens (autoregressive growth
+    /// 384..=n never exceeds the allocation). Fail-closed on any length
+    /// violation — never a silent truncation.
+    pub fn set_ids(&mut self, seq: &[i64]) -> Result<(), String> {
+        if seq.is_empty() || seq.len() > self.n {
+            return Err(format!(
+                "set_ids: {} ids out of range 1..={} (loaded n_tokens)",
+                seq.len(),
+                self.n
+            ));
+        }
+        let ids_i32: Vec<u8> = seq.iter().flat_map(|v| (*v as i32).to_le_bytes()).collect();
+        self.idsb.upload(&ids_i32);
+        self.cur_n = seq.len();
+        Ok(())
+    }
+}
+
+/// B1b-2 verification: set_ids must be a bit-exact round-trip. Loads the pack
+/// through the canonical path, re-feeds the SAME ids through set_ids, and
+/// reconciles the logits byte-for-byte against the pack's expected logits.
+/// Any divergence means the mining input path broke the frozen forward.
+pub fn check_set_ids(pack_dir: &Path) -> Result<(), String> {
+    let man: serde_json::Value = serde_json::from_str(
+        &String::from_utf8(try_read(&pack_dir.join("manifest.json"))?)
+            .map_err(|e| format!("manifest.json: {e}"))?,
+    )
+    .map_err(|e| format!("manifest.json: {e}"))?;
+    let n = jusize(&man, "n_tokens")?;
+    let mut fwd = Forward::load(pack_dir, n)?;
+    let ids_bytes = try_read(&pack_dir.join("ids.i64.bin"))?;
+    let ids: Vec<i64> = ids_bytes
+        .chunks_exact(8)
+        .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    fwd.set_ids(&ids)?;
+    let lg = fwd.logits();
+    let exp_bytes = try_read(&pack_dir.join("expected/logits.bin"))?;
+    let exp: Vec<i64> = exp_bytes
+        .chunks_exact(8)
+        .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    if lg != exp {
+        return Err(format!(
+            "set_ids round-trip diverged: {} i64 logits vs {} expected",
+            lg.len(),
+            exp.len()
+        ));
+    }
+    Ok(())
 }
 
 /// Full 0.6B prefill prototype against the P0 vector set (the C6 P2 pass line).
@@ -1107,6 +1165,35 @@ fn round_clamp_i32_host(v: f64) -> i32 {
     v as i32
 }
 
+/// Pinned failure marker carried by every KAT *verdict* rejection, so a
+/// caller's startup gate can distinguish "the KAT ran and refused" from "the
+/// process never reached the KAT" (a driver-level failure must not look like
+/// a KAT verdict — device-enumeration failures abort before any verdict).
+pub const KAT_FAIL_MARKER: &str = "backend KAT failed";
+
+/// One KAT comparison: device output bytes vs the host reference. Extracted
+/// from [`kat_gemm`] so the rejection branch itself is unit-testable without
+/// a device — this is the branch a corrupt-input injection exercises, and it
+/// always carries [`KAT_FAIL_MARKER`].
+fn kat_check_arm(what: &str, got: &[u8], expect: &[i32]) -> Result<(), String> {
+    let want: Vec<u8> = expect.iter().flat_map(|v| v.to_le_bytes()).collect();
+    if got.len() != want.len() {
+        return Err(format!(
+            "{KAT_FAIL_MARKER}: {what} returned {} bytes, want {}",
+            got.len(),
+            want.len()
+        ));
+    }
+    for (i, (g, w)) in got.iter().zip(want.iter()).enumerate() {
+        if g != w {
+            return Err(format!(
+                "{KAT_FAIL_MARKER}: {what} output diverges from the host reference at byte {i}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// CUD-4 startup self-test: one fixed int8 GEMM unit on the device, compared
 /// bit-exactly against a host reference computed from the same input bytes.
 ///
@@ -1200,7 +1287,9 @@ pub fn kat_gemm() -> Result<String, String> {
         || buf_w8.download() != w8b
         || buf_s.download() != s_b
     {
-        return Err("upload verification failed (device buffer != host bytes)".into());
+        return Err(format!(
+            "{KAT_FAIL_MARKER}: upload verification failed (device buffer != host bytes)"
+        ));
     }
 
     let run = |kname: &'static str, wbuf: &Buf| -> Result<Vec<u8>, String> {
@@ -1239,24 +1328,33 @@ pub fn kat_gemm() -> Result<String, String> {
     let out32_b = run("gemm", &buf_w32)?;
     let out8_b = run("gemm_i8", &buf_w8)?;
     if out32_b != out8_b {
-        return Err("k_gemm and k_gemm_i8 disagree — int8 residency is not bit-exact".into());
+        return Err(format!(
+            "{KAT_FAIL_MARKER}: k_gemm and k_gemm_i8 disagree — int8 residency is not bit-exact"
+        ));
     }
-
-    let got: Vec<i32> = out8_b
-        .chunks_exact(4)
-        .map(|c| i32::from_le_bytes(c.try_into().unwrap()))
-        .collect();
-    let mut diffs = 0usize;
-    for i in 0..T * ROWS {
-        if got[i] != expect[i] {
-            if diffs < 4 {
-                eprintln!("kat mismatch at {i}: got {} want {}", got[i], expect[i]);
-            }
-            diffs += 1;
-        }
-    }
-    if diffs != 0 {
-        return Err(format!("{diffs}/{} outputs differ from the host reference", T * ROWS));
-    }
+    kat_check_arm("k_gemm_i8", &out8_b, &expect)?;
     Ok(sha16(&out8_b))
+}
+
+#[cfg(test)]
+mod kat_gate_tests {
+    use super::{kat_check_arm, KAT_FAIL_MARKER};
+
+    /// The corrupt-injection gate (B1b-2a): the KAT's rejection branch must
+    /// fire on a corrupted expectation — proving "ran, compared, mismatched,
+    /// refused" and not merely "the process died for some unrelated reason".
+    /// Host-only and deterministic: no device required on any machine.
+    #[test]
+    fn kat_rejects_corrupted_expectation() {
+        let expect: Vec<i32> = (0..32).collect();
+        let got: Vec<u8> = expect.iter().flat_map(|v| v.to_le_bytes()).collect();
+        assert!(kat_check_arm("honest", &got, &expect).is_ok());
+        let mut bad = got.clone();
+        bad[17] ^= 0x80; // one byte, one flip
+        let err = kat_check_arm("corrupted", &bad, &expect)
+            .expect_err("corrupted expectation must be refused");
+        assert!(err.contains(KAT_FAIL_MARKER), "rejection must carry the pinned marker: {err}");
+        // a wrong-length output is a refusal too, never an index panic
+        assert!(kat_check_arm("short", &got[..16], &expect).is_err());
+    }
 }
