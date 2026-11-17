@@ -341,6 +341,12 @@ const KERNEL_NAMES: [&str; 13] = [
     "silumul", "embed", "embed_i8", "addres",
 ];
 
+// Cubins embedded at compile time (build.rs emits this bridge into OUT_DIR) —
+// a byte-copied fleet exe carries its own cubins and never reads build-machine
+// paths at runtime.
+include!(concat!(env!("OUT_DIR"), "/cubins.rs"));
+
+
 /// Initialise CUDA, retain the primary context and load the cubin for this CC.
 pub fn open_device() -> Result<Device, String> {
     try_ck(unsafe { cuInit(0) }, "cuInit")?;
@@ -371,13 +377,12 @@ pub fn open_device() -> Result<Device, String> {
         unsafe { cuDeviceGetAttribute(&mut minor, 76, dev) },
         "CC minor",
     );
-    let cubin_path = match (major, minor) {
-        (8, 6) => env!("P2_CUBIN_SM86"),
-        (8, 9) => env!("P2_CUBIN_SM89"),
-        (10, 0) | (12, 0) | (12, 1) => env!("P2_CUBIN_SM120"),
+    let cubin: &[u8] = match (major, minor) {
+        (8, 6) => CUBIN_SM86,
+        (8, 9) => CUBIN_SM89,
+        (10, 0) | (12, 0) | (12, 1) => CUBIN_SM120,
         _ => panic!("fail-closed: no matching cubin (CC {major}.{minor}) — outside sm_86/sm_89/sm_120 a rebuild is required"),
     };
-    let cubin = std::fs::read(cubin_path).expect("failed to read cubin");
     let mut module: *mut c_void = std::ptr::null_mut();
     ck(
         unsafe { cuModuleLoadData(&mut module, cubin.as_ptr() as *const c_void) },
