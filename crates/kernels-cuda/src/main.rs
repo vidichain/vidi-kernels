@@ -285,9 +285,10 @@ fn main() {
         ck(unsafe { cuDeviceGetAttribute(&mut minor, 76, dev) }, "CC minor");
         println!("compute capability: {major}.{minor}");
         match (major, minor) {
+            (8, 6) => env!("P2_CUBIN_SM86"),
             (8, 9) => env!("P2_CUBIN_SM89"),
             (10, 0) | (12, 0) | (12, 1) => env!("P2_CUBIN_SM120"),
-            _ => panic!("fail-closed: no matching cubin (CC {major}.{minor}) — outside sm_89/sm_120 a rebuild is required"),
+            _ => panic!("fail-closed: no matching cubin (CC {major}.{minor}) — outside sm_86/sm_89/sm_120 a rebuild is required"),
         }
     };
     let cubin = std::fs::read(cubin_path).expect("failed to read cubin");

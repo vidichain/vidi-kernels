@@ -4,7 +4,7 @@
 //!   - nvcc ≥ 12.8 (needed for sm_120; this machine has 13.4)
 //!   - vcvars64.bat (nvcc requires cl.exe on PATH even for -cubin)
 //!   - cuda.lib (driver API import library) → links against nvcuda.dll
-//! Output: OUT_DIR/kernels.cubin (dual SASS: sm_89 + sm_120)
+//! Output: OUT_DIR/kernels.cubin (per-arch SASS: sm_86 + sm_89 + sm_120, selected at runtime by device CC)
 
 // Copyright 2026 The VIDI Project Authors
 // SPDX-License-Identifier: Apache-2.0
@@ -133,11 +133,13 @@ fn main() {
     };
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let out86 = out_dir.join("kernels_sm86.cubin");
     let out89 = out_dir.join("kernels_sm89.cubin");
     let out120 = out_dir.join("kernels_sm120.cubin");
 
     // -cubin does not support multiple gencodes → emit one per architecture, select at runtime by device CC
-    for (arch, out) in [("89", &out89), ("120", &out120)] {
+    // sm_86 is required by win-221 (RTX 3060), the third node of the fleet.
+    for (arch, out) in [("86", &out86), ("89", &out89), ("120", &out120)] {
         let gencode = format!("arch=compute_{arch},code=sm_{arch}");
         let res = spawn_nvcc(&nvcc, &vcvars, &gencode, &out, &src);
         if !res.status.success() {
@@ -159,6 +161,7 @@ fn main() {
         }
         println!("cargo:rustc-link-lib=dylib=cuda");
     }
+    println!("cargo:rustc-env=P2_CUBIN_SM86={}", out86.display());
     println!("cargo:rustc-env=P2_CUBIN_SM89={}", out89.display());
     println!("cargo:rustc-env=P2_CUBIN_SM120={}", out120.display());
 }
