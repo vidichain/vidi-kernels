@@ -346,7 +346,6 @@ const KERNEL_NAMES: [&str; 13] = [
 // paths at runtime.
 include!(concat!(env!("OUT_DIR"), "/cubins.rs"));
 
-
 /// Initialise CUDA, retain the primary context and load the cubin for this CC.
 pub fn open_device() -> Result<Device, String> {
     try_ck(unsafe { cuInit(0) }, "cuInit")?;
