@@ -1,3 +1,8 @@
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 //! [decode_8b — p0-8b real 8B weights (Qwen3-8B-Base genesis model, 36L/4096/NH32/KVH8/REP4); D8_M1=primary mode M=1 / D8_TIMED=timed pass skips per-layer readback; decode_14b.rs v2 is an exact clone with zero semantic changes, 2026-11-15 D12 §6 #5]
 //! kernels-wgsl — W2 C6 P1: WGSL/wgpu prototype (Vulkan) — 0.6B prefill end-to-end
 //! =========================================================================

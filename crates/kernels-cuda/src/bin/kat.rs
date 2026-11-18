@@ -1,3 +1,8 @@
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 //! `kat` — the CUD-4 startup self-test as a standalone binary.
 //!
 //! Loads the cubin for this device's compute capability, runs one fixed int8

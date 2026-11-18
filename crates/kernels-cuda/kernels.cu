@@ -1,3 +1,8 @@
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 -- see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 // kernels.cu -- W2 C6 P2: CUDA prototype (CUDA C++, no host code)
 // =========================================================================
 // Semantic anchor: "W2 Kernel Semantics Spec v0.1.2" Sec.3-8; bitwise-exact

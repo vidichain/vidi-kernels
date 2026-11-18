@@ -1,3 +1,8 @@
+// Copyright 2026 The VIDI Project Authors
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 — see the LICENSE file
+// shipped alongside this crate. You may not use this file except in
+// compliance with the License.
 //! [mine_14b — U4 mining-shape 100-nonce GPU measured harness; readout thresholds pre-registered (in internal ops archive)]
 //! Cloned from decode_14b v2 (5619f56313b657d1); WGSL shader constants preserved byte-for-byte, decode_14b.rs itself untouched.
 //! Changed surface = harness orchestration layer: MAX_N=388 buffers / n_run parameterized per forward / tape only for anchor unit F step 0 /
