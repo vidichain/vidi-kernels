@@ -21,14 +21,14 @@ fixtures required for the main path.
    and `expected/logits` sha16 pin the *outputs*. Consumers (the Rust
    conformance suite and the `recon_*` bins) verify against these.
 3. **Published numbers**: `report.json` exports the W1/W2 measured results;
-   `SHA256SUMS` pins this bundle itself.
+   `SHA256SUMS` pins every code file and `report.json`.
 
 `manifest.oracle_sha16 = a413eb14ae7e6a51` is provenance metadata: it pins the
 frozen original of this oracle in the internal engineering archive. The public
 copy in this directory is the same semantics, exported; its own integrity is
 covered by `SHA256SUMS`.
 
-## Reproduce in three steps
+## Reproduce in four steps
 
 Dependencies: Python 3.10+, `numpy`; for 8B/14B generation also `torch` +
 `safetensors` and the HuggingFace model weights (public: `Qwen/Qwen3-8B-Base`,
@@ -42,7 +42,7 @@ python tools/repro/gen_tables.py --check
 # 2. Mining-form reproduction (no model download needed, ~4s, CPU):
 #    the 100-nonce loop below is bit-exact against the archived
 #    2026-11-09 run (first10 digests match `report.json`
-#    -> addendum_u4 ... and the archive runs/mining_sim.json).
+#    -> addendum_mining_sim_2026_11_09).
 python - <<'EOF'
 import sys, os
 sys.path.insert(0, os.path.join("tools", "repro", "kernels"))
@@ -68,7 +68,7 @@ python -I tools/repro/gen_vectors_14b.py         # 14B untied pack (~42GB)
 
 # 4. Conformance: reconcile the generated vectors bit-by-bit against the Rust
 #    implementations (CLI arg > VIDI_VECTOR_ROOT > <repo>/vectors):
-cargo run -p vidi-kernels-ref --test conformance -- --ignored   # CPU reference vs vectors
+cargo test -p vidi-kernels-ref --test conformance -- --ignored   # CPU reference vs vectors
 cargo run -p kernels-wgsl --bin recon_s2w_8b                    # WGSL vs vectors (GPU)
 ```
 

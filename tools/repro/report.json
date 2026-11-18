@@ -115,6 +115,26 @@
     },
     "still_untested_then": "14B end-to-end GPU decode throughput (0.6B numbers must not be extrapolated to 14B)"
   },
+  "addendum_mining_sim_2026_11_09": {
+    "note": "archived 2026-11-09 mining-form run at the simulated scale (2L x 128H, CPU, not the real 8B); values embedded here so the README step-2 loop is externally checkable without any private archive",
+    "nonces": 100,
+    "target_bits": 8,
+    "unique": 100,
+    "wins": 2,
+    "expected": 0.390625,
+    "first10": [
+      "70ea5aa3e24501707342942f065885d4f66b71957cb2359160dfe5881ab8d459",
+      "2c6951fb012be191d1ec752b4ffa349e7db97c807601ac9eee23a532951473f6",
+      "c26a3945a3267e38a12bd15cd6e066045daeff2888643511c446d9ea938a24a5",
+      "91a1c02c519874ad881315f31fc9a7b8848ad435e289c6241b3785b6be8910dc",
+      "cd2935e1787f84bdbda931f7c290cd02f92c0b497765e013c394079818ca4473",
+      "c164af85a33b8475db73cabcfc8b0a872505b6f8ddb7361b5fd87ea9dbc0dd73",
+      "5513847e54ea74de7e292cf26198f1da46443b83c5c34f0ec8a1ff0e056e63d7",
+      "65749eeeabaa3171feb4c473548a42b8ee8c1a6df90cb0d40e915c02589a9184",
+      "42addc32a33c8adf897083dfd970c82101f5aa0da3d576d8fd47cd07ba6b638b",
+      "b19bc746580ca6f3ec6fcb70a33ccaec03107c43c31081cc9d67e7f4f9568d39"
+    ]
+  },
   "addendum_three_implementation_reconciliation_2026_11_11": {
     "P0_rust_reference": "vidi-kernels crates/vidi-kernels-ref -- vs oracle 0.6B vectors: pack 197 tensors + gains byte-identical / tape 28/28 layers bitwise / logits byte-identical",
     "P1_wgsl": "wgpu 0.20 / naga 0.20 / Vulkan / 4090 -- tape 28/28 bitwise + int64 logits byte-level (1s vs CPU reference 76.5s)",

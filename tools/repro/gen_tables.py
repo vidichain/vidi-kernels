@@ -1,3 +1,5 @@
+# Copyright 2026 The VIDI Project Authors
+# SPDX-License-Identifier: Apache-2.0
 """gen_tables.py -- bakes every transcendental constant into literal integers.
 
 Why this step exists:
@@ -24,7 +26,9 @@ import sys
 Q = 30                      # fixed-point fractional bits
 CORDIC_ITERS = 32           # atan(2^-k), k = 0..31
 
-HEADER = '''"""
+HEADER = '''# Copyright 2026 The VIDI Project Authors
+# SPDX-License-Identifier: Apache-2.0
+"""
 fx_tables.py -- auto-generated, do not edit by hand.
 Generator: tools/repro/gen_tables.py
 Table fingerprint: {fingerprint}

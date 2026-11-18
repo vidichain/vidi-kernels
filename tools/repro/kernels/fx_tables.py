@@ -1,3 +1,5 @@
+# Copyright 2026 The VIDI Project Authors
+# SPDX-License-Identifier: Apache-2.0
 """
 fx_tables.py -- auto-generated, do not edit by hand.
 Generator: tools/repro/gen_tables.py

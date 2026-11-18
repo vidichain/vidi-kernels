@@ -1,3 +1,5 @@
+# Copyright 2026 The VIDI Project Authors
+# SPDX-License-Identifier: Apache-2.0
 """W2 kernel semantic oracle v0.1 (2026-11-11)
 =====================================================================
 The executable semantics of the "W2 Kernel Semantic Specification v0.1" --

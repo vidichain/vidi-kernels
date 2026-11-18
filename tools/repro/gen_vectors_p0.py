@@ -1,3 +1,5 @@
+# Copyright 2026 The VIDI Project Authors
+# SPDX-License-Identifier: Apache-2.0
 """gen_vectors_p0.py -- P0 conformance vector generator (2026-11-11)
 =====================================================================
 Sources: the oracle (a413eb14ae7e6a51, frozen) + `_v11_data.npz` (a raw-weights

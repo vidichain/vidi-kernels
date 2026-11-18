@@ -1,3 +1,5 @@
+# Copyright 2026 The VIDI Project Authors
+# SPDX-License-Identifier: Apache-2.0
 """
 NORMA mini transformer -- pure-integer forward, used to adjudicate
 H1/H3/H4/H5/H10.

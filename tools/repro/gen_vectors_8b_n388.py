@@ -1,3 +1,5 @@
+# Copyright 2026 The VIDI Project Authors
+# SPDX-License-Identifier: Apache-2.0
 """gen_vectors_8b_n388.py -- 8B n=388 variant generator (2026-11-17; a variant
 of gen_vectors_8b.py, original file untouched)
 =====================================================================

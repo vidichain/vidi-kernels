@@ -1,3 +1,5 @@
+# Copyright 2026 The VIDI Project Authors
+# SPDX-License-Identifier: Apache-2.0
 """gen_vectors_8b.py -- 8B conformance vector generator (2026-11-15; an exact
 clone of gen_vectors_14b.py, differing only in model/output/date)
 =====================================================================
