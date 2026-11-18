@@ -13,7 +13,7 @@
 
 # Rust build
 target/
-target-221/
+target-*/
 
 # Regenerated vector packs: wipe contents, keep only the anchored small files
 vectors/p0-06b/*
