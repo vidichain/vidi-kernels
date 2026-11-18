@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 // nvcc spawning is split by compile-time gating (both branches of the cfg!() runtime bool must type-check;
-// raw_arg does not exist on Linux → E0599; caught in the first Linux build on 3090-lab, 2026-11-11):
+// raw_arg does not exist on Linux → E0599; caught in the first Linux build, 2026-11-11):
 // Windows: cmd /C wraps vcvars64 to inject cl.exe; raw_arg passes arguments verbatim without quote escaping
 // (args() would turn the inner quotes into \" and make cmd report "not recognized" — the root cause of the earlier silent failure).
 #[cfg(windows)]
