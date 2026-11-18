@@ -1,7 +1,7 @@
 # pow2 KAT v1  numpy=2.4.6 py=3.11.15
 # n=110
 # anchor=fixtures.json u0..u99 prompt_sha16 100/100
-# fixtures_sha16=b20055ac23f4d291
+# fixtures_sha16=9c7e9167f67df486
 # vocab=151936
 # seq=384
 # generator=verify_pow2_gen_trace.py
