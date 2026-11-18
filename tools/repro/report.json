@@ -1,0 +1,195 @@
+{
+  "title": "W1/W2 spike: int8 bit-reproducibility and the mining form -- machine-readable export",
+  "source": "Compiled from the W1 spike report (2026-11-09) and its addenda (2026-11-12..16) in the private engineering archive; this file is the public, red-line-6 evidence artifact for every number cited.",
+  "compiled": "2026-11-18",
+  "fingerprint_anchors": {
+    "fx_tables": "c4ca085b62e6de28",
+    "oracle_w2kernel_v01_frozen": "a413eb14ae7e6a51",
+    "frozen_reference_engine_verify_v24_14b_h6": "212eae33126d1d53",
+    "mining_semantic_anchor_mining_py_mine_once": "2211721571a09a02"
+  },
+  "environment": {
+    "machine": "single Windows 11 workstation",
+    "gpu": "RTX 4090 24G",
+    "driver": "616.92",
+    "cuda": "12.4",
+    "torch": "2.6.0+cu124",
+    "python": "3.12.8",
+    "numpy": "2.4.6",
+    "honesty_note": "This report only claims what was measured on this machine; everything a single card cannot adjudicate is explicitly UNTESTED."
+  },
+  "headline": [
+    {"verdict": "int8 consensus path is feasible (mechanism level)", "basis": "int32 accumulation is exact and order-independent, measured on CPU+GPU; integerized nonlinear operators are bit-reproducible"},
+    {"verdict": "floating-point paths cannot serve consensus (negative evidence)", "basis": "on the same card and library, TF32 toggle / shape perturbation / bmm-vs-mm each flip >95% of elements"},
+    {"verdict": "14B int8 memory (H7): pass (estimate)", "basis": "weights 13.03 GiB + KV@4K int8 ~= 13.34 GiB; 10.7 GiB headroom on a 24G card"},
+    {"verdict": "decode throughput (H8): marginal pass with 5x headroom", "basis": "cuBLAS int8 path 12.8 tok/s (>=10 required) at only 167 GiB/s bandwidth -> dedicated-kernel ceiling ~5x"},
+    {"verdict": "draws replay (H5): pass", "basis": "same draws -> same token; an independent replayer needs only the draws"},
+    {"verdict": "mining form (H10): pass", "basis": "100 nonces all-unique digests, bit-flip sensitive, target hit rate matches the binomial expectation"},
+    {"verdict": "cross-GPU (H2 proper): UNTESTED at W1 close", "basis": "single card only; four single-card invariances recorded as lower-bound evidence (closed 2026-11-11, see addendum)"},
+    {"verdict": "quality (H6): UNTESTED at W1 close", "basis": "needs real Qwen3 weights; the spike used random weights (closed 2026-11-11, see addendum)"}
+  ],
+  "mechanism_mini_transformer": {
+    "shape": "4 layers x 256 hidden, operator set identical to Qwen3 (RMSNorm->QKV GEMM->RoPE->SDPA->O->residual->gate/up->SiLU->down->lm_head), all-integer forward",
+    "results": {
+      "H0_input_sensitivity": "PASS -- flipping 1 prompt token always changes the digest; doubling the scale is detectable; restoring is identical",
+      "H0_weight_bit_absorption": "5/100 -- flipping a single weight bit is visible in the output digest 95% of the time; 5% diluted by quantization/averaging",
+      "H1_repeat_same_card": "PASS -- 20 runs x per-layer digests 100% bit-identical, including across separate Python processes",
+      "H3_across_kernels": "PASS -- naive ref vs 3D-tiled implementations: identical per-layer digests",
+      "H4a_batch_invariance": "PASS -- every sequence of B=4 is bit-identical per layer to B=1",
+      "H4b_chunk_invariance": "PASS -- streaming softmax (attn_block=16) bit-identical to whole-row softmax",
+      "H5_draws_replay": "PASS -- same draws -> same token; different draws -> different token; greedy is draws-independent",
+      "H10_mining_form": "PASS -- 100 nonces: digests all unique; flipping 1 bit of prev_hash changes the digest; 8-bit target hit 2/100 (expected 0.39, plausible)",
+      "mining_speed": "37 ms/nonce at 2L x 128H simulated scale -- NOT the real 14B; demonstrates the form runs"
+    },
+    "primitive_accuracy_selftest_all_pass": {
+      "integer_cordic_sincos_max_error": "5.0e-9",
+      "integer_exp2_sqrt_chain_max_rel_error": "1.3e-9",
+      "sigmoid_silu_act_q12_max_error": "1.9e-4",
+      "softmax_error": "< 1 LSB (2.44e-4)",
+      "chacha20_draws": "matches the official RFC 8439 vectors"
+    }
+  },
+  "claim_gemm_order_independence": {
+    "statement": "int8 x int8 -> int32 involves no rounding, so summation order cannot affect the result mathematically",
+    "measured": [
+      "K=5120 split into 1/8/512/997 chunks, forward/reverse/full-K permutation, 3D tiled -- all bit-identical",
+      "GPU torch._int_mm: K accumulated in 8 segments == computed at once (G3)",
+      "int32 worst-case accumulation (K=17408): 4.2e8 / 2.1e9, 5x margin; overflow protection exercised"
+    ],
+    "conclusion": "as long as GEMM keeps int8 inputs and int32 accumulation, cross-GPU divergence cannot originate in the matmul itself; all H2 risk concentrates in the nonlinear operators"
+  },
+  "claim_float_paths_diverge": {
+    "setup": "same 4090, same cuBLAS, three ways to flip results without touching hardware or drivers",
+    "table": [
+      {"experiment": "G5: TF32 on vs off", "elements_changed": "8,912,133 / 8,912,896 (99.99%)"},
+      {"experiment": "G6: 512 rows vs padded to 520 then sliced", "elements_changed": "96%"},
+      {"experiment": "G7: bmm vs row-by-row mm", "elements_changed": "98%"},
+      {"experiment": "CPU float32 chunked reduction vs BLAS", "elements_changed": "957/1024"},
+      {"experiment": "CPU float32 forward vs reverse summation", "elements_changed": "1.0008284e9 vs 1.0008286e9 (numerically different)"}
+    ],
+    "conclusion": "any floating-point operator entering the consensus path must be hand-built and integerized; framework-default float paths diverge from the first moment (allow_tf32 is on by default)"
+  },
+  "claim_qwen3_14b_shape": {
+    "shape": "public Qwen3-14B shape: 5120/17408, 40 heads, 8 KV heads, head_dim 128, vocab 151936, 40 layers",
+    "int8_weights_gib": 13.03,
+    "kv_cache_4k_int8_mib": 320,
+    "resident_estimate_h7_gib": 13.34,
+    "headroom_on_24g_gib": 10.7,
+    "decode_ms_per_token": 78.2,
+    "decode_tok_s": 12.8,
+    "effective_weight_bandwidth_gib_s": 167,
+    "prefill_m512": {"ms_per_layer": 8.19, "whole_model_ms": 327, "tok_s": 1564, "tops": 41},
+    "prefill_m2048": {"ms_per_layer": 33.67, "whole_model_ms": 1347, "tok_s": 1521, "tops": 40},
+    "interpretation": "decode is bandwidth-bound; cuBLAS int8 at M=32 padding (_int_mm requires M>16) reaches only 17% of peak; a dedicated skinny-GEMM kernel ceiling is ~60+ tok/s"
+  },
+  "gpu_single_card_invariants_h2_lower_bound": [
+    "G1: torch._int_mm 20 repeats bit-identical",
+    "G2: whole-block then slice == per-row compute",
+    "G3: K chunked == computed at once",
+    "G4: bit-identical across CUDA streams"
+  ],
+  "w2_design_pins": [
+    "consensus GEMM path pinned to int8 inputs + int32 accumulation; no floating-point operator may enter the consensus path",
+    "all nonlinear operators integerized; sole constant source = fx_tables (baked at build time, sha256 fingerprint c4ca085b62e6de28, verified at runtime by verify_tables(), fail-closed)",
+    "decode needs (and rewards) a hand-built skinny kernel: remove the _int_mm M>16 padding constraint, target >=50% of peak bandwidth (>=500 GiB/s -> >=35 tok/s)",
+    "KV cache in int8: saves 320 MiB @4K, critical for running 8B on 16G cards",
+    "model package integrity = SHA256SUMS + signed distribution; consensus recompute catches 95% of single-weight bit flips but does not replace package verification (H0c)",
+    "production replaces sha256 with Poseidon2-Goldilocks; the spike's verdict logic is unchanged"
+  ],
+  "untested_at_w1_close_and_closure": {
+    "snapshot_2026_11_09": [
+      {"item": "H2 cross-GPU / driver / CUDA version", "missing": "a second card (3090 or 5090)"},
+      {"item": "H6 quality (PPL/top-1)", "missing": "real Qwen3 weights + 1M-token slice"},
+      {"item": "H8 attention/sampling overhead", "missing": "end-to-end decode (GEMM-only here)"},
+      {"item": "H9 two clean machines package reproduction", "missing": "a second machine"},
+      {"item": "integer nonlinear kernels on GPU", "missing": "W2 implementation"},
+      {"item": "100 nonces on the real 14B", "missing": "30GB weight download + W2 inference stack"}
+    ],
+    "closure_status_2026_11_13": {
+      "H2": "closed 2026-11-11 (cross-machine PASS: two physical machines, tape byte-identical across torch/numpy/OS versions)",
+      "H6": "closed 2026-11-11 (14B 96-chunk: ppl 9.672 vs bf16 9.699, delta -0.28%; top1 96.18% past the gate; amendment signed)",
+      "H8": "partially closed (W2 ten-kernel pipeline built, 0.6B end-to-end 82ms; 14B end-to-end decode still UNTESTED at that date)",
+      "H9": "closed (V14 flipped to pass with the H2 cross-machine run)",
+      "gpu_integer_nonlinear_kernels": "closed (P1 ten compute kernels bit-exact)",
+      "real_14b_100_nonce": "partially closed (CPU route-1 measured 1164s/unit; GPU side UNTESTED)"
+    },
+    "still_untested_then": "14B end-to-end GPU decode throughput (0.6B numbers must not be extrapolated to 14B)"
+  },
+  "addendum_three_implementation_reconciliation_2026_11_11": {
+    "P0_rust_reference": "vidi-kernels crates/vidi-kernels-ref -- vs oracle 0.6B vectors: pack 197 tensors + gains byte-identical / tape 28/28 layers bitwise / logits byte-identical",
+    "P1_wgsl": "wgpu 0.20 / naga 0.20 / Vulkan / 4090 -- tape 28/28 bitwise + int64 logits byte-level (1s vs CPU reference 76.5s)",
+    "P2_cuda": "nvcc 13.4, sm_89+sm_120 dual cubins, pure-Rust host (driver-API FFI) -- tape 28/28 bitwise + logits byte-level (1.07s); all 16 L0 stage anchors identical to P1",
+    "naga_six_traps": ["f64 addition loses precision", "f64->f32 builtin conversion truncates", "Vulkan FDiv tolerance ~2.5ulp", "i64 % has wrong negative semantics", "u64 div/mul untrustworthy", "shift amounts >= width wrap"],
+    "cuda_note": "with --fmad=false (IEEE 754) none of the six traps need bit-domain emulation on CUDA -- the bit-domain layer is a WGSL-route-specific cost"
+  },
+  "addendum_cross_card_throughput_2026_11_11": {
+    "4090_ada_sm89_tok_s": 153,
+    "5070_blackwell_sm120_tok_s": 150,
+    "delta_percent": 1.7,
+    "binding_decision": "GPU binding final: WGSL, pure Rust wgpu; the CUDA prototype frozen as a cross-check validator (oracle / P0-Rust / CUDA three-way anchor)",
+    "recon_14b": "vectors/p0-14b (74.33GB) Rust independent requantization 59.07GB, tape 40/40 bitwise + int64 logits byte-level (untied lm_head.weight fail-closed path first end-to-end); route-1 tail replay CPU 1164s/unit, head-only 5.5%"
+  },
+  "addendum_gpu_optimization_rounds_2026_11_12": {
+    "measurement_note": "rounds 1-2 profiling slots were saturated by 512-dispatch fills (817 real dispatches); absolute values from those rounds are void, ratios remain valid; final numbers below are full-capture (2048 slots), 0.6B single pass, kernel-time sums",
+    "rounds": [
+      {"round": 1, "content": "gemm2: k-major 4xi8 packed u32 weights + contract-domain i32 MACs + i64 window flush + amax gate + rb-major grid", "result": "gemm 7.7x (ratio basis)"},
+      {"round": 2, "content": "norm2/softmax2/q16amax2 workgroup row+tree reductions; scores i32 window only -7% (disproves 'multiplies are the scores bottleneck'; the real bottleneck is q/k row-scattered reads)", "result": "norm 25x / softmax 14x / q16amax 19x (ratio basis)"},
+      {"round": 3, "content": "gemm2 v3 deep dive: m3 lm literal unroll (per-product counters +40% overhead eliminated) / m0 4-output / lane", "result": "pipeline v1 1947.3 -> 138.8 ms = 14.0x (gemm 1826.5 -> 96.1 = 19.0x; lm 3.10x / m0 2.17x)"},
+      {"round": 4, "content": "scores2 tiled 16x16 shared memory + 4-way ILP; gemm2i entry split (modes 1/2 register isolation)", "result": "scores2 27.4 -> 4.48 ms = 6.2x; m1 2.2x / m2 2.4x; full pipeline v1 1947.3 -> 82 ms = 23.7x (gemm total 1826 -> 63 = 29x)"}
+    ],
+    "lessons": [
+      "counter-intuitive regression caught mid-round-4: merging i64 4-out into gemm2 made lm +40% (15.63 -> 21.96ms) -- heavy branches raise whole-kernel register allocation and hurt lm occupancy; entry isolation fixed it (lm 14.44ms)",
+      "same-kernel mixing of heavy and light paths harms each other; register allocation must be isolated per entry",
+      "rollback discipline: P1_GEMM2=0 restores v1 wholesale; every round regression-PASSed; the v1 kernels stayed byte-frozen as the control baseline"
+    ],
+    "kernel_fingerprint_evolution": ["108b61cffaf59708 (r1)", "042916144d1f209e (r2)", "68b69130d2c73f44 (r3, 83297B)", "7b1744ffadb18e70 (r4 final, 91443B)"]
+  },
+  "addendum_14b_e2e_gpu_decode_2026_11_14": {
+    "bit_exact_gate": "PASS 3/3 -- WGSL production kernel stack x real 14B weights (p0-14b pack, wq=575c0517) 384-token full prefill: tape 40/40 layers bitwise + logits byte-level + top1[:4] [264,16,15,16] both sides",
+    "verdict_band": "<10 tok/s = not delivered",
+    "wall_clock_m1_s_per_token": [0.309, 0.294, 0.305],
+    "wall_clock_tok_s": [3.23, 3.40, 3.28],
+    "wall_clock_median_tok_s": 3.28,
+    "device_time_primary": "35/40 captured layers 189.55ms GEMM -> extrapolated 40 layers ~= 216.6ms ~= 4.6 tok/s (2048-timestamp pool hard cap, 40/35 extrapolation honestly labeled)",
+    "references": {"H8_cublas_baseline_tok_s": 12.8, "bandwidth_theory_tok_s": "60-67"},
+    "structure_attribution": "gemm2i_m2 (down_proj i64 path) 2.6ms/call ~= 6.2x roofline, 48% of captured GEMM; gemm2i_m1 2.9x; gemm2_m0 near roofline; dispatch gaps ~= 25% of wall clock",
+    "narrative": "14B service-layer claim downgraded to the '8B consensus model + 14B service layer' tier"
+  },
+  "addendum_8b_e2e_gpu_decode_2026_11_15": {
+    "bit_exact_gate": "PASS 3/3 on both machines -- WGSL production stack x real 8B weights (p0-8b pack, wq=c486cd1d62994d07), 384-token full prefill: tape 36/36 + logits byte-level; kernel dual-pin assertion passed (same kernel bytes as the 14B baseline, zero-change proof)",
+    "preregistered_band": ">=5 expected / 3-5 partially delivered / <3 not delivered; structural expectation ~=6.0 = 14B 3.28 x weight-byte ratio 0.545",
+    "4090_24g": {"m1_s_per_token": [0.183, 0.187], "tok_s": [5.46, 5.34], "median_tok_s": 5.46, "band": "expected", "prefill_tok_s": [322.5, 333.3, 331.9]},
+    "5070_12g": {"m1_s_per_token": [0.195, 0.196, 0.195], "tok_s": [5.14, 5.11, 5.12], "median_tok_s": 5.12, "band": "expected", "prefill_tok_s": [189.7, 177.6, 178.5]},
+    "key_points": [
+      "the 12G floor tier is within 6% of the 4090 -- M=1 is dispatch/overhead-dominated, not pure bandwidth",
+      "8B vs 14B on the same machine: +67% (3.28 -> 5.46)",
+      "12G production-tier numbers measured -- D4 difficulty-calibration mining-rate inputs use these two-machine figures"
+    ],
+    "p0_8b_manifest_cross_machine_fingerprint": "064a69b1817d911e",
+    "p0_8b_artifacts": {"gen_vectors_8b": "d9c5ddd788013f24", "weights_bin_32_76gb": "740f17e1d6f32b9b", "pack_total": "41.44GB"}
+  },
+  "addendum_u4_mining_100_nonce_8b_2026_11_15": {
+    "unit": "5 WGSL forwards (384+i full-recompute) + judge chain; semantic anchor mining.py::mine_once (2211721571a09a02); unit set 106 = F anchor + u0..u99 + f0..f4 flip sensitivity",
+    "verdict": "both machines all-green: harness gates G1/G2/G3 smoke+full double-pass; verifier G4 official fx.digest recompute 106/106; G5 structure (pow_digest all-unique, f_i != u_i, 8-bit hits 0/100 vs binomial 0.39 recorded honestly); G6 double-run bitwise (F+u0..u9 common=11)",
+    "unit_wall_clock_median_u0_u99": {"4090_s": 5.645, "5070_12g_s": 9.890},
+    "band": "8B preregistered: <5.6 exceeds / 5.6-10 expected / 10-17 partial / >17 not delivered -> both machines 'expected' (master 0.045s from the exceed line)",
+    "gpu_cpu_verification_ratio": {"4090": "120x", "5070_12g": "68.8x", "denominator": "D12 CPU derivation 680s (not measured, honestly labeled, never mixed)"},
+    "cross_machine_semantic_determinism": "106 units x (toks, logits_digest, pow_digest) master<->lab zero divergence (Win11/4090 vs Ubuntu/5070) -- the full mining chain is cross-machine bit-determinate"
+  },
+  "addendum_testnet_two_machine_v0_2026_11_16": {
+    "scope_note": "all numbers in this section are testnet-prototype measurements and stay out of website copy; on-chain judge-loop bit-exactness is anchored by G1 (110/110) / G2 (35 cases + 106-seed anchor) / cross-machine block-hash equality",
+    "unit_time": {"master_4090_ms": [5140, 5108], "lab_5070_12g_ms": [9780, 9898], "win221_3060_12g": "no clean value (v5 MAP chunked readback ~6x overhead; verify unit ~96s incl. readback; production 3060 unit to be re-measured after ReBAR/driver updates, honestly labeled)"},
+    "chain_behavior": [
+      "G3 (4090 solo): h>=23; retarget fired twice for real -- epoch1 1661s > 1200 -> 4->2 (h=11), epoch2 < 300s -> 2->6 (bits_next proven in replay rows); block intervals 85-100s (bits=4) -> 5s (bits=2)",
+      "G4 (star: 221<->master relay<->lab; mining face = 221+lab): lab's first block h=1 c7df3259790d704f -> relay gpu=true full-recompute accept -> broadcast; both machines h>=20; retarget 4->2 (h=14); per-block supply conservation (h=20 = 7e12+3e12 = 20x500e9); block-hash three-ledger reconciliation",
+      "G5 live negative tests: wrong height rejected / ts drift rejected / seed recompute rejected at correct height+ts (forged block injected via lab gossip); selftest 12/12 (tampered toks/pow_digest/coinbase/miner/prompt_sha/prev/bits all rejected)",
+      "221 platform adaptation (W1's most valuable engineering lesson): no ReBAR (BAR1 256MB, dwm resident 227MB) + 8GB RAM across four mine_8b-family iterations (v1 mapped hit BAR1 -> v3 chunked+Poll pileup -> v4 Wait nondeterministic hang -> v5 MAP explicit staging + 5 retries, success); frozen artifacts byte-untouched (mine_8b.rs b4fdbaf7ba686762 throughout); all rewrites landed in the net clone + generator notes"
+    ]
+  },
+  "reproduction_pointers": {
+    "tables": "python tools/repro/gen_tables.py --check",
+    "primitives": "the archived spike selftest harness; the translated bundle reproduces the frozen mining digests bit-exactly (see README)",
+    "vectors": "python -I tools/repro/gen_vectors_8b.py (etc.; see README for env vars and the vector-release channel)",
+    "conformance": "cargo run -p vidi-kernels-ref --example ... / recon_* bins with VIDI_VECTOR_ROOT; see the repo README conformance section"
+  }
+}
