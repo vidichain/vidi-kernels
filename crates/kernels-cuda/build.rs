@@ -159,7 +159,7 @@ fn main() {
     let out120 = out_dir.join("kernels_sm120.cubin");
 
     // -cubin does not support multiple gencodes → emit one per architecture, select at runtime by device CC
-    // sm_86 is required by win-221 (RTX 3060), the third node of the fleet.
+    // sm_86 is required by the 30-series GPU host (RTX 3060), the third testnet node.
     for (arch, out) in [("86", &out86), ("89", &out89), ("120", &out120)] {
         let gencode = format!("arch=compute_{arch},code=sm_{arch}");
         let res = spawn_nvcc(&nvcc, &vcvars, &gencode, &out, &src);
