@@ -5,6 +5,8 @@
 # Whitelisted back (anchored small files must travel with the source):
 #   - p0-*/manifest.json  — release manifests anchored by on-chain hash
 #   - u4-mining/fixtures.json
+#   - per-pack SHA256SUMS + PROVENANCE.md — full-file hash manifest and
+#     provenance/regeneration notes (F2 distribution readiness, 2026-11-18)
 #   - tnet-core / tnet-prims / pow2-pcg64 KAT directories (compile-time
 #     include_str! dependencies — without them the source tree cannot build),
 #     not ignored, whole directory committed.
@@ -16,14 +18,24 @@ target-221/
 # Regenerated vector packs: wipe contents, keep only the anchored small files
 vectors/p0-06b/*
 !vectors/p0-06b/manifest.json
+!vectors/p0-06b/SHA256SUMS
+!vectors/p0-06b/PROVENANCE.md
 vectors/p0-08b/*
 !vectors/p0-08b/manifest.json
+!vectors/p0-08b/SHA256SUMS
+!vectors/p0-08b/PROVENANCE.md
 vectors/p0-8b-n388/*
 !vectors/p0-8b-n388/manifest.json
+!vectors/p0-8b-n388/SHA256SUMS
+!vectors/p0-8b-n388/PROVENANCE.md
 vectors/p0-14b/*
 !vectors/p0-14b/manifest.json
+!vectors/p0-14b/SHA256SUMS
+!vectors/p0-14b/PROVENANCE.md
 vectors/u4-mining/*
 !vectors/u4-mining/fixtures.json
+!vectors/u4-mining/SHA256SUMS
+!vectors/u4-mining/PROVENANCE.md
 
 # Binary dumps (runtime std::fs::write output; KATs/manifests are text and
 # unaffected).

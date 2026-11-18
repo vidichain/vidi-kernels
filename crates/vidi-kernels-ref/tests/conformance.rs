@@ -2,7 +2,8 @@
 //! =========================================================================
 //! Pass line: weight pack byte-identical per tensor + tape per-layer sha256 chain identical + int64 logits byte-identical.
 //! Run: cargo test --release -p vidi-kernels-ref  (skipped in debug — the pure-i64 mega-loops are too slow)
-//! If the vectors are missing, first run: the internal engineering archive regeneration script w2_kernel/gen_vectors_p0.py
+//! If the vectors are missing, first regenerate them with the repro generator
+//! (see tools/repro/gen_vectors_p0.py in the workspace root).
 
 // Copyright 2026 The VIDI Project Authors
 // SPDX-License-Identifier: Apache-2.0
