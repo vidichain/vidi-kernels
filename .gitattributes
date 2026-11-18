@@ -1,0 +1,4 @@
+# The reproducibility bundle is integrity-pinned by its own SHA256SUMS:
+# disable all EOL transformation so a fresh checkout is byte-identical to
+# what the sums were computed over, on every platform.
+tools/repro/** -text
