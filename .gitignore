@@ -28,3 +28,7 @@ vectors/u4-mining/*
 # Binary dumps (runtime std::fs::write output; KATs/manifests are text and
 # unaffected).
 *.bin
+# exception: the p0-06b prompt ids ship in-repo (every downstream pack's
+# VIDI_P0_IDS default; 384 tokens, 3 KB) so the 8B/14B/n388 packs are
+# "public weights + one command" from a fresh clone.
+!vectors/p0-06b/ids.i64.bin

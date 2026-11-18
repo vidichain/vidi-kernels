@@ -56,7 +56,7 @@ EOF
 # 3. Conformance vectors (large; written under vectors/, not committed):
 #    p0-06b needs the private fixture -> set VIDI_ARCHIVE_ROOT (see note below).
 #    The 8B/14B/n388 packs need only public safetensors + the p0-06b ids file
-#    (3 KB, distributed with the vector release).
+#    (3 KB, shipped at `vectors/p0-06b/ids.i64.bin` in this repo).
 export VIDI_VECTOR_ROOT=/path/for/vectors        # default: this repo's vectors/
 export VIDI_MODEL_8B=/path/to/Qwen3-8B-Base      # default: <repo>/models/qwen3-8b-base
 export VIDI_MODEL_14B=/path/to/Qwen3-14B-Base    # default: <repo>/models/qwen3-14b-base
@@ -79,8 +79,8 @@ during W1) and the 0.6B `config.json` from the private engineering archive;
 set `VIDI_ARCHIVE_ROOT` to the archive root to run it. This is a scope
 decision, not a capability gap: the 8B/14B generators — which anchor the
 production mining shape — are fully reproducible from public HuggingFace
-weights alone. The generated `ids.i64.bin` (384 tokens, 3 KB) is distributed
-with the vector release, so downstream packs do not require the fixture.
+weights alone. The `ids.i64.bin` prompt ids (384 tokens, 3 KB) ship at
+`vectors/p0-06b/ids.i64.bin` in this repo, so downstream packs do not require the fixture.
 `oracle_w2kernel_v01.py main()` is the frozen-chain acceptance harness (vs the
 private `verify_v24_14b_h6.py`, sha16 `212eae33126d1d53`); its archived
 results are in `report.json` (`stage_bitwise`, `e2e`, `determinism`).
