@@ -1726,6 +1726,103 @@ fn kat_check_arm(what: &str, got: &[u8], expect: &[i32]) -> Result<(), String> {
 ///
 /// Returns the digest of the device output on success; the caller must exit
 /// non-zero on `Err` (fail-closed, no silent fallback).
+/// 34z-46 (CUD-3): the overflow injection probe — the device-side half of the
+/// C5 fail-closed story. [`kat_gemm`] proves the guard SILENCE on legal
+/// extremes; this probe proves the guard FIRES on injected overflow. Raw
+/// int32 activations beyond the production int16 quantization ceiling
+/// multiplied by extreme int8 weights push a 512-block accumulation past
+/// ±2^31, and the SAME production kernels (`gemm` / `gemm_i8`, launched by
+/// name through the same embedded-cubin machinery as `run`/`kat_gemm` — one
+/// guard implementation, no copy) must set the err flag. The host-side
+/// consumer is the production tail (`logits_with_tape`): `err != 0` aborts
+/// the pass with "fail-closed: gemm block-bound guard tripped" — the flag IS
+/// the rejection; nothing wraps around into a result. Three cases:
+///   legal-at-production-ceiling: 512×32767×127 = 2,130,641,408 < 2^31-1 —
+///     legal AT the int16 ceiling (the documented ~0.78% margin), err stays 0;
+///   injected-upper: 512×100000×127 = 6,502,400,000 > 2^31-1 → err = 1;
+///   injected-lower: 512×100000×(−128) = −6,553,600,000 < −2^31 → err = 1.
+/// Both kernel arms run every case (the kat dual-arm discipline). GPU window
+/// only: this bin is NOT in the mandatory gate (the 44 kernels-cuda ruling —
+/// gate machines carry no CUDA toolkit and must not need one).
+pub fn overflow_probe() -> Result<String, String> {
+    const K: usize = 512; // exactly one block: the guard's accounting unit
+    const ROWS: usize = 1;
+    const T: usize = 1;
+    let cases: [(&str, i32, i32, u32); 3] = [
+        ("legal-at-production-ceiling", 32_767, 127, 0),
+        ("injected-upper", 100_000, 127, 1),
+        ("injected-lower", 100_000, -128, 1),
+    ];
+
+    let dev = open_device()?;
+    let gpu = Gpu {
+        funcs: dev.funcs,
+        prof: RefCell::new(Vec::new()),
+        profiling: false,
+    };
+
+    let mut report = String::new();
+    for (label, av, wv, want) in cases {
+        let a: Vec<u8> = (0..K).flat_map(|_| av.to_le_bytes()).collect();
+        let w32: Vec<u8> = (0..ROWS * K).flat_map(|_| wv.to_le_bytes()).collect();
+        let w8b: Vec<u8> = (0..ROWS * K).map(|_| wv as i8 as u8).collect();
+        let s_b: Vec<u8> = 1.0f64.to_le_bytes().to_vec();
+
+        let buf_a = Buf::alloc(a.len());
+        buf_a.upload(&a);
+        let buf_a64 = Buf::alloc(8); // IN_I64=0: the i64 lane stays a null slot
+        let buf_w32 = Buf::alloc(w32.len());
+        buf_w32.upload(&w32);
+        let buf_w8 = Buf::alloc(w8b.len());
+        buf_w8.upload(&w8b);
+        let buf_s = Buf::alloc(s_b.len());
+        buf_s.upload(&s_b);
+        let buf_out = Buf::alloc(ROWS * 4);
+        buf_out.zero();
+        let buf_out64 = Buf::alloc(8);
+        let buf_err = Buf::alloc(4);
+        buf_err.zero();
+
+        for kname in ["gemm", "gemm_i8"] {
+            let wbuf = if kname == "gemm" { &buf_w32 } else { &buf_w8 };
+            gpu.launch(
+                kname,
+                T * ROWS,
+                128,
+                &[
+                    A::P(buf_a.ptr),
+                    A::P(buf_a64.ptr),
+                    A::P(wbuf.ptr),
+                    A::P(buf_s.ptr),
+                    A::P(buf_out.ptr),
+                    A::P(buf_out64.ptr),
+                    A::P(buf_err.ptr),
+                    A::U32(T as u32),
+                    A::U32(K as u32),
+                    A::U32(ROWS as u32),
+                    A::U32(0),        // MODE 0: the q/k/v production arm
+                    A::U32(0),        // IN_I64 = 0: the guarded int32 lane
+                    A::F64(1.0),      // vs      (unused at MODE 0)
+                    A::F64(1.0),      // gainf   (unused at MODE 0)
+                    A::F64(1.0),      // stepa
+                ],
+            );
+            ck(unsafe { cuCtxSynchronize() }, "overflow_probe sync");
+            let err = u32::from_le_bytes(buf_err.download().try_into().unwrap());
+            if err != want {
+                return Err(format!(
+                    "overflow_probe[{label}/{kname}]: err={err}, want {want} — C5 guard state mismatch"
+                ));
+            }
+            report.push_str(&format!(
+                "overflow_probe[{label}/{kname}]: err={err} (expected {want})\n"
+            ));
+            buf_err.zero();
+        }
+    }
+    Ok(report)
+}
+
 pub fn kat_gemm() -> Result<String, String> {
     const T: usize = 4;
     const K: usize = 512;
