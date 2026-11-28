@@ -158,6 +158,53 @@ fn main() {
     let out89 = out_dir.join("kernels_sm89.cubin");
     let out120 = out_dir.join("kernels_sm120.cubin");
 
+    // 34z-43#1 (CUD-6): the ONE nvcc discovery lives in this file — capture the
+    // toolchain banner next to the cubins so the release manifest can pin the
+    // toolkit without a second discovery implementation (deploy_pkg only READS
+    // this file). Defensive parse: an unexpected banner yields "unknown"
+    // values, never a panic — provenance is metadata, the compile is the gate.
+    let banner = Command::new(&nvcc)
+        .arg("--version")
+        .output()
+        .ok()
+        .map(|v| String::from_utf8_lossy(&v.stdout).trim().to_string())
+        .unwrap_or_default();
+    let pick = |needle: &str| {
+        banner
+            .lines()
+            .find(|l| l.contains(needle))
+            .map(|l| l.trim().to_string())
+            .unwrap_or_default()
+    };
+    let rel = pick("release "); // banner line: "Cuda compilation tools, release 13.4, V13.4.59"
+    let toolkit = rel
+        .split("release ")
+        .nth(1)
+        .and_then(|r| r.split(',').next())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "unknown".to_string());
+    let vnum = rel
+        .split(", ")
+        .find(|s| s.starts_with('V'))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    let build = pick("Build ")
+        .strip_prefix("Build ")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "unknown".to_string());
+    let arches = ["86", "89", "120"]
+        .iter()
+        .map(|a| format!("sm_{a}"))
+        .collect::<Vec<_>>()
+        .join(","); // the same table the compile loop below consumes
+    std::fs::write(
+        out_dir.join("kernels_cuda_provenance.txt"),
+        format!("toolkit={toolkit}\nnvcc={vnum}\nbuild={build}\narches={arches}\nfmad=false\n"),
+    )
+    .expect("write kernels_cuda_provenance.txt");
+
     // -cubin does not support multiple gencodes → emit one per architecture, select at runtime by device CC
     // sm_86 is required by the 30-series GPU host (RTX 3060), the third testnet node.
     for (arch, out) in [("86", &out86), ("89", &out89), ("120", &out120)] {
