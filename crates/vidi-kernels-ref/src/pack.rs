@@ -174,26 +174,272 @@ impl Pack {
         })
     }
 
-    /// wq fingerprint (same recipe as h2_runner.wq_digest): sorted name + "(r, c)" + w8 bytes + s LE + gains.
-    pub fn wq_digest(&self) -> String {
+    /// Full-width wq fingerprint (64 hex) over the shared recipe below.
+    ///
+    /// 34z-37: the public pack report uses this full-width value — the
+    /// historical 16-hex (64-bit) truncation has a birthday bound of 2^32,
+    /// too weak for a public claim. [`Self::wq_digest`] stays as the
+    /// truncated historical form (bit-identical to it).
+    pub fn wq_digest_full(&self) -> String {
         let mut h = Sha256::new();
         for (name, t) in &self.tensors {
-            h.update(name.as_bytes());
-            h.update(format!("({}, {})", t.rows, t.cols).as_bytes());
-            for &v in &t.w8 {
-                h.update(&[(v as u8)]);
-            }
-            for sv in &t.s {
-                h.update(&sv.to_le_bytes());
-            }
+            wq_update_tensor(&mut h, name, t.rows, t.cols, &t.w8, &t.s);
         }
         for (name, g) in &self.gains {
-            h.update(name.as_bytes());
-            h.update(format!("({},)", g.len()).as_bytes());
-            for gv in g {
-                h.update(&gv.to_le_bytes());
-            }
+            let gains_le: Vec<u8> = g.iter().flat_map(|v| v.to_le_bytes()).collect();
+            wq_update_gains(&mut h, name, g.len(), &gains_le);
         }
-        format!("{:x}", h.finalize())[..16].to_string()
+        wq_finish_hex(h)
+    }
+
+    /// wq fingerprint (same recipe as h2_runner.wq_digest): sorted name + "(r, c)" + w8 bytes + s LE + gains.
+    /// Historical 16-hex truncation of [`Self::wq_digest_full`].
+    pub fn wq_digest(&self) -> String {
+        self.wq_digest_full()[..16].to_string()
+    }
+}
+
+// ---- the wq-digest recipe: ONE implementation shared by the in-memory pack
+// (typed) and the miner (raw pack-file bytes). The two entry points hash the
+// same byte sequence by construction; the tests pin that equality and the
+// recipe itself against an independently assembled byte string.
+
+fn wq_update_tensor_prefix(h: &mut Sha256, name: &str, rows: usize, cols: usize) {
+    h.update(name.as_bytes());
+    h.update(format!("({rows}, {cols})").as_bytes());
+}
+
+/// Typed contribution: one tensor's name, "(rows, cols)", w8 bytes, s LE bytes.
+/// Feed tensors in BTreeMap (name) order — the order is part of the digest.
+pub fn wq_update_tensor(h: &mut Sha256, name: &str, rows: usize, cols: usize, w8: &[i8], s: &[f64]) {
+    wq_update_tensor_prefix(h, name, rows, cols);
+    for &v in w8 {
+        h.update([v as u8]);
+    }
+    for sv in s {
+        h.update(sv.to_le_bytes());
+    }
+}
+
+/// Byte-face contribution (miner path): identical bytes to [`wq_update_tensor`].
+pub fn wq_update_tensor_bytes(
+    h: &mut Sha256,
+    name: &str,
+    rows: usize,
+    cols: usize,
+    w8: &[u8],
+    s_le: &[u8],
+) {
+    wq_update_tensor_prefix(h, name, rows, cols);
+    h.update(w8);
+    h.update(s_le);
+}
+
+/// One gains vector's contribution: name, "(len,)", then the i64 LE bytes.
+pub fn wq_update_gains(h: &mut Sha256, name: &str, count: usize, gains_le: &[u8]) {
+    h.update(name.as_bytes());
+    h.update(format!("({count},)").as_bytes());
+    h.update(gains_le);
+}
+
+/// Lowercase-hex (64 chars) of the finished hasher.
+pub fn wq_finish_hex(h: Sha256) -> String {
+    format!("{:x}", h.finalize())
+}
+
+#[cfg(test)]
+mod wq_tests {
+    use super::*;
+
+    fn tiny_pack() -> Pack {
+        let mut tensors = BTreeMap::new();
+        tensors.insert(
+            "a.weight".to_string(),
+            TensorQ {
+                rows: 2,
+                cols: 3,
+                kind: ScaleKind::Row,
+                w8: vec![-1, 0, 127, -128, 5, 6],
+                s: vec![0.5, 0.25],
+            },
+        );
+        tensors.insert(
+            "b.weight".to_string(),
+            TensorQ {
+                rows: 1,
+                cols: 2,
+                kind: ScaleKind::Scalar,
+                w8: vec![7, -7],
+                s: vec![1.5],
+            },
+        );
+        let mut gains = BTreeMap::new();
+        gains.insert("g.norm".to_string(), vec![1i64, -2, 33]);
+        Pack {
+            tensors,
+            gains,
+            freqs_q: vec![],
+            sqrt_hd_bits: 0,
+            lm_key: "a.weight".to_string(),
+            tied: true,
+        }
+    }
+
+    /// Independent assembly of the expected byte string, then sha256 — pins
+    /// the recipe itself (not just self-consistency): any drift in the
+    /// recipe (field order, width, sign handling) breaks this.
+    #[test]
+    fn wq_recipe_matches_an_independently_assembled_byte_string() {
+        let p = tiny_pack();
+        let mut m: Vec<u8> = Vec::new();
+        m.extend_from_slice(b"a.weight");
+        m.extend_from_slice(b"(2, 3)");
+        m.extend_from_slice(&[0xFF, 0x00, 0x7F, 0x80, 0x05, 0x06]); // i8 as u8
+        m.extend_from_slice(&0.5f64.to_le_bytes());
+        m.extend_from_slice(&0.25f64.to_le_bytes());
+        m.extend_from_slice(b"b.weight");
+        m.extend_from_slice(b"(1, 2)");
+        m.extend_from_slice(&[0x07, 0xF9]); // 7, -7
+        m.extend_from_slice(&1.5f64.to_le_bytes());
+        m.extend_from_slice(b"g.norm");
+        m.extend_from_slice(b"(3,)");
+        m.extend_from_slice(&1i64.to_le_bytes());
+        m.extend_from_slice(&(-2i64).to_le_bytes());
+        m.extend_from_slice(&33i64.to_le_bytes());
+        let want = format!("{:x}", Sha256::digest(&m));
+        assert_eq!(p.wq_digest_full(), want, "recipe drifted");
+    }
+
+    /// The 16-hex historical form is exactly the truncation of the full one.
+    #[test]
+    fn wq_digest_is_the_truncation_of_the_full_hex() {
+        let p = tiny_pack();
+        let full = p.wq_digest_full();
+        assert_eq!(full.len(), 64);
+        assert!(full
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert_eq!(p.wq_digest(), full[..16]);
+    }
+
+    /// Typed and byte-face updaters hash the same bytes (the miner streams
+    /// raw pack-file bytes; the in-memory pack feeds typed values).
+    #[test]
+    fn typed_and_byte_updaters_agree() {
+        let p = tiny_pack();
+        let mut ht = Sha256::new();
+        for (n, t) in &p.tensors {
+            wq_update_tensor(&mut ht, n, t.rows, t.cols, &t.w8, &t.s);
+        }
+        for (n, g) in &p.gains {
+            let ge: Vec<u8> = g.iter().flat_map(|v| v.to_le_bytes()).collect();
+            wq_update_gains(&mut ht, n, g.len(), &ge);
+        }
+        let mut hb = Sha256::new();
+        for (n, t) in &p.tensors {
+            let w8: Vec<u8> = t.w8.iter().map(|&v| v as u8).collect();
+            let s: Vec<u8> = t.s.iter().flat_map(|v| v.to_le_bytes()).collect();
+            wq_update_tensor_bytes(&mut hb, n, t.rows, t.cols, &w8, &s);
+        }
+        for (n, g) in &p.gains {
+            let ge: Vec<u8> = g.iter().flat_map(|v| v.to_le_bytes()).collect();
+            wq_update_gains(&mut hb, n, g.len(), &ge);
+        }
+        let typed = wq_finish_hex(ht);
+        assert_eq!(typed, wq_finish_hex(hb));
+        assert_eq!(typed, p.wq_digest_full());
+    }
+
+    /// Ordering matters: swapping two tensors' contributions changes the digest.
+    #[test]
+    fn tensor_order_is_part_of_the_digest() {
+        let mut ht1 = Sha256::new();
+        wq_update_tensor(&mut ht1, "a", 1, 1, &[1], &[1.0]);
+        wq_update_tensor(&mut ht1, "b", 1, 1, &[2], &[2.0]);
+        let mut ht2 = Sha256::new();
+        wq_update_tensor(&mut ht2, "b", 1, 1, &[2], &[2.0]);
+        wq_update_tensor(&mut ht2, "a", 1, 1, &[1], &[1.0]);
+        assert_ne!(wq_finish_hex(ht1), wq_finish_hex(ht2));
+    }
+
+    /// 34z-37 nail ①: the pack fingerprint has TWO layers and they are NOT
+    /// interchangeable. `wq_digest_*` is the TENSOR-level face (decoded
+    /// tensor name+shape+bytes in the recipe's canonical order); the models
+    /// distribution' manifest digest is the FILE-set face — sha256 over the
+    /// SHA256SUMS text (vidi-models `cmd_anchor` formula, reproduced below
+    /// as this test's file-set reference). One pack directory feeds both:
+    /// the values differ, and they respond to DIFFERENT mutations — a
+    /// SUMS-line order or path change moves only the file-set face (wq
+    /// never reads the SUMS; it keys on tensor names in its own canonical
+    /// order), while a tensor byte flip moves both. Same source, different
+    /// layers: neither value may stand in for the other.
+    #[test]
+    fn pack_face_layers_are_distinct_and_not_interchangeable() {
+        // the pack directory: two tensor files (w8 + s) and one gains file
+        let w8_a: Vec<u8> = vec![1, 254, 3, 4];
+        let s_a: Vec<u8> = 0.5f64.to_le_bytes().to_vec();
+        let w8_b: Vec<u8> = vec![249, 8];
+        let s_b: Vec<u8> = 1.25f64.to_le_bytes().to_vec();
+        let gains: Vec<u8> = [5i64, -6].iter().flat_map(|v| v.to_le_bytes()).collect();
+
+        // tensor-level face: the miner path (byte-face updaters, canonical
+        // name order — exactly what the verify response's pack claim carries)
+        let wq = {
+            let mut h = Sha256::new();
+            wq_update_tensor_bytes(&mut h, "a.weight", 4, 1, &w8_a, &s_a);
+            wq_update_tensor_bytes(&mut h, "b.weight", 2, 1, &w8_b, &s_b);
+            wq_update_gains(&mut h, "g.norm", 2, &gains);
+            wq_finish_hex(h)
+        };
+
+        // file-set face: SHA256SUMS text over the same file bytes, then
+        // sha256 of that text (the vidi-models anchor formula)
+        let fhex = |b: &[u8]| format!("{:x}", Sha256::digest(b));
+        let sums = |lines: &str| format!("{:x}", Sha256::digest(lines.as_bytes()));
+        let standard = format!(
+            "{}  expected/pack/a__weight.w8.bin\n{}  expected/pack/a__weight.s.bin\n{}  expected/pack/b__weight.w8.bin\n{}  expected/pack/b__weight.s.bin\n{}  expected/gains/g__norm.bin\n",
+            fhex(&w8_a),
+            fhex(&s_a),
+            fhex(&w8_b),
+            fhex(&s_b),
+            fhex(&gains)
+        );
+        let manifest = sums(&standard);
+
+        // (1) not interchangeable: the same directory's two faces differ
+        assert_ne!(wq, manifest, "the two layers must not collide on the same pack");
+
+        // (2) the file-set face sees the SUMS TEXT: a line-order change moves
+        // it — and cannot move the tensor face (wq never reads the SUMS)
+        let mut reordered = standard.clone();
+        let mut lines: Vec<&str> = reordered.lines().collect();
+        lines.reverse();
+        reordered = lines.join("\n") + "\n";
+        assert_ne!(sums(&reordered), manifest, "file-set face sees the SUMS text");
+
+        // (3) the file-set face sees PATHS: a naming change moves it
+        let renamed = standard.replace("expected/pack/", "expected/pack2/");
+        assert_ne!(sums(&renamed), manifest, "file-set face sees the paths");
+
+        // (4) the tensor face sees TENSOR BYTES: flipping one w8 byte moves
+        // the tensor face — and the file-set face with it (the SUMS line
+        // hash covers the same bytes)
+        let mut w8_a_flipped = w8_a.clone();
+        w8_a_flipped[0] ^= 0x01;
+        let mut h = Sha256::new();
+        wq_update_tensor_bytes(&mut h, "a.weight", 4, 1, &w8_a_flipped, &s_a);
+        wq_update_tensor_bytes(&mut h, "b.weight", 2, 1, &w8_b, &s_b);
+        wq_update_gains(&mut h, "g.norm", 2, &gains);
+        let wq_flipped = wq_finish_hex(h);
+        assert_ne!(wq_flipped, wq, "tensor face sees the tensor bytes");
+        let flipped_manifest_line = format!(
+            "{}  expected/pack/a__weight.w8.bin\n{}  expected/pack/a__weight.s.bin\n{}  expected/pack/b__weight.w8.bin\n{}  expected/pack/b__weight.s.bin\n{}  expected/gains/g__norm.bin\n",
+            fhex(&w8_a_flipped),
+            fhex(&s_a),
+            fhex(&w8_b),
+            fhex(&s_b),
+            fhex(&gains)
+        );
+        assert_ne!(sums(&flipped_manifest_line), manifest);
     }
 }
