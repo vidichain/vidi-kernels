@@ -22,4 +22,13 @@ fn main() {
             std::process::exit(1);
         }
     }
+    match kernels_cuda::kat_gemm_tiled() {
+        Ok(digest) => {
+            println!("CUD-4 KAT tiled: PASS (gemm digest {digest})");
+        }
+        Err(e) => {
+            eprintln!("CUD-4 KAT tiled: FAIL — {e}");
+            std::process::exit(1);
+        }
+    }
 }

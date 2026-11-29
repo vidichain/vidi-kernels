@@ -344,6 +344,98 @@ k_gemm_i8(const int* __restrict__ a32, const i64* __restrict__ a64,
     }
 }
 
+// [a] G16 round 2: shared-memory tiled twin of k_gemm_i8. 16 tokens x 64 rows
+// per block, 256 threads, each thread owns one token and four rows. Both the
+// activation tile [16][KT] and the weight tile [64][KT] live in shared memory,
+// so one staged byte serves 16 tokens / 64 rows instead of going back to L2.
+// Every output still owns its own i64 carrier, sees k strictly ascending, and
+// takes the same 512-wide block guard at the same boundary -- the per-output
+// accumulation sequence is item-for-item identical to k_gemm_i8. The host
+// picks this kernel only when T % 16 == 0 and ROWS % 64 == 0.
+#define GEMM_T_TILE 16u
+#define GEMM_R_TILE 64u
+#define GEMM_KT 128u
+
+extern "C" __global__ void __launch_bounds__(256)
+k_gemm_i8_tiled(const int* __restrict__ a32, const i64* __restrict__ a64,
+                const signed char* __restrict__ w8, const double* __restrict__ s,
+                int* __restrict__ out32, i64* __restrict__ out64, unsigned* __restrict__ err,
+                unsigned T, unsigned K, unsigned ROWS, unsigned MODE,
+                unsigned IN_I64, double vs, double gainf, double stepa) {
+    __shared__ i64 atile[GEMM_T_TILE][GEMM_KT];
+    __shared__ signed char wtile[GEMM_R_TILE][GEMM_KT];
+
+    unsigned rtiles = ROWS / GEMM_R_TILE;
+    unsigned t_tile = (blockIdx.x / rtiles) * GEMM_T_TILE;
+    unsigned r_tile = (blockIdx.x % rtiles) * GEMM_R_TILE;
+    unsigned tl = threadIdx.x / 16u;
+    unsigned rg = threadIdx.x % 16u;
+    unsigned r0 = r_tile + rg * 4u;
+
+    i64 total[4] = {0, 0, 0, 0};
+    unsigned k0 = 0;
+    while (k0 < K) {
+        i64 blk[4] = {0, 0, 0, 0};
+        unsigned k1 = k0 + 512u < K ? k0 + 512u : K;
+        for (unsigned kt = k0; kt < k1; kt += GEMM_KT) {
+            unsigned ke = kt + GEMM_KT < k1 ? kt + GEMM_KT : k1;
+            unsigned kn = ke - kt;
+            __syncthreads();
+            for (unsigned i = threadIdx.x; i < GEMM_T_TILE * kn; i += blockDim.x) {
+                unsigned j = i / kn, kk = i % kn;
+                unsigned tt = t_tile + j;
+                atile[j][kk] = IN_I64 ? a64[(size_t)tt * K + kt + kk]
+                                      : (i64)a32[(size_t)tt * K + kt + kk];
+            }
+            for (unsigned i = threadIdx.x; i < GEMM_R_TILE * kn; i += blockDim.x) {
+                unsigned j = i / kn, kk = i % kn;
+                wtile[j][kk] = w8[(size_t)(r_tile + j) * K + kt + kk];
+            }
+            __syncthreads();
+            const i64* ar = atile[tl];
+            unsigned kk = 0;
+            for (; kk + 4 <= kn; kk += 4) {
+                i64 a0 = ar[kk], a1 = ar[kk + 1], a2 = ar[kk + 2], a3 = ar[kk + 3];
+                for (unsigned j = 0; j < 4; ++j) {
+                    const signed char* wr = wtile[rg * 4u + j];
+                    unsigned wv = *(const unsigned*)(wr + kk);
+                    blk[j] += a0 * sext8(wv);
+                    blk[j] += a1 * sext8(wv >> 8);
+                    blk[j] += a2 * sext8(wv >> 16);
+                    blk[j] += a3 * sext8(wv >> 24);
+                }
+            }
+            for (; kk < kn; ++kk) {
+                i64 a0 = ar[kk];
+                for (unsigned j = 0; j < 4; ++j) {
+                    blk[j] += a0 * (i64)wtile[rg * 4u + j][kk];
+                }
+            }
+        }
+        for (unsigned j = 0; j < 4; ++j) {
+            if (IN_I64 == 0 && (blk[j] > 2147483647LL || blk[j] < -2147483648LL)) {
+                atomicExch(&err[0], 1u);   // same C5 guard, evaluated per output
+            }
+            total[j] += blk[j];
+        }
+        k0 = k1;
+    }
+    unsigned t = t_tile + tl;
+    for (unsigned j = 0; j < 4; ++j) {
+        unsigned r = r0 + j;
+        unsigned idx = t * ROWS + r;
+        if (MODE == 0) {
+            out32[idx] = round_clamp_i32(((double)total[j] * stepa) * s[r]);
+        } else if (MODE == 1) {
+            out64[idx] = (i64)round_clamp_i32((((double)total[j] * vs) * s[r]) / gainf);
+        } else if (MODE == 2) {
+            out64[idx] = (i64)round_clamp_i32((double)total[j] * s[r]);
+        } else {
+            out64[idx] = (i64)rint(((double)total[j] * s[r]) / gainf);
+        }
+    }
+}
+
 // rope: post-QK-norm input -> CORDIC rotation -> GQA output-head mapping
 // (REP=1 means no duplication)
 extern "C" __global__ void k_rope(const int* src, int* out, const i64* freqs, const int* pos,

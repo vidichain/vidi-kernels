@@ -336,9 +336,9 @@ pub struct Device {
     funcs: HashMap<&'static str, *mut c_void>,
 }
 
-const KERNEL_NAMES: [&str; 13] = [
-    "norm", "q16amax", "q16quant", "gemm", "gemm_i8", "rope", "scores", "softmax", "wsum",
-    "silumul", "embed", "embed_i8", "addres",
+const KERNEL_NAMES: [&str; 14] = [
+    "norm", "q16amax", "q16quant", "gemm", "gemm_i8", "gemm_i8_tiled", "rope", "scores",
+    "softmax", "wsum", "silumul", "embed", "embed_i8", "addres",
 ];
 
 // Cubins embedded at compile time (build.rs emits this bridge into OUT_DIR) —
@@ -941,9 +941,17 @@ impl Forward {
     ) {
         let w = self.tb_w8.get(wname).unwrap();
         let s = self.tb_s.get(wname).unwrap();
+        // [a] G16 round 2: the tiled twin needs whole 16-token x 64-row tiles;
+        // every other shape keeps the round-1 per-output kernel (same math).
+        let (kname, threads) = if trows > 0 && trows % 16 == 0 && rows % 64 == 0 {
+            let grid = (trows / 16) * (rows / 64);
+            ("gemm_i8_tiled", grid * 256)
+        } else {
+            ("gemm_i8", trows * rows)
+        };
         self.gpu.launch(
-            "gemm_i8",
-            trows * rows,
+            kname,
+            threads,
             256,
             &[
                 A::P(in32.ptr),
@@ -1967,6 +1975,115 @@ pub fn kat_gemm() -> Result<String, String> {
     }
     kat_check_arm("k_gemm_i8", &out8_b, &expect)?;
     Ok(sha16(&out8_b))
+}
+
+/// [a] G16 round 2 KAT: the shared-memory tiled twin must reproduce the host
+/// reference AND the scalar per-output kernel bit for bit on a shape that
+/// actually takes the tiled path (16 tokens x 64 rows). K=512 crosses exactly
+/// one 512-block boundary, so the guard/carrier boundary is exercised too.
+pub fn kat_gemm_tiled() -> Result<String, String> {
+    const T: usize = 16;
+    const K: usize = 512;
+    const ROWS: usize = 64;
+
+    let mut state: u64 = 0xD1B5_4A32_D192_ED03;
+    let mut next = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) as i32
+    };
+    let mut a: Vec<i32> = Vec::with_capacity(T * K);
+    for _ in 0..T * K {
+        a.push((next() % 65536) - 32768);
+    }
+    let mut w: Vec<i32> = Vec::with_capacity(ROWS * K);
+    for _ in 0..ROWS * K {
+        w.push(((next() % 256) as i8) as i32);
+    }
+    let s: Vec<f64> = (0..ROWS)
+        .map(|r| 1.0 / 65536.0 / (1.0 + r as f64))
+        .collect();
+
+    let mut expect: Vec<i32> = Vec::with_capacity(T * ROWS);
+    for t in 0..T {
+        for r in 0..ROWS {
+            let mut blk: i64 = 0;
+            for k in 0..K {
+                blk += a[t * K + k] as i64 * w[r * K + k] as i64;
+            }
+            if blk > i32::MAX as i64 || blk < i32::MIN as i64 {
+                return Err(format!("tiled reference overflow at t={t} r={r}: {blk}"));
+            }
+            expect.push(round_clamp_i32_host((blk as f64 * 1.0f64) * s[r]));
+        }
+    }
+
+    let dev = open_device()?;
+    let gpu = Gpu {
+        funcs: dev.funcs,
+        prof: RefCell::new(Vec::new()),
+        profiling: false,
+    };
+    let a32: Vec<u8> = a.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let w8b: Vec<u8> = w.iter().map(|v| *v as i8 as u8).collect();
+    let s_b: Vec<f64> = s.clone();
+    let s_b: Vec<u8> = s_b.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let buf_a = Buf::alloc(a32.len());
+    let buf_a64 = Buf::alloc(8);
+    let buf_w8 = Buf::alloc(w8b.len());
+    let buf_s = Buf::alloc(s_b.len());
+    let buf_out = Buf::alloc(T * ROWS * 4);
+    let buf_out64 = Buf::alloc(8);
+    let buf_err = Buf::alloc(4);
+    buf_a.upload(&a32);
+    buf_w8.upload(&w8b);
+    buf_s.upload(&s_b);
+    buf_out.zero();
+    buf_err.zero();
+
+    let run = |kname: &'static str, threads: usize| -> Result<Vec<u8>, String> {
+        buf_out.zero();
+        buf_err.zero();
+        gpu.launch(
+            kname,
+            threads,
+            256,
+            &[
+                A::P(buf_a.ptr),
+                A::P(buf_a64.ptr),
+                A::P(buf_w8.ptr),
+                A::P(buf_s.ptr),
+                A::P(buf_out.ptr),
+                A::P(buf_out64.ptr),
+                A::P(buf_err.ptr),
+                A::U32(T as u32),
+                A::U32(K as u32),
+                A::U32(ROWS as u32),
+                A::U32(0),
+                A::U32(0),
+                A::F64(1.0),
+                A::F64(1.0),
+                A::F64(1.0),
+            ],
+        );
+        ck(unsafe { cuCtxSynchronize() }, "tiled kat sync");
+        let err = u32::from_le_bytes(buf_err.download().try_into().unwrap());
+        if err != 0 {
+            return Err(format!("{kname}: guard tripped on the tiled KAT input"));
+        }
+        Ok(buf_out.download())
+    };
+
+    let scalar = run("gemm_i8", T * ROWS)?;
+    let tiled = run("gemm_i8_tiled", (T / 16) * (ROWS / 64) * 256)?;
+    if scalar != tiled {
+        return Err(format!(
+            "{KAT_FAIL_MARKER}: k_gemm_i8 and k_gemm_i8_tiled disagree — tiling is not bit-exact"
+        ));
+    }
+    kat_check_arm("k_gemm_i8_tiled", &tiled, &expect)?;
+    Ok(sha16(&tiled))
 }
 
 #[cfg(test)]
