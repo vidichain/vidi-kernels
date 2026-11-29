@@ -115,14 +115,19 @@ static VRAM_ALLOCS: std::sync::Mutex<Vec<(String, usize, u64)>> =
 /// finished allocating. Default mode prints every non-weight allocation and
 /// aggregates the resident weight tensors into one line; VRAM_BUDGET_FULL=1
 /// prints every weight tensor line too.
-fn vram_budget_report() {
+pub fn vram_budget_report() {
+    vram_budget_report_at("");
+}
+
+/// G19 Phase 0 bisect form: the same report with a stage label.
+pub fn vram_budget_report_at(stage: &str) {
     let Ok(reg) = VRAM_ALLOCS.lock() else {
         return;
     };
     let mut free: usize = 0;
     let mut total: usize = 0;
     let info_ok = unsafe { cuMemGetInfo_v2(&mut free, &mut total) } == 0;
-    println!("VRAM-BUDGET: begin ({} allocations registered)", reg.len());
+    println!("VRAM-BUDGET: begin stage={stage:?} ({} allocations registered)", reg.len());
     let full = std::env::var("VRAM_BUDGET_FULL").is_ok();
     let mut w_bytes: u64 = 0;
     let mut w_count = 0usize;
@@ -737,6 +742,7 @@ impl Forward {
             gains.insert(name.clone(), b);
         }
         println!("tensors uploaded: {tcount}");
+        vram_budget_report_at("mid-load-after-weights");
         println!(
             "resident weights: {:.1} MiB (int8, packed)",
             wbytes as f64 / (1024.0 * 1024.0)
@@ -816,6 +822,7 @@ impl Forward {
         let d_outb = Buf::alloc(n * h_dim * 8, "d_outb");
         let err_b = Buf::alloc(4, "err_b");
         let logits_b = Buf::alloc(n * vocab * 8, "logits_b");
+        vram_budget_report_at("pre-activations-tail");
 
         // P2_TRACE: per-stage hash prints + anchor asserts (the tape/None paths keep them, as before)
         let trace = std::env::var("P2_TRACE").is_ok();
