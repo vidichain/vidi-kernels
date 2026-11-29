@@ -225,28 +225,102 @@ extern "C" __global__ void k_gemm(const int* a32, const i64* a64, const int* w8,
     }
 }
 
+// [a] G16: sign-extend one packed byte out of a 32-bit lane word. The scalar
+// twin reads `w8[k]` directly; this just names the same byte.
+__device__ __forceinline__ i64 sext8(unsigned u) { return (i64)(signed char)(u & 0xFFu); }
+
 // Int8-resident twin of k_gemm: identical math and the identical 512-K block
 // boundary, but the weights stay packed as signed bytes instead of being
 // widened to int32 by the host (4x less VRAM, which is what makes models
 // larger than ~1B fit on a mining GPU). Bit-exactness against k_gemm is
 // asserted by the host KAT; k_gemm is kept unchanged as the cross-check arm.
-extern "C" __global__ void k_gemm_i8(const int* a32, const i64* a64, const signed char* w8, const double* s,
-                                int* out32, i64* out64, unsigned* err,
-                                unsigned T, unsigned K, unsigned ROWS, unsigned MODE,
-                                unsigned IN_I64, double vs, double gainf, double stepa) {
+//
+// [a] G16 data-path only: when K is a multiple of 16 every row base is
+// 16-byte aligned (w8 rows are r*K bytes; a32 rows are t*K*4) so the inner
+// loop carries one 16-byte weight load and vector activation loads instead of
+// one scalar load per MAC. The multiply-accumulate order over k is UNCHANGED
+// (k ascending, same 512 block boundary, same i64 carrier and block guard),
+// so every output's accumulation sequence is item-for-item identical to the
+// scalar form -- this is the [a] acceptance line, not a reordering.
+extern "C" __global__ void __launch_bounds__(256)
+k_gemm_i8(const int* __restrict__ a32, const i64* __restrict__ a64,
+          const signed char* __restrict__ w8, const double* __restrict__ s,
+          int* __restrict__ out32, i64* __restrict__ out64, unsigned* __restrict__ err,
+          unsigned T, unsigned K, unsigned ROWS, unsigned MODE,
+          unsigned IN_I64, double vs, double gainf, double stepa) {
     unsigned NE = T * ROWS;
     unsigned griddim = gridDim.x * blockDim.x;
+    bool vec16 = ((K & 15u) == 0u);
     for (unsigned idx = blockIdx.x * blockDim.x + threadIdx.x; idx < NE; idx += griddim) {
         unsigned t = idx / ROWS;
-        unsigned r = idx % ROWS;
+        unsigned r = idx - t * ROWS;
+        const signed char* wr = w8 + (size_t)r * (size_t)K;
+        const int* ar32 = a32 + (size_t)t * (size_t)K;
+        const i64* ar64 = a64 + (size_t)t * (size_t)K;
         i64 total = 0;
         unsigned k0 = 0;
         while (k0 < K) {
             i64 blk = 0;
             unsigned k1 = k0 + 512u < K ? k0 + 512u : K;
-            for (unsigned k = k0; k < k1; ++k) {
-                i64 av = IN_I64 ? a64[t * K + k] : (i64)a32[t * K + k];
-                blk += av * (i64)w8[r * K + k];
+            unsigned k = k0;
+            if (vec16) {
+                if (IN_I64) {
+                    for (; k + 16 <= k1; k += 16) {
+                        uint4 wv = *reinterpret_cast<const uint4*>(wr + k);
+                        longlong2 a0 = *reinterpret_cast<const longlong2*>(ar64 + k);
+                        longlong2 a1 = *reinterpret_cast<const longlong2*>(ar64 + k + 2);
+                        longlong2 a2 = *reinterpret_cast<const longlong2*>(ar64 + k + 4);
+                        longlong2 a3 = *reinterpret_cast<const longlong2*>(ar64 + k + 6);
+                        longlong2 a4 = *reinterpret_cast<const longlong2*>(ar64 + k + 8);
+                        longlong2 a5 = *reinterpret_cast<const longlong2*>(ar64 + k + 10);
+                        longlong2 a6 = *reinterpret_cast<const longlong2*>(ar64 + k + 12);
+                        longlong2 a7 = *reinterpret_cast<const longlong2*>(ar64 + k + 14);
+                        blk += a0.x * sext8(wv.x);
+                        blk += a0.y * sext8(wv.x >> 8);
+                        blk += a1.x * sext8(wv.x >> 16);
+                        blk += a1.y * sext8(wv.x >> 24);
+                        blk += a2.x * sext8(wv.y);
+                        blk += a2.y * sext8(wv.y >> 8);
+                        blk += a3.x * sext8(wv.y >> 16);
+                        blk += a3.y * sext8(wv.y >> 24);
+                        blk += a4.x * sext8(wv.z);
+                        blk += a4.y * sext8(wv.z >> 8);
+                        blk += a5.x * sext8(wv.z >> 16);
+                        blk += a5.y * sext8(wv.z >> 24);
+                        blk += a6.x * sext8(wv.w);
+                        blk += a6.y * sext8(wv.w >> 8);
+                        blk += a7.x * sext8(wv.w >> 16);
+                        blk += a7.y * sext8(wv.w >> 24);
+                    }
+                } else {
+                    for (; k + 16 <= k1; k += 16) {
+                        uint4 wv = *reinterpret_cast<const uint4*>(wr + k);
+                        int4 a0 = *reinterpret_cast<const int4*>(ar32 + k);
+                        int4 a1 = *reinterpret_cast<const int4*>(ar32 + k + 4);
+                        int4 a2 = *reinterpret_cast<const int4*>(ar32 + k + 8);
+                        int4 a3 = *reinterpret_cast<const int4*>(ar32 + k + 12);
+                        blk += (i64)a0.x * sext8(wv.x);
+                        blk += (i64)a0.y * sext8(wv.x >> 8);
+                        blk += (i64)a0.z * sext8(wv.x >> 16);
+                        blk += (i64)a0.w * sext8(wv.x >> 24);
+                        blk += (i64)a1.x * sext8(wv.y);
+                        blk += (i64)a1.y * sext8(wv.y >> 8);
+                        blk += (i64)a1.z * sext8(wv.y >> 16);
+                        blk += (i64)a1.w * sext8(wv.y >> 24);
+                        blk += (i64)a2.x * sext8(wv.z);
+                        blk += (i64)a2.y * sext8(wv.z >> 8);
+                        blk += (i64)a2.z * sext8(wv.z >> 16);
+                        blk += (i64)a2.w * sext8(wv.z >> 24);
+                        blk += (i64)a3.x * sext8(wv.w);
+                        blk += (i64)a3.y * sext8(wv.w >> 8);
+                        blk += (i64)a3.z * sext8(wv.w >> 16);
+                        blk += (i64)a3.w * sext8(wv.w >> 24);
+                    }
+                }
+            }
+            for (; k < k1; ++k) {
+                i64 av = IN_I64 ? ar64[k] : (i64)ar32[k];
+                blk += av * (i64)wr[k];
             }
             if (IN_I64 == 0 && (blk > 2147483647LL || blk < -2147483648LL)) {
                 atomicExch(&err[0], 1u);   // C5 block-bound guard: overflow = reject
