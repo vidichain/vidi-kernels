@@ -41,6 +41,7 @@ extern "system" {
         name: *const c_char,
     ) -> CUresult;
     fn cuMemAlloc_v2(ptr: *mut u64, size: usize) -> CUresult;
+    fn cuMemGetInfo_v2(free: *mut usize, total: *mut usize) -> CUresult;
     fn cuMemcpyHtoD_v2(dst: u64, src: *const c_void, n: usize) -> CUresult;
     fn cuMemcpyDtoH_v2(dst: *mut c_void, src: u64, n: usize) -> CUresult;
     fn cuMemsetD8_v2(dst: u64, v: u8, n: usize) -> CUresult;
@@ -101,6 +102,56 @@ fn try_ck(code: CUresult, what: &str) -> Result<(), String> {
 
 // ---------------------------------------------------------------- device buffers
 
+/// G19 Phase 0: every device allocation registers (label, requested bytes,
+/// ptr) here. The registry is OBSERVATION ONLY — nothing on the compute path
+/// reads it, no arithmetic changes, digests untouched; `vram_budget_report`
+/// prints the table plus a context-wide cuMemGetInfo snapshot so allocations
+/// OUTSIDE this registry (seal worksets, miner-side buffers, driver/context
+/// overhead) surface as the free/total delta.
+static VRAM_ALLOCS: std::sync::Mutex<Vec<(String, usize, u64)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// G19 Phase 0: print the VRAM budget report once, after Forward::load has
+/// finished allocating. Default mode prints every non-weight allocation and
+/// aggregates the resident weight tensors into one line; VRAM_BUDGET_FULL=1
+/// prints every weight tensor line too.
+fn vram_budget_report() {
+    let Ok(reg) = VRAM_ALLOCS.lock() else {
+        return;
+    };
+    let mut free: usize = 0;
+    let mut total: usize = 0;
+    let info_ok = unsafe { cuMemGetInfo_v2(&mut free, &mut total) } == 0;
+    println!("VRAM-BUDGET: begin ({} allocations registered)", reg.len());
+    let full = std::env::var("VRAM_BUDGET_FULL").is_ok();
+    let mut w_bytes: u64 = 0;
+    let mut w_count = 0usize;
+    let mut other: Vec<(&String, usize, u64)> = Vec::new();
+    for (label, bytes, ptr) in reg.iter() {
+        if label.starts_with("model.") || label == "lm_head.weight" {
+            w_bytes += *bytes as u64;
+            w_count += 1;
+            if full {
+                println!("VRAM-BUDGET: w ptr={ptr:#x} bytes={bytes} {label}");
+            }
+        } else {
+            other.push((label, *bytes, *ptr));
+        }
+    }
+    println!("VRAM-BUDGET: resident-weight-tensors count={w_count} bytes={w_bytes}");
+    for (label, bytes, ptr) in &other {
+        println!("VRAM-BUDGET: ptr={ptr:#x} bytes={bytes} {label}");
+    }
+    let reg_total: u64 = reg.iter().map(|(_, b, _)| *b as u64).sum();
+    println!("VRAM-BUDGET: registry total bytes={reg_total}");
+    if info_ok {
+        println!("VRAM-BUDGET: context free={free} total={total} used={}", total - free);
+    } else {
+        println!("VRAM-BUDGET: context free/total unavailable");
+    }
+    println!("VRAM-BUDGET: end");
+}
+
 /// A device allocation handle (plain ptr+size pair; the device memory itself
 /// lives for the process lifetime, exactly as before — no Drop semantics).
 #[derive(Clone, Copy)]
@@ -110,9 +161,12 @@ struct Buf {
 }
 
 impl Buf {
-    fn alloc(bytes: usize) -> Buf {
+    fn alloc(bytes: usize, label: impl Into<String>) -> Buf {
         let mut p: u64 = 0;
         ck(unsafe { cuMemAlloc_v2(&mut p, bytes.max(8)) }, "cuMemAlloc");
+        if let Ok(mut v) = VRAM_ALLOCS.lock() {
+            v.push((label.into(), bytes, p));
+        }
         Buf { ptr: p, bytes }
     }
     fn upload(&self, data: &[u8]) {
@@ -629,24 +683,24 @@ impl Forward {
         let gain_f = 4096.0f64;
 
         // ---- upload constants and pack
-        let freqs_b = Buf::alloc(freqs.len() * 8);
+        let freqs_b = Buf::alloc(freqs.len() * 8, "freqs_b");
         freqs_b.upload(&i64s(&freqs));
-        let chain_b = Buf::alloc(chain.len() * 8);
+        let chain_b = Buf::alloc(chain.len() * 8, "chain_b");
         chain_b.upload(&i64s(&chain));
-        let atan_b = Buf::alloc(atan.len() * 4);
+        let atan_b = Buf::alloc(atan.len() * 4, "atan_b");
         atan_b.upload(
             &atan
                 .iter()
                 .flat_map(|v| v.to_le_bytes())
                 .collect::<Vec<u8>>(),
         );
-        let pos_b = Buf::alloc(n * 4);
+        let pos_b = Buf::alloc(n * 4, "pos_b");
         pos_b.upload(
             &(0..n as i32)
                 .flat_map(|v| v.to_le_bytes())
                 .collect::<Vec<u8>>(),
         );
-        let idsb = Buf::alloc(n * 4);
+        let idsb = Buf::alloc(n * 4, "idsb");
         idsb.upload(&ids_i32);
 
         let mut tb_w8: HashMap<String, Buf> = HashMap::new();
@@ -668,9 +722,9 @@ impl Forward {
             // int8-resident weights (k_gemm_i8): no host-side widening, so the
             // resident weight set is exactly the packed artifact size.
             wbytes += wb.len();
-            let bw = Buf::alloc(wb.len());
+            let bw = Buf::alloc(wb.len(), name.clone());
             bw.upload(&wb);
-            let bs = Buf::alloc(sb.len());
+            let bs = Buf::alloc(sb.len(), format!("{name} [scales]"));
             bs.upload(&sb);
             tb_w8.insert(name.clone(), bw);
             tb_s.insert(name.clone(), bs);
@@ -678,7 +732,7 @@ impl Forward {
         }
         let mut gains: HashMap<String, Buf> = HashMap::new();
         for (name, bytes) in &gains_host {
-            let b = Buf::alloc(bytes.len());
+            let b = Buf::alloc(bytes.len(), name.clone());
             b.upload(bytes);
             gains.insert(name.clone(), b);
         }
@@ -733,38 +787,41 @@ impl Forward {
         }
 
         // ---- workspace
-        let x_b = Buf::alloc(n * h_dim * 8);
-        let x2_b = Buf::alloc(n * h_dim * 8);
-        let h_b = Buf::alloc(n * h_dim * 4);
-        let a_b = Buf::alloc(n * h_dim * 4);
-        let step_b = Buf::alloc(8);
-        let amax_b = Buf::alloc(4);
-        let q_raw_b = Buf::alloc(n * qdim * 4);
-        let k_raw_b = Buf::alloc(n * kvdim * 4);
-        let v_b = Buf::alloc(n * kvdim * 4);
-        let qn_b = Buf::alloc(n * qdim * 4);
-        let kn_b = Buf::alloc(n * kvdim * 4);
-        let q_fx_b = Buf::alloc(n * qdim * 4);
-        let k_fx_b = Buf::alloc(n * qdim * 4);
-        let qa_b = Buf::alloc(n * qdim * 4);
-        let ka_b = Buf::alloc(n * qdim * 4);
-        let qs_b = Buf::alloc(8);
-        let ks_b = Buf::alloc(8);
-        let va_b = Buf::alloc(n * kvdim * 4);
-        let vs_b = Buf::alloc(8);
-        let sc_b = Buf::alloc(n * nh * n * 4);
-        let probs_b = Buf::alloc(n * nh * n * 8);
-        let attn_b = Buf::alloc(n * qdim * 8);
-        let o_out_b = Buf::alloc(n * h_dim * 8);
-        let act_b = Buf::alloc(n * inter * 8);
-        let g_rawb = Buf::alloc(n * inter * 4);
-        let u_rawb = Buf::alloc(n * inter * 4);
-        let d_outb = Buf::alloc(n * h_dim * 8);
-        let err_b = Buf::alloc(4);
-        let logits_b = Buf::alloc(n * vocab * 8);
+        let x_b = Buf::alloc(n * h_dim * 8, "x_b");
+        let x2_b = Buf::alloc(n * h_dim * 8, "x2_b");
+        let h_b = Buf::alloc(n * h_dim * 4, "h_b");
+        let a_b = Buf::alloc(n * h_dim * 4, "a_b");
+        let step_b = Buf::alloc(8, "step_b");
+        let amax_b = Buf::alloc(4, "amax_b");
+        let q_raw_b = Buf::alloc(n * qdim * 4, "q_raw_b");
+        let k_raw_b = Buf::alloc(n * kvdim * 4, "k_raw_b");
+        let v_b = Buf::alloc(n * kvdim * 4, "v_b");
+        let qn_b = Buf::alloc(n * qdim * 4, "qn_b");
+        let kn_b = Buf::alloc(n * kvdim * 4, "kn_b");
+        let q_fx_b = Buf::alloc(n * qdim * 4, "q_fx_b");
+        let k_fx_b = Buf::alloc(n * qdim * 4, "k_fx_b");
+        let qa_b = Buf::alloc(n * qdim * 4, "qa_b");
+        let ka_b = Buf::alloc(n * qdim * 4, "ka_b");
+        let qs_b = Buf::alloc(8, "qs_b");
+        let ks_b = Buf::alloc(8, "ks_b");
+        let va_b = Buf::alloc(n * kvdim * 4, "va_b");
+        let vs_b = Buf::alloc(8, "vs_b");
+        let sc_b = Buf::alloc(n * nh * n * 4, "sc_b");
+        let probs_b = Buf::alloc(n * nh * n * 8, "probs_b");
+        let attn_b = Buf::alloc(n * qdim * 8, "attn_b");
+        let o_out_b = Buf::alloc(n * h_dim * 8, "o_out_b");
+        let act_b = Buf::alloc(n * inter * 8, "act_b");
+        let g_rawb = Buf::alloc(n * inter * 4, "g_rawb");
+        let u_rawb = Buf::alloc(n * inter * 4, "u_rawb");
+        let d_outb = Buf::alloc(n * h_dim * 8, "d_outb");
+        let err_b = Buf::alloc(4, "err_b");
+        let logits_b = Buf::alloc(n * vocab * 8, "logits_b");
 
         // P2_TRACE: per-stage hash prints + anchor asserts (the tape/None paths keep them, as before)
         let trace = std::env::var("P2_TRACE").is_ok();
+
+        // G19 Phase 0: the allocations are complete — print the budget.
+        vram_budget_report();
 
         Ok(Forward {
             gpu,
@@ -1441,6 +1498,16 @@ impl Forward {
             0.0,
             0.0,
         );
+        // G19 Phase 0: the FIRST completed forward prints the second budget
+        // snapshot — registry is static between load and here, so the
+        // context-free/total delta against the load-time report isolates any
+        // post-load growth (WDDM commit, outside-registry consumers).
+        static RUN_REPORTED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if !RUN_REPORTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            println!("VRAM-BUDGET: snapshot=after-first-forward");
+            vram_budget_report();
+        }
     }
 
     /// Tape-free forward for the miner: no tape, no per-stage downloads.
@@ -1776,19 +1843,19 @@ pub fn overflow_probe() -> Result<String, String> {
         let w8b: Vec<u8> = (0..ROWS * K).map(|_| wv as i8 as u8).collect();
         let s_b: Vec<u8> = 1.0f64.to_le_bytes().to_vec();
 
-        let buf_a = Buf::alloc(a.len());
+        let buf_a = Buf::alloc(a.len(), "buf_a");
         buf_a.upload(&a);
-        let buf_a64 = Buf::alloc(8); // IN_I64=0: the i64 lane stays a null slot
-        let buf_w32 = Buf::alloc(w32.len());
+        let buf_a64 = Buf::alloc(8, "buf_a64"); // IN_I64=0: the i64 lane stays a null slot
+        let buf_w32 = Buf::alloc(w32.len(), "buf_w32");
         buf_w32.upload(&w32);
-        let buf_w8 = Buf::alloc(w8b.len());
+        let buf_w8 = Buf::alloc(w8b.len(), "buf_w8");
         buf_w8.upload(&w8b);
-        let buf_s = Buf::alloc(s_b.len());
+        let buf_s = Buf::alloc(s_b.len(), "buf_s");
         buf_s.upload(&s_b);
-        let buf_out = Buf::alloc(ROWS * 4);
+        let buf_out = Buf::alloc(ROWS * 4, "buf_out");
         buf_out.zero();
-        let buf_out64 = Buf::alloc(8);
-        let buf_err = Buf::alloc(4);
+        let buf_out64 = Buf::alloc(8, "buf_out64");
+        let buf_err = Buf::alloc(4, "buf_err");
         buf_err.zero();
 
         for kname in ["gemm", "gemm_i8"] {
@@ -1906,14 +1973,14 @@ pub fn kat_gemm() -> Result<String, String> {
     let w8b: Vec<u8> = w.iter().map(|v| *v as i8 as u8).collect();
     let s_b: Vec<u8> = s.iter().flat_map(|v| v.to_le_bytes()).collect();
 
-    let buf_a = Buf::alloc(a32.len());
-    let buf_a64 = Buf::alloc(8);
-    let buf_w32 = Buf::alloc(w32.len());
-    let buf_w8 = Buf::alloc(w8b.len());
-    let buf_s = Buf::alloc(s_b.len());
-    let buf_out = Buf::alloc(T * ROWS * 4);
-    let buf_out64 = Buf::alloc(8);
-    let buf_err = Buf::alloc(4);
+    let buf_a = Buf::alloc(a32.len(), "buf_a");
+    let buf_a64 = Buf::alloc(8, "buf_a64");
+    let buf_w32 = Buf::alloc(w32.len(), "buf_w32");
+    let buf_w8 = Buf::alloc(w8b.len(), "buf_w8");
+    let buf_s = Buf::alloc(s_b.len(), "buf_s");
+    let buf_out = Buf::alloc(T * ROWS * 4, "buf_out");
+    let buf_out64 = Buf::alloc(8, "buf_out64");
+    let buf_err = Buf::alloc(4, "buf_err");
     buf_a.upload(&a32);
     buf_w32.upload(&w32);
     buf_w8.upload(&w8b);
@@ -2029,13 +2096,13 @@ pub fn kat_gemm_tiled() -> Result<String, String> {
     let w8b: Vec<u8> = w.iter().map(|v| *v as i8 as u8).collect();
     let s_b: Vec<f64> = s.clone();
     let s_b: Vec<u8> = s_b.iter().flat_map(|v| v.to_le_bytes()).collect();
-    let buf_a = Buf::alloc(a32.len());
-    let buf_a64 = Buf::alloc(8);
-    let buf_w8 = Buf::alloc(w8b.len());
-    let buf_s = Buf::alloc(s_b.len());
-    let buf_out = Buf::alloc(T * ROWS * 4);
-    let buf_out64 = Buf::alloc(8);
-    let buf_err = Buf::alloc(4);
+    let buf_a = Buf::alloc(a32.len(), "buf_a");
+    let buf_a64 = Buf::alloc(8, "buf_a64");
+    let buf_w8 = Buf::alloc(w8b.len(), "buf_w8");
+    let buf_s = Buf::alloc(s_b.len(), "buf_s");
+    let buf_out = Buf::alloc(T * ROWS * 4, "buf_out");
+    let buf_out64 = Buf::alloc(8, "buf_out64");
+    let buf_err = Buf::alloc(4, "buf_err");
     buf_a.upload(&a32);
     buf_w8.upload(&w8b);
     buf_s.upload(&s_b);
