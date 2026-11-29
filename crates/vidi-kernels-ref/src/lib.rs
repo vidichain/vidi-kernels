@@ -21,6 +21,7 @@ pub const GAIN: i64 = 1 << ACT_Q;
 pub const I32_MIN: i64 = i32::MIN as i64;
 pub const I32_MAX: i64 = i32::MAX as i64;
 
+pub mod digest;
 pub mod engine;
 pub mod fx;
 pub mod pack;
