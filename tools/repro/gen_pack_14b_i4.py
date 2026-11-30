@@ -185,7 +185,12 @@ def main():
         "model": "qwen3-14b-base",
         "quant": "i4v1",
         "tied": tied,
-        "n_tokens": 388,
+        "n_tokens": 384,
+        # the payload/scales WRITE order, explicit: Rust serde_json maps sort
+        # object keys alphabetically, so index iteration cannot recover this
+        # order on the consumer side (34zM1 §7-2b live-fire lesson)
+        "order": list(index.keys()),
+        "note": "n_tokens=384: the spike reconciliation unit (p0-06b ids). The miner's 388-row autoregressive face (384+4 sampled continuations) is a §7-2b window concern, not a pack field.",
         "config": cfg,
         "ids": {"file": os.path.join(P0DIR, "ids.i64.bin"), "sha16": sha16(ids.astype("<i8").tobytes())},
         "weights": {"dtype": "i4+scale-f64", "bin": "weights.i4.bin", "sha16": payload_sha, "index": index},

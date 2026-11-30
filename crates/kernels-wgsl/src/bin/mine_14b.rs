@@ -1467,6 +1467,16 @@ fn consume(p: &[i64], idx: &[usize], draw: u64, q: i32) -> usize {
 
 fn main() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/p0-14b");
+    // 34zM1 spike: VIDI_I4_PACK=<dir> swaps the WEIGHT face to the int4 pack
+    // (payload + scales + expected-i4); gains/ids stay on the p0-14b vector
+    // set — those faces are quantization-independent and byte-identical.
+    let i4dir = std::env::var("VIDI_I4_PACK").ok().map(PathBuf::from);
+    let i4man: serde_json::Value = match &i4dir {
+        Some(d) => serde_json::from_str(&String::from_utf8(read(&d.join("manifest.json"))).unwrap())
+            .expect("i4 manifest"),
+        None => serde_json::Value::Null,
+    };
+    let i4index = i4man["weights"]["index"].as_object().cloned();
     let man: serde_json::Value =
         serde_json::from_str(&String::from_utf8(read(&dir.join("manifest.json"))).unwrap())
             .expect("manifest");
@@ -1494,21 +1504,53 @@ fn main() {
             );
         }
     }
-    let w8_i8 = read(&dir.join("expected/pack/model.embed_tokens.weight.w8.bin"));
-    let s_bytes = read(&dir.join("expected/pack/model.embed_tokens.weight.s.bin"));
+    let (w8_i8, s_bytes) = match (&i4dir, &i4index) {
+        (Some(d), Some(ix)) => {
+            let e = ix.get("model.embed_tokens.weight").expect("i4 embed face missing");
+            assert_eq!(e["fmt"].as_str().unwrap(), "i8t", "embed face must be i8t");
+            let mut f = std::fs::File::open(d.join("weights.i4.bin")).expect("i4 payload");
+            use std::io::{Read as _, Seek as _, SeekFrom};
+            f.seek(SeekFrom::Start(e["offset"].as_u64().unwrap())).unwrap();
+            let mut w8 = vec![0u8; e["count"].as_u64().unwrap() as usize];
+            f.read_exact(&mut w8).unwrap();
+            (w8, e["scale"].as_f64().unwrap().to_le_bytes().to_vec())
+        }
+        _ => (
+            read(&dir.join("expected/pack/model.embed_tokens.weight.w8.bin")),
+            read(&dir.join("expected/pack/model.embed_tokens.weight.s.bin")),
+        ),
+    };
     let ids_bytes = read(&dir.join("ids.i64.bin"));
     let fixture_ids: Vec<i64> = ids_bytes
         .chunks_exact(8)
         .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
         .take(n_man)
         .collect();
-    let exp_tape: Vec<String> = man["expected"]["tape"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_str().unwrap().to_string())
-        .collect();
-    let exp_logits_full = read(&dir.join("expected/logits.bin"));
+    let (exp_tape, exp_logits_full) = match &i4dir {
+        Some(d) => {
+            let m2: serde_json::Value = serde_json::from_str(&String::from_utf8(
+                read(&d.join("manifest.expected-i4.json")),
+            )
+            .unwrap())
+            .expect("i4 expected manifest");
+            let tape = m2["expected"]["tape"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect::<Vec<_>>();
+            (tape, read(&d.join("expected/logits.i4.bin")))
+        }
+        None => (
+            man["expected"]["tape"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect(),
+            read(&dir.join("expected/logits.bin")),
+        ),
+    };
 
     // ---- U4 mining fixtures (pre-registered readout thresholds §1, in internal ops archive)
     let u4dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/u4-mining");
@@ -1952,8 +1994,80 @@ fn main() {
         {
             continue; // gains
         }
-        let wb = read(&dir.join(format!("expected/pack/{sani}.w8.bin")));
-        let sb = read(&dir.join(format!("expected/pack/{sani}.s.bin")));
+        let (wb, sb) = match (&i4dir, &i4index) {
+            (Some(d), Some(ix)) => {
+                let e = ix.get(name).expect("i4 index missing tensor");
+                use std::io::{Read as _, Seek as _, SeekFrom};
+                let mut f = std::fs::File::open(d.join("weights.i4.bin")).expect("i4 payload");
+                let wbv;
+                let sbv;
+                match e["fmt"].as_str().unwrap() {
+                    "i4r" => {
+                        let rows = e["rows"].as_u64().unwrap() as usize;
+                        let cols = e["cols"].as_u64().unwrap() as usize;
+                        let n = (cols + 1) / 2;
+                        f.seek(SeekFrom::Start(e["offset"].as_u64().unwrap())).unwrap();
+                        let mut packed = vec![0u8; rows * n];
+                        f.read_exact(&mut packed).unwrap();
+                        wbv = {
+                            let mut v = Vec::with_capacity(rows * cols);
+                            for r in 0..rows {
+                                let row = &packed[r * n..(r + 1) * n];
+                                for c in 0..cols {
+                                    let byte = row[c / 2];
+                                    let nib = if c % 2 == 0 { byte & 0xF } else { byte >> 4 };
+                                    // two's-complement nibble -> i8 domain byte
+                                    v.push(if nib >= 8 { (nib as i8 - 16) as u8 } else { nib as u8 });
+                                }
+                            }
+                            v
+                        };
+                        // scale rows: the scales FILE order is the manifest
+                        // "order" array (the payload/scales write order) — NOT
+                        // index iteration, because serde_json maps sort keys
+                        // alphabetically while the writer used per-shard order
+                        // (the embed scalar's slot sits wherever its shard sat;
+                        // live-fire §7-2b lesson: BTreeMap order mis-spanned
+                        // every scale row past the first shard boundary)
+                        let order = i4man["order"].as_array().expect("i4 manifest order array");
+                        let scales_before: u64 = order
+                            .iter()
+                            .map(|v| v.as_str().unwrap())
+                            .take_while(|k2| *k2 != name)
+                            .filter_map(|k2| ix.get(k2))
+                            .map(|e2| {
+                                if e2["fmt"].as_str().unwrap() == "i4r" {
+                                    e2["rows"].as_u64().unwrap()
+                                } else {
+                                    1
+                                }
+                            })
+                            .sum();
+                        let mut sf = std::fs::File::open(d.join("scales.f64.bin")).expect("i4 scales");
+                        sf.seek(SeekFrom::Start(scales_before * 8)).unwrap();
+                        let mut sbraw = vec![0u8; rows * 8];
+                        sf.read_exact(&mut sbraw).unwrap();
+                        sbv = sbraw;
+                    }
+                    "i8t" => {
+                        let count = e["count"].as_u64().unwrap() as usize;
+                        f.seek(SeekFrom::Start(e["offset"].as_u64().unwrap())).unwrap();
+                        wbv = {
+                            let mut b = vec![0u8; count];
+                            f.read_exact(&mut b).unwrap();
+                            b
+                        };
+                        sbv = e["scale"].as_f64().unwrap().to_le_bytes().to_vec();
+                    }
+                    other => panic!("unknown i4 fmt: {other}"),
+                }
+                (wbv, sbv)
+            }
+            _ => (
+                read(&dir.join(format!("expected/pack/{sani}.w8.bin"))),
+                read(&dir.join(format!("expected/pack/{sani}.s.bin"))),
+            ),
+        };
         if fastgemm {
             // k-major packing: word[k*ROWSP4 + (r>>2)], byte j = the int8 of row 4q+j (LE)
             let shp = index.get(name).unwrap()["shape"]
