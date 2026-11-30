@@ -1062,12 +1062,13 @@ impl Forward {
             // immediately: the pre-slot state is "compute done".
             ck(unsafe { cuEventRecord(self.compute_done[i], self.gpu.s0) }, "compute_done seed");
         }
-        // per-layer staging bytes: w8 = h*(qdim + 2*kvdim + h + 3*inter);
-        // scales = 8 bytes * (qdim + 2*kvdim + 3*h + 2*inter) rows.
-        let h = self.h_dim;
-        let (qd, kvd, it) = (self.qdim, self.kvdim, self.inter);
-        let w8_total = h * (qd + 2 * kvd + h + 3 * it);
-        let sc_total = 8 * (qd + 2 * kvd + 3 * h + 2 * it);
+        // per-layer staging bytes (34zV2: exact per-tensor sum). q/k/v/o/gate/
+        // up/down rows are qd, kvd, kvd, h, it, it, h against cols h, h, h, qd,
+        // h, h, it — so w8 = h*(2*qd + 2*kvd + 3*it) and scales = 8*(qd + 2*kvd
+        // + 2*h + 2*it). The old formula wrote the o_proj term as h*h, exact
+        // only when qd==h (Qwen3-8B); the 0.6B pack (qd=2h) under-allocated the
+        // pinned slot and the last upload ran off its end.
+        let (w8_total, sc_total) = staging_bytes_for(self.h_dim, self.qdim, self.kvdim, self.inter);
         self.staging_bytes = w8_total + sc_total;
         for i in 0..2 {
             let mut p: *mut c_void = std::ptr::null_mut();
@@ -1965,6 +1966,16 @@ impl Forward {
     }
 }
 
+/// 34zV2: per-layer streaming staging bytes (w8, scales) from the manifest
+/// dims — the exact per-tensor sum (see `streaming_setup`); extracted pure so
+/// the formula stays unit-pinned for both pack shapes.
+pub fn staging_bytes_for(h: usize, qd: usize, kvd: usize, it: usize) -> (usize, usize) {
+    (
+        h * (2 * qd + 2 * kvd + 3 * it),
+        8 * (qd + 2 * kvd + 2 * h + 2 * it),
+    )
+}
+
 /// B1b-2 verification: set_ids must be a bit-exact round-trip. Loads the pack
 /// through the canonical path, re-feeds the SAME ids through set_ids, and
 /// reconciles the logits byte-for-byte against the pack's expected logits.
@@ -2583,6 +2594,25 @@ pub fn kat_gemm_tiled() -> Result<String, String> {
 #[cfg(test)]
 mod kat_gate_tests {
     use super::{kat_check_arm, KAT_FAIL_MARKER};
+
+    /// 34zV2 first item: the streaming staging formula must equal the exact
+    /// per-tensor byte sum for BOTH shipping pack shapes. The old formula
+    /// wrote o_proj as h*h — byte-exact only when qd==h (Qwen3-8B); the
+    /// 0.6B pack (qd=2h) under-allocated its pinned slot by 1,040,384 B and
+    /// the down_proj upload ran off the end (CUDA_ERROR_INVALID_VALUE).
+    #[test]
+    fn staging_bytes_match_tensor_sums() {
+        // Qwen3-8B dims (qd == h): identical to the old formula's output.
+        assert_eq!(
+            super::staging_bytes_for(4096, 4096, 1024, 12288),
+            (192_937_984, 311_296)
+        );
+        // p0-06b dims (qd = 2h): w8 must include o_proj at h*qd.
+        assert_eq!(
+            super::staging_bytes_for(1024, 2048, 1024, 3072),
+            (15_728_640, 98_304)
+        );
+    }
 
     /// The corrupt-injection gate (B1b-2a): the KAT's rejection branch must
     /// fire on a corrupted expectation — proving "ran, compared, mismatched,
