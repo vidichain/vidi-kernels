@@ -598,3 +598,67 @@ extern "C" __global__ void k_addres(const i64* x, const i64* d, i64* out, unsign
         out[idx] = x[idx] + d[idx];
     }
 }
+
+// ---------------- 34zM1 §7-3: int4-resident twins ----------------
+// The int4 pack (p14-i4, quant i4v1) stores proj/mlp/lm_head weights as
+// two's-complement low nibbles — low nibble first, row-major, with a
+// (K+1)/2-byte row stride and one f64 scale per row. The unpack (nibble ->
+// sign-extended int8) happens in registers per element, so the resident
+// weight set stays at the packed size (~1/2 of the int8 face — the whole
+// point of the 14B@int4 route). Everything else — the k-ascending MAC order,
+// the 512-K block boundary, the i64 carrier, the block-bound guard, the
+// scale/rounding faces — is the k_gemm discipline verbatim. Bit-exactness
+// against k_gemm/k_gemm_i8 is asserted by the host KAT (single-tensor)
+// and the full-forward reconciliation against the oracle int4 face.
+
+extern "C" __global__ void k_gemm_i4(const int* a32, const i64* a64, const unsigned char* w4,
+                                     const double* s, int* out32, i64* out64, unsigned* err,
+                                     unsigned T, unsigned K, unsigned ROWS, unsigned MODE,
+                                     unsigned IN_I64, double vs, double gainf, double stepa,
+                                     unsigned out32mode) {
+    unsigned NE = T * ROWS;
+    unsigned griddim = gridDim.x * blockDim.x;
+    unsigned HS = (K + 1u) / 2u;
+    for (unsigned idx = blockIdx.x * blockDim.x + threadIdx.x; idx < NE; idx += griddim) {
+        unsigned t = idx / ROWS;
+        unsigned r = idx % ROWS;
+        const unsigned char* wrow = w4 + (size_t)r * HS;
+        i64 total = 0;
+        unsigned k0 = 0;
+        while (k0 < K) {
+            i64 blk = 0;
+            unsigned k1 = k0 + 512u < K ? k0 + 512u : K;
+            for (unsigned k = k0; k < k1; ++k) {
+                unsigned byte = wrow[k >> 1];
+                unsigned nib = (k & 1u) ? ((byte >> 4) & 0xFu) : (byte & 0xFu);
+                i64 w = (nib >= 8u) ? (i64)nib - 16 : (i64)nib;
+                i64 av = IN_I64 ? a64[t * K + k] : (i64)a32[t * K + k];
+                blk += av * w;
+            }
+            if (IN_I64 == 0 && (blk > 2147483647LL || blk < -2147483648LL)) {
+                atomicExch(&err[0], 1u);   // C5 block-bound guard: overflow = reject
+            }
+            total += blk;
+            k0 = k1;
+        }
+        if (MODE == 0) {
+            double v = ((double)total * stepa) * s[r];
+            out32[idx] = round_clamp_i32(v);
+        } else if (MODE == 1) {
+            double v = (((double)total * vs) * s[r]) / gainf;
+            out64[idx] = (i64)round_clamp_i32(v);
+        } else if (MODE == 2) {
+            double v = (double)total * s[r];
+            out64[idx] = (i64)round_clamp_i32(v);
+        } else if (out32mode) {
+            long long iv = llrint(((double)total * s[r]) / gainf);
+            if (iv > 2147483647LL || iv < -2147483648LL) {
+                atomicExch(&err[0], 2u);
+            }
+            ((int*)out64)[idx] = (int)iv;
+        } else {
+            double v = ((double)total * s[r]) / gainf;
+            out64[idx] = (i64)rint(v);
+        }
+    }
+}
