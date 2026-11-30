@@ -64,6 +64,19 @@ extern "system" {
     ) -> CUresult;
     fn cuCtxSynchronize() -> CUresult;
     fn cuGetErrorName(code: CUresult, name: *mut *const c_char) -> CUresult;
+    // G19 Phase 2 (layer streaming): streams, events, async H2D, pinned host.
+    fn cuStreamCreate(s: *mut *mut c_void, flags: u32) -> CUresult;
+    fn cuStreamWaitEvent(stream: *mut c_void, ev: *mut c_void, flags: u32) -> CUresult;
+    fn cuEventSynchronize(ev: *mut c_void) -> CUresult;
+    fn cuMemcpyHtoDAsync_v2(
+        dst: u64,
+        src: *const c_void,
+        n: usize,
+        stream: *mut c_void,
+    ) -> CUresult;
+    fn cuMemHostAlloc(p: *mut *mut c_void, size: usize, flags: u32) -> CUresult;
+    fn cuMemFreeHost(p: *mut c_void) -> CUresult;
+    fn cuMemFree_v2(ptr: u64) -> CUresult;
 }
 
 fn ck(code: CUresult, what: &str) {
@@ -188,6 +201,34 @@ impl Buf {
             );
         }
     }
+    /// G19 Phase 2: stream-ordered H2D from PINNED host memory. `data` must
+    /// stay valid until the copy completes (the caller gates reuse via the
+    /// upload_done event recorded on the same stream after this call).
+    fn upload_async(&self, data: &[u8], stream: *mut c_void) {
+        assert!(
+            data.len() <= self.bytes,
+            "upload {} > buf {}",
+            data.len(),
+            self.bytes
+        );
+        if !data.is_empty() {
+            ck(
+                unsafe {
+                    cuMemcpyHtoDAsync_v2(self.ptr, data.as_ptr() as *const c_void, data.len(), stream)
+                },
+                "cuMemcpyHtoDAsync",
+            );
+        }
+    }
+    /// G19 Phase 2: explicit device free for streaming ring Bufs (Buf is
+    /// Copy with no Drop — a plain drop would leak the allocation). Also
+    /// removes the entry from the VRAM registry so budget reports stay honest.
+    fn release(self) {
+        if let Ok(mut v) = VRAM_ALLOCS.lock() {
+            v.retain(|(_, _, p)| *p != self.ptr);
+        }
+        ck(unsafe { cuMemFree_v2(self.ptr) }, "cuMemFree");
+    }
     fn zero(&self) {
         ck(
             unsafe { cuMemsetD8_v2(self.ptr, 0, self.bytes) },
@@ -238,6 +279,12 @@ struct Gpu {
     /// P3_PROFILE: (kernel name, start/end event) pairs; after the bench sync, prof_report aggregates and destroys them
     prof: RefCell<Vec<(&'static str, *mut c_void, *mut c_void)>>,
     profiling: bool,
+    /// G19 Phase 2: explicit compute stream for streaming mode (null = the
+    /// legacy default stream, the pre-Phase-2 behavior). An explicit stream is
+    /// REQUIRED for the upload pipeline: the legacy default stream carries
+    /// implicit full-device synchronization, which would serialize every S1
+    /// upload against the compute kernels and hide nothing.
+    s0: *mut c_void,
 }
 
 fn evt_create() -> *mut c_void {
@@ -262,7 +309,7 @@ impl Gpu {
             let e0 = evt_create();
             let e1 = evt_create();
             ck(
-                unsafe { cuEventRecord(e0, std::ptr::null_mut()) },
+                unsafe { cuEventRecord(e0, self.s0) },
                 "evRecord0",
             );
             Some((e0, e1))
@@ -280,7 +327,7 @@ impl Gpu {
                     1,
                     1,
                     0,
-                    std::ptr::null_mut(),
+                    self.s0,
                     ptrs.as_mut_ptr(),
                     std::ptr::null_mut(),
                 )
@@ -562,6 +609,29 @@ pub struct Forward {
     x_in_bytes: std::cell::RefCell<Option<Vec<u8>>>,
     /// post-L0 hidden bytes from the most recent taped run (tape[0] content)
     tape0_bytes: std::cell::RefCell<Option<Vec<u8>>>,
+    // ---- G19 Phase 2 layer streaming (VRAM_LAYER_STREAM=1; every face here
+    // is inert while `streaming` is false — the non-streaming behavior is
+    // byte-for-byte the pre-Phase-2 behavior).
+    streaming: bool,
+    /// true = read layer tensors from the pack files at upload time (low-RAM
+    /// hosts, e.g. 221 at 7.2G < 7.6GiB resident weights); false = the bytes
+    /// were retained in host RAM at load.
+    host_pread: bool,
+    pack_dir_buf: PathBuf,
+    /// ram-mode host bytes for the layer projection tensors (w8 / scales),
+    /// keyed exactly like tb_w8/tb_s.
+    layer_w8_ram: HashMap<String, Vec<u8>>,
+    layer_s_ram: HashMap<String, Vec<u8>>,
+    /// upload stream S1 + per-slot completion events. upload_done[s] fires
+    /// when slot s's device buffers are fully resident; compute_done[s] is
+    /// recorded on s0 after slot s's layer body finishes.
+    upload_stream: *mut c_void,
+    upload_done: [*mut c_void; 2],
+    compute_done: [*mut c_void; 2],
+    /// pinned host staging, one block per slot (layer tensors laid out
+    /// contiguously; reused under the same upload_done cadence as the slot).
+    staging: [*mut c_void; 2],
+    staging_bytes: usize,
 }
 
 impl Forward {
@@ -603,10 +673,25 @@ impl Forward {
         println!("compute capability: {}.{}", dev.cc.0, dev.cc.1);
         let funcs = dev.funcs;
         let profiling = std::env::var("P3_PROFILE").is_ok();
+        let streaming = std::env::var("VRAM_LAYER_STREAM").is_ok();
+        // G19 Phase 2: VRAM_LAYER_HOST=pread re-reads layer tensors from the
+        // pack files at upload time instead of retaining ~7.6GiB of host
+        // bytes (the low-RAM host mode; 221 at 7.2G is the launch case).
+        let host_pread =
+            streaming && std::env::var("VRAM_LAYER_HOST").map(|v| v == "pread").unwrap_or(false);
+        let s0 = if streaming {
+            let mut s: *mut c_void = std::ptr::null_mut();
+            ck(unsafe { cuStreamCreate(&mut s, 0) }, "cuStreamCreate s0");
+            println!("VRAM-LAYER-STREAM: enabled (explicit compute stream s0)");
+            s
+        } else {
+            std::ptr::null_mut()
+        };
         let gpu = Gpu {
             funcs,
             prof: RefCell::new(Vec::new()),
             profiling,
+            s0,
         };
 
         // ---- side-load: all expected pack tensors + gains + ids
@@ -712,6 +797,11 @@ impl Forward {
         let mut tb_s: HashMap<String, Buf> = HashMap::new();
         let mut tcount = 0;
         let mut wbytes: usize = 0;
+        // G19 Phase 2: in streaming mode the layer projection tensors skip
+        // device residency here — the ring uploads them per layer at run
+        // time (ram-mode bytes retained above, pread-mode re-read from disk).
+        let mut layer_w8_ram: HashMap<String, Vec<u8>> = HashMap::new();
+        let mut layer_s_ram: HashMap<String, Vec<u8>> = HashMap::new();
         for name in index.keys() {
             if name.ends_with("q_norm.weight")
                 || name.ends_with("k_norm.weight")
@@ -721,12 +811,21 @@ impl Forward {
             {
                 continue;
             }
+            let is_layer_proj = name.starts_with("model.layers.");
             let sani = name.replace('/', "__");
             let wb = try_read(&pack_dir.join(format!("expected/pack/{sani}.w8.bin")))?;
             let sb = try_read(&pack_dir.join(format!("expected/pack/{sani}.s.bin")))?;
             // int8-resident weights (k_gemm_i8): no host-side widening, so the
             // resident weight set is exactly the packed artifact size.
             wbytes += wb.len();
+            if streaming && is_layer_proj {
+                if !host_pread {
+                    layer_w8_ram.insert(name.clone(), wb);
+                    layer_s_ram.insert(name.clone(), sb);
+                }
+                tcount += 1;
+                continue;
+            }
             let bw = Buf::alloc(wb.len(), name.clone());
             bw.upload(&wb);
             let bs = Buf::alloc(sb.len(), format!("{name} [scales]"));
@@ -781,8 +880,16 @@ impl Forward {
                 ("mlp.down_proj.weight", false),
             ] {
                 let key = format!("model.layers.{li}.{tail}");
+                // G19 Phase 2: streaming mode does not keep layer projections
+                // in tb_w8 (they live on the ring). ram mode has the bytes in
+                // the host maps; pread mode re-reads at upload time and this
+                // loop just read every file once — presence is proven either way.
                 let have = if is_gain {
                     gains.contains_key(&key)
+                } else if streaming && host_pread {
+                    true
+                } else if streaming {
+                    layer_w8_ram.contains_key(&key)
                 } else {
                     tb_w8.contains_key(&key)
                 };
@@ -830,7 +937,7 @@ impl Forward {
         // G19 Phase 0: the allocations are complete — print the budget.
         vram_budget_report();
 
-        Ok(Forward {
+        let mut fwd = Forward {
             gpu,
             dev_name,
             n,
@@ -895,8 +1002,136 @@ impl Forward {
             x_in_bytes: std::cell::RefCell::new(None),
             tape0_bytes: std::cell::RefCell::new(None),
             cur_n: n,
-        })
+            streaming,
+            host_pread,
+            pack_dir_buf: pack_dir.to_path_buf(),
+            layer_w8_ram,
+            layer_s_ram,
+            upload_stream: std::ptr::null_mut(),
+            upload_done: [std::ptr::null_mut(); 2],
+            compute_done: [std::ptr::null_mut(); 2],
+            staging: [std::ptr::null_mut(); 2],
+            staging_bytes: 0,
+        };
+        if streaming {
+            fwd.streaming_setup()?;
+        }
+        Ok(fwd)
     }
+
+    /// G19 Phase 2: create the upload stream, per-slot events and pinned
+    /// staging blocks, then prefill slots 0 and 1 (layers 0 and 1). Called
+    /// once from load AFTER the Forward value is fully constructed. The
+    /// staging size is computed analytically from the manifest dims — every
+    /// layer shares identical projection shapes.
+    fn streaming_setup(&mut self) -> Result<(), String> {
+        let mut s: *mut c_void = std::ptr::null_mut();
+        ck(unsafe { cuStreamCreate(&mut s, 0) }, "cuStreamCreate s1");
+        self.upload_stream = s;
+        for i in 0..2 {
+            self.upload_done[i] = evt_create();
+            self.compute_done[i] = evt_create();
+            // an event recorded on an empty (already-drained) s0 fires
+            // immediately: the pre-slot state is "compute done".
+            ck(unsafe { cuEventRecord(self.compute_done[i], self.gpu.s0) }, "compute_done seed");
+        }
+        // per-layer staging bytes: w8 = h*(qdim + 2*kvdim + h + 3*inter);
+        // scales = 8 bytes * (qdim + 2*kvdim + 3*h + 2*inter) rows.
+        let h = self.h_dim;
+        let (qd, kvd, it) = (self.qdim, self.kvdim, self.inter);
+        let w8_total = h * (qd + 2 * kvd + h + 3 * it);
+        let sc_total = 8 * (qd + 2 * kvd + 3 * h + 2 * it);
+        self.staging_bytes = w8_total + sc_total;
+        for i in 0..2 {
+            let mut p: *mut c_void = std::ptr::null_mut();
+            ck(
+                unsafe { cuMemHostAlloc(&mut p, self.staging_bytes, 0) },
+                "cuMemHostAlloc",
+            );
+            self.staging[i] = p;
+        }
+        println!(
+            "VRAM-LAYER-STREAM: ring=2 slots staging={}B/slot mode={}",
+            self.staging_bytes,
+            if self.host_pread { "pread" } else { "ram" }
+        );
+        self.kick_layer_upload(0, 0)?;
+        self.kick_layer_upload(1, 1)?;
+        Ok(())
+    }
+
+    /// G19 Phase 2: upload layer `li` into ring slot `slot` on the upload
+    /// stream. The caller guarantees the slot's previous occupant's compute
+    /// has completed (fresh events at prefill; compute_done[slot'] during the
+    /// loop). Bytes come from the ram maps or a fresh pack-file read.
+    fn kick_layer_upload(&mut self, li: usize, slot: usize) -> Result<(), String> {
+        let stage = self.staging[slot] as *mut u8;
+        let mut off = 0usize;
+        let mut names: Vec<String> = Vec::new();
+        let tails = [
+            "self_attn.q_proj.weight",
+            "self_attn.k_proj.weight",
+            "self_attn.v_proj.weight",
+            "self_attn.o_proj.weight",
+            "mlp.gate_proj.weight",
+            "mlp.up_proj.weight",
+            "mlp.down_proj.weight",
+        ];
+        for tail in tails {
+            let name = format!("model.layers.{li}.{tail}");
+            let sani = name.replace('/', "__");
+            // ram mode hands over a clone; pread mode reads the pack file.
+            let (wb, sb) = if self.host_pread {
+                (
+                    try_read(&self.pack_dir_buf.join(format!("expected/pack/{sani}.w8.bin")))?,
+                    try_read(&self.pack_dir_buf.join(format!("expected/pack/{sani}.s.bin")))?,
+                )
+            } else {
+                (
+                    self.layer_w8_ram
+                        .get(&name)
+                        .ok_or_else(|| format!("streaming: ram bytes missing for {name}"))?
+                        .clone(),
+                    self.layer_s_ram
+                        .get(&name)
+                        .ok_or_else(|| format!("streaming: ram scales missing for {name}"))?
+                        .clone(),
+                )
+            };
+            unsafe {
+                std::ptr::copy_nonoverlapping(wb.as_ptr(), stage.add(off), wb.len());
+            }
+            let bw = Buf::alloc(wb.len(), name.clone());
+            unsafe {
+                bw.upload_async(
+                    std::slice::from_raw_parts(stage.add(off), wb.len()),
+                    self.upload_stream,
+                )
+            };
+            off += wb.len();
+            unsafe {
+                std::ptr::copy_nonoverlapping(sb.as_ptr(), stage.add(off), sb.len());
+            }
+            let bs = Buf::alloc(sb.len(), format!("{name} [scales]"));
+            unsafe {
+                bs.upload_async(
+                    std::slice::from_raw_parts(stage.add(off), sb.len()),
+                    self.upload_stream,
+                )
+            };
+            off += sb.len();
+            self.tb_w8.insert(name.clone(), bw);
+            self.tb_s.insert(name.clone(), bs);
+            names.push(name);
+        }
+        let _ = names;
+        ck(
+            unsafe { cuEventRecord(self.upload_done[slot], self.upload_stream) },
+            "upload_done record",
+        );
+        Ok(())
+    }
+
 
     /// B1b-2c embed anchor (see field docs): sha16 of the embed output from
     /// the most recent taped run.
@@ -1003,7 +1238,15 @@ impl Forward {
         vs: f64,
         stepa: f64,
     ) {
-        let w = self.tb_w8.get(wname).unwrap();
+        // fail-closed with the tensor name — a streaming bookkeeping bug must
+        // name the missing key, never degrade to a bare Option unwrap.
+        let w = self.tb_w8.get(wname).unwrap_or_else(|| {
+            panic!(
+                "gemm weight missing: {wname} (tb_w8.len={} streaming={})",
+                self.tb_w8.len(),
+                self.streaming
+            )
+        });
         let s = self.tb_s.get(wname).unwrap();
         // [a] G16 round 2: the tiled twin needs whole 16-token x 64-row tiles;
         // every other shape keeps the round-1 per-output kernel (same math).
@@ -1041,7 +1284,7 @@ impl Forward {
     /// tape=Some records the tape + prints/asserts anchors (correctness run);
     /// None is pure compute with zero downloads (bench/miner path — P2_TRACE
     /// still prints, exactly as the former closure did).
-    pub fn run(&self, mut tape: Option<&mut Vec<String>>) {
+    pub fn run(&mut self, mut tape: Option<&mut Vec<String>>) {
         let rec = tape.is_some();
         let n = self.cur_n;
         // Buf is a plain handle: local copies, so the x/x2 swap works under &self
@@ -1094,6 +1337,53 @@ impl Forward {
             } else {
                 "L?"
             };
+            // G19 Phase 2: streaming ring rotation (slot = li % 2). The host
+            // waits for this slot's upload, frees its previous occupant (safe:
+            // upload_done[slot] transitively orders after that occupant's
+            // compute_done), then kicks the NEXT layer's upload on S1 — its
+            // copies queue behind the previous occupant's compute_done via a
+            // GPU-side stream wait, so the host never blocks on compute.
+            let slot = li % 2;
+            if self.streaming {
+                ck(
+                    unsafe { cuEventSynchronize(self.upload_done[slot]) },
+                    "upload_done wait",
+                );
+                // Free layer li-2 by NAME PREFIX — slot-indexed bookkeeping
+                // cannot work here: a slot's kick overwrites slot_names before
+                // the previous occupant is freed, which would delete the layer
+                // about to run and leak the one being replaced. The prefix is
+                // the ground truth (each layer's tensors carry its own index).
+                if li >= 2 {
+                    let dead = format!("model.layers.{}.", li - 2);
+                    let victims: Vec<String> = self
+                        .tb_w8
+                        .keys()
+                        .filter(|k| k.starts_with(&dead))
+                        .cloned()
+                        .collect();
+                    for v in victims {
+                        if let Some(b) = self.tb_w8.remove(&v) {
+                            b.release();
+                        }
+                        if let Some(b) = self.tb_s.remove(&v) {
+                            b.release();
+                        }
+                    }
+                }
+                // Kick the NEXT layer. Layers 0 and 1 were prefilled at load —
+                // the first in-loop kick targets layer 2 (at li = 1).
+                if li >= 1 && li + 1 < self.layers {
+                    let ns = (li + 1) % 2;
+                    ck(
+                        unsafe { cuStreamWaitEvent(self.upload_stream, self.compute_done[ns], 0) },
+                        "s1 wait compute_done",
+                    );
+                    if let Err(e) = self.kick_layer_upload(li + 1, ns) {
+                        panic!("streaming upload failed: {e}");
+                    }
+                }
+            }
 
             // 1. input_layernorm
             self.norm(
@@ -1458,6 +1748,14 @@ impl Forward {
             );
             self.addres(&x_b, &self.d_outb, &x2_b, n * self.h_dim);
             std::mem::swap(&mut x_b, &mut x2_b);
+            if self.streaming {
+                // G19 Phase 2: this slot's layer body is fully enqueued —
+                // record the completion gate for the S1 upload pipeline.
+                ck(
+                    unsafe { cuEventRecord(self.compute_done[slot], self.gpu.s0) },
+                    "compute_done record",
+                );
+            }
             if rec {
                 let xb = x_b.download();
                 let hh = sha16(&xb);
@@ -1522,7 +1820,7 @@ impl Forward {
     /// little-endian on the wire only through this Vec). The block-bound
     /// overflow guard is checked fail-closed before anything is returned —
     /// a tripped guard is a hard error, never silently degraded logits.
-    pub fn logits(&self) -> Vec<i64> {
+    pub fn logits(&mut self) -> Vec<i64> {
         self.logits_with_tape().0
     }
 
@@ -1531,7 +1829,7 @@ impl Forward {
     /// No second forward, no stage downloads beyond the 36 x readbacks the
     /// tape itself performs. Default-off call sites gate this behind an env
     /// check in the miner; the packed-forward byte path is untouched.
-    pub fn logits_with_tape(&self) -> (Vec<i64>, Vec<String>) {
+    pub fn logits_with_tape(&mut self) -> (Vec<i64>, Vec<String>) {
         let mut tape = Vec::new();
         self.run(Some(&mut tape));
         let err = u32::from_le_bytes(self.err_b.download().try_into().unwrap());
@@ -1614,7 +1912,7 @@ pub fn run_prototype() {
             .expect("manifest");
     let n = man["n_tokens"].as_u64().unwrap() as usize;
     let vocab = man["config"]["vocab"].as_u64().unwrap() as usize;
-    let fwd = match Forward::load(&dir, n) {
+    let mut fwd = match Forward::load(&dir, n) {
         Ok(f) => f,
         Err(e) => {
             eprintln!("fail-closed: {e}");
@@ -1841,6 +2139,7 @@ pub fn overflow_probe() -> Result<String, String> {
         funcs: dev.funcs,
         prof: RefCell::new(Vec::new()),
         profiling: false,
+        s0: std::ptr::null_mut(),
     };
 
     let mut report = String::new();
@@ -1974,6 +2273,7 @@ pub fn kat_gemm() -> Result<String, String> {
         funcs: dev.funcs,
         prof: RefCell::new(Vec::new()),
         profiling: false,
+        s0: std::ptr::null_mut(),
     };
     let a32: Vec<u8> = a.iter().flat_map(|v| v.to_le_bytes()).collect();
     let w32: Vec<u8> = w.iter().flat_map(|v| v.to_le_bytes()).collect();
@@ -2098,6 +2398,7 @@ pub fn kat_gemm_tiled() -> Result<String, String> {
         funcs: dev.funcs,
         prof: RefCell::new(Vec::new()),
         profiling: false,
+        s0: std::ptr::null_mut(),
     };
     let a32: Vec<u8> = a.iter().flat_map(|v| v.to_le_bytes()).collect();
     let w8b: Vec<u8> = w.iter().map(|v| *v as i8 as u8).collect();
