@@ -460,8 +460,8 @@ pub struct Device {
     funcs: HashMap<&'static str, *mut c_void>,
 }
 
-const KERNEL_NAMES: [&str; 14] = [
-    "norm", "q16amax", "q16quant", "gemm", "gemm_i8", "gemm_i8_tiled", "rope", "scores",
+const KERNEL_NAMES: [&str; 15] = [
+    "norm", "q16amax", "q16quant", "gemm", "gemm_i8", "gemm_i8_tiled", "gemm_i4", "rope", "scores",
     "softmax", "wsum", "silumul", "embed", "embed_i8", "addres",
 ];
 
@@ -635,6 +635,9 @@ pub struct Forward {
     // is inert while `streaming` is false — the non-streaming behavior is
     // byte-for-byte the pre-Phase-2 behavior).
     streaming: bool,
+    /// 34zM1 §7-3: tensors resident as packed int4 nibbles (k_gemm_i4); the
+    /// set names the i4r tensors — embed (i8t) rides the byte paths as usual.
+    i4_fmts: std::collections::HashSet<String>,
     /// true = read layer tensors from the pack files at upload time (low-RAM
     /// hosts, e.g. 221 at 7.2G < 7.6GiB resident weights); false = the bytes
     /// were retained in host RAM at load.
@@ -662,11 +665,24 @@ impl Forward {
     /// unparsable manifest field or dimension mismatch (including `n_tokens`
     /// vs the manifest and the id count) is an Err — never a silent default.
     pub fn load(pack_dir: &Path, n_tokens: usize) -> Result<Forward, String> {
-        let man: serde_json::Value = serde_json::from_str(
+        let mut man: serde_json::Value = serde_json::from_str(
             &String::from_utf8(try_read(&pack_dir.join("manifest.json"))?)
                 .map_err(|e| format!("manifest.json: {e}"))?,
         )
         .map_err(|e| format!("manifest.json: {e}"))?;
+        // 34zM1: i4 packs carry their expected face in a side manifest — merge
+        // it so the startup reconciliation sees a uniform shape.
+        let i4 = man.get("quant").and_then(|v| v.as_str()) == Some("i4v1");
+        if i4 {
+            let m2: serde_json::Value = serde_json::from_str(
+                &String::from_utf8(try_read(&pack_dir.join("manifest.expected-i4.json"))?)
+                    .map_err(|e| format!("manifest.expected-i4.json: {e}"))?,
+            )
+            .map_err(|e| format!("manifest.expected-i4.json: {e}"))?;
+            if let Some(exp) = m2.get("expected") {
+                man["expected"] = exp.clone();
+            }
+        }
         let cfg = man
             .get("config")
             .ok_or_else(|| "manifest field 'config' missing".to_string())?;
@@ -723,17 +739,59 @@ impl Forward {
             .and_then(|i| i.as_object())
             .ok_or_else(|| "manifest field 'weights.index' missing or not an object".to_string())?;
         let mut gains_host: HashMap<String, Vec<u8>> = HashMap::new();
-        for (name, ent) in index {
-            let shape = ent
-                .get("shape")
-                .and_then(|s| s.as_array())
-                .ok_or_else(|| format!("weights.index['{name}'].shape missing or not an array"))?;
-            if shape.len() == 1 {
-                let sani = name.replace('/', "__");
-                gains_host.insert(
-                    name.clone(),
-                    try_read(&pack_dir.join(format!("expected/gains/{sani}.bin")))?,
-                );
+        let quant = man
+            .get("quant")
+            .and_then(|v| v.as_str())
+            .unwrap_or("i8")
+            .to_string();
+        let i4 = quant == "i4v1";
+        if i4 {
+            // p14-i4 (34zM1): gains.i64.bin is one concatenated file; the
+            // manifest's gains_order + gains.counts carry the write order and
+            // the per-face element counts explicitly (cross-language ordering
+            // lesson — never re-derive an order from container defaults).
+            let mut blob = try_read(&pack_dir.join("gains.i64.bin"))?;
+            let order: Vec<String> = man
+                .get("gains")
+                .and_then(|g| g.get("order"))
+                .and_then(|o| o.as_array())
+                .ok_or_else(|| "i4 manifest field 'gains.order' missing".to_string())?
+                .iter()
+                .map(|v| v.as_str().unwrap_or_default().to_string())
+                .collect();
+            let counts: HashMap<String, usize> = man
+                .get("gains")
+                .and_then(|g| g.get("counts"))
+                .and_then(|c| c.as_object())
+                .ok_or_else(|| "i4 manifest field 'gains.counts' missing".to_string())?
+                .iter()
+                .map(|(k, v)| (k.clone(), v.as_u64().unwrap_or(0) as usize))
+                .collect();
+            let mut cursor = 0usize;
+            for name in &order {
+                let count = *counts
+                    .get(name)
+                    .ok_or_else(|| format!("i4 gains.counts missing '{name}'"))?;
+                let end = cursor + count * 8;
+                if end > blob.len() {
+                    return Err(format!("i4 gains.i64.bin: span for '{name}' exceeds the file"));
+                }
+                gains_host.insert(name.clone(), blob[cursor..end].to_vec());
+                cursor = end;
+            }
+        } else {
+            for (name, ent) in index {
+                let shape = ent
+                    .get("shape")
+                    .and_then(|s| s.as_array())
+                    .ok_or_else(|| format!("weights.index['{name}'].shape missing or not an array"))?;
+                if shape.len() == 1 {
+                    let sani = name.replace('/', "__");
+                    gains_host.insert(
+                        name.clone(),
+                        try_read(&pack_dir.join(format!("expected/gains/{sani}.bin")))?,
+                    );
+                }
             }
         }
         let ids_bytes = try_read(&pack_dir.join("ids.i64.bin"))?;
@@ -838,12 +896,114 @@ impl Forward {
             }
             let is_layer_proj = name.starts_with("model.layers.");
             let sani = name.replace('/', "__");
-            let wb = try_read(&pack_dir.join(format!("expected/pack/{sani}.w8.bin")))?;
-            let sb = try_read(&pack_dir.join(format!("expected/pack/{sani}.s.bin")))?;
+            let (wb, sb) = if i4 {
+                // p14-i4 (34zM1 §7-3): the tensor stays resident as PACKED
+                // nibbles — no host expansion (that is the entire VRAM point).
+                // Spans come from the manifest index; scale rows from the
+                // explicit order array (embed i8t occupies one slot).
+                let e = index
+                    .get(name)
+                    .ok_or_else(|| format!("i4 index missing '{name}'"))?;
+                let fmt = e
+                    .get("fmt")
+                    .and_then(|f| f.as_str())
+                    .ok_or_else(|| format!("i4 index '{name}': fmt missing"))?;
+                use std::io::{Read as _, Seek as _, SeekFrom};
+                let mut f = std::fs::File::open(pack_dir.join("weights.i4.bin"))
+                    .map_err(|err| format!("i4 payload open: {err}"))?;
+                let wbv;
+                let sbv;
+                match fmt {
+                    "i4r" => {
+                        let rows = e.get("rows").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                        let cols = e.get("cols").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                        let n = (cols + 1) / 2;
+                        f.seek(SeekFrom::Start(
+                            e.get("offset").and_then(|v| v.as_u64()).unwrap_or(0),
+                        ))
+                        .map_err(|err| format!("i4 payload seek: {err}"))?;
+                        wbv = {
+                            let mut b = vec![0u8; rows * n];
+                            f.read_exact(&mut b)
+                                .map_err(|err| format!("i4 payload read: {err}"))?;
+                            b
+                        };
+                        let order = man
+                            .get("order")
+                            .and_then(|o| o.as_array())
+                            .ok_or_else(|| "i4 manifest field 'order' missing".to_string())?;
+                        let mut scales_before: usize = 0;
+                        for ov in order {
+                            let ok = ov.as_str().unwrap_or_default();
+                            if ok == name {
+                                break;
+                            }
+                            if let Some(e2) = index.get(ok) {
+                                let f2 = e2.get("fmt").and_then(|f| f.as_str()).unwrap_or("");
+                                scales_before += if f2 == "i4r" {
+                                    e2.get("rows").and_then(|v| v.as_u64()).unwrap_or(0) as usize
+                                } else {
+                                    1
+                                };
+                            }
+                        }
+                        let mut sf = std::fs::File::open(pack_dir.join("scales.f64.bin"))
+                            .map_err(|err| format!("i4 scales open: {err}"))?;
+                        sf.seek(SeekFrom::Start((scales_before as u64) * 8))
+                            .map_err(|err| format!("i4 scales seek: {err}"))?;
+                        sbv = {
+                            let mut b = vec![0u8; rows * 8];
+                            sf.read_exact(&mut b)
+                                .map_err(|err| format!("i4 scales read: {err}"))?;
+                            b
+                        };
+                    }
+                    "i8t" => {
+                        let count = e.get("count").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                        f.seek(SeekFrom::Start(
+                            e.get("offset").and_then(|v| v.as_u64()).unwrap_or(0),
+                        ))
+                        .map_err(|err| format!("i4 payload seek: {err}"))?;
+                        wbv = {
+                            let mut b = vec![0u8; count];
+                            f.read_exact(&mut b)
+                                .map_err(|err| format!("i4 payload read: {err}"))?;
+                            b
+                        };
+                        sbv = e
+                            .get("scale")
+                            .and_then(|v| v.as_f64())
+                            .ok_or_else(|| format!("i4 embed face '{name}' missing scale"))?
+                            .to_le_bytes()
+                            .to_vec();
+                    }
+                    other => return Err(format!("i4 index '{name}': unknown fmt {other}")),
+                }
+                (wbv, sbv)
+            } else {
+                (
+                    try_read(&pack_dir.join(format!("expected/pack/{sani}.w8.bin")))?,
+                    try_read(&pack_dir.join(format!("expected/pack/{sani}.s.bin")))?,
+                )
+            };
             // 34zV2 (V3): feed the pack fingerprint — the shared byte recipe
             // (vidi-kernels-ref/pack.rs) over the loaded bytes.
             let (rows, cols) = tensor_shape(index, name)?;
             vidi_kernels_ref::pack::wq_update_tensor_bytes(&mut wqh, name, rows, cols, &wb, &sb);
+            if std::env::var("VIDI_WQ_TRACE").is_ok() {
+                use sha2::Digest as _;
+                let mut th = sha2::Sha256::new();
+                th.update(name.as_bytes());
+                th.update(format!("({}, {})", rows, cols).as_bytes());
+                th.update(&wb);
+                th.update(&sb);
+                eprintln!(
+                    "WQ-TRACE T {name} len_w={} len_s={} per={:x}",
+                    wb.len(),
+                    sb.len(),
+                    th.finalize()
+                );
+            }
             // int8-resident weights (k_gemm_i8): no host-side widening, so the
             // resident weight set is exactly the packed artifact size.
             wbytes += wb.len();
@@ -880,7 +1040,10 @@ impl Forward {
         }
         let want_wq = man
             .get("pack")
-            .and_then(|p| p.get("wq"))
+            .and_then(|p| {
+                // i4 packs pin "wq4" (the same recipe over the nibble payload)
+                p.get(if i4 { "wq4" } else { "wq" })
+            })
             .and_then(|v| v.as_str())
             .ok_or_else(|| "manifest field 'pack.wq' missing".to_string())?;
         let got_wq = vidi_kernels_ref::pack::wq_finish_hex(wqh);
@@ -992,6 +1155,16 @@ impl Forward {
         // G19 Phase 0: the allocations are complete — print the budget.
         vram_budget_report();
 
+        let i4_fmts: std::collections::HashSet<String> = if i4 {
+            index
+                .iter()
+                .filter(|(_, e)| e.get("fmt").and_then(|f| f.as_str()) == Some("i4r"))
+                .map(|(k, _)| k.clone())
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
+
         let mut fwd = Forward {
             gpu,
             dev_name,
@@ -1020,6 +1193,7 @@ impl Forward {
             idsb,
             tb_w8,
             tb_s,
+            i4_fmts,
             gains,
             x_b,
             x2_b,
@@ -1393,7 +1567,11 @@ impl Forward {
         let s = self.tb_s.get(wname).unwrap();
         // [a] G16 round 2: the tiled twin needs whole 16-token x 64-row tiles;
         // every other shape keeps the round-1 per-output kernel (same math).
-        let (kname, threads) = if trows > 0 && trows % 16 == 0 && rows % 64 == 0 {
+        // 34zM1 §7-3: int4-resident tensors run the nibble-unpack twin (v1
+        // for every shape — no tiled i4 twin in the spike).
+        let (kname, threads) = if self.i4_fmts.contains(wname) {
+            ("gemm_i4", trows * rows)
+        } else if trows > 0 && trows % 16 == 0 && rows % 64 == 0 {
             let grid = (trows / 16) * (rows / 64);
             ("gemm_i8_tiled", grid * 256)
         } else {
@@ -2400,6 +2578,12 @@ pub fn overflow_probe() -> Result<String, String> {
         let a: Vec<u8> = (0..K).flat_map(|_| av.to_le_bytes()).collect();
         let w32: Vec<u8> = (0..ROWS * K).flat_map(|_| wv.to_le_bytes()).collect();
         let w8b: Vec<u8> = (0..ROWS * K).map(|_| wv as i8 as u8).collect();
+        // 34zM1: the int4 arm — weights clamped to the pack face's ±7 domain;
+        // K is even here, so the constant-nibble packing needs no pad nibble.
+        // The guard expectations carry over: 512·32767·7 and 512·100000·(±7)
+        // land on the same sides of 2^31 as their int8 counterparts.
+        let wvi = wv.clamp(-7, 7) as i8 as u8 & 0xF;
+        let w4b: Vec<u8> = (0..ROWS * (K / 2)).map(|_| wvi | (wvi << 4)).collect();
         let s_b: Vec<u8> = 1.0f64.to_le_bytes().to_vec();
 
         let buf_a = Buf::alloc(a.len(), "buf_a");
@@ -2409,6 +2593,8 @@ pub fn overflow_probe() -> Result<String, String> {
         buf_w32.upload(&w32);
         let buf_w8 = Buf::alloc(w8b.len(), "buf_w8");
         buf_w8.upload(&w8b);
+        let buf_w4 = Buf::alloc(w4b.len(), "buf_w4");
+        buf_w4.upload(&w4b);
         let buf_s = Buf::alloc(s_b.len(), "buf_s");
         buf_s.upload(&s_b);
         let buf_out = Buf::alloc(ROWS * 4, "buf_out");
@@ -2417,8 +2603,11 @@ pub fn overflow_probe() -> Result<String, String> {
         let buf_err = Buf::alloc(4, "buf_err");
         buf_err.zero();
 
-        for kname in ["gemm", "gemm_i8"] {
-            let wbuf = if kname == "gemm" { &buf_w32 } else { &buf_w8 };
+        for (kname, wbuf) in [
+            ("gemm", &buf_w32),
+            ("gemm_i8", &buf_w8),
+            ("gemm_i4", &buf_w4),
+        ] {
             gpu.launch(
                 kname,
                 T * ROWS,
@@ -2603,6 +2792,40 @@ pub fn kat_gemm() -> Result<String, String> {
         ));
     }
     kat_check_arm("k_gemm_i8", &out8_b, &expect)?;
+
+    // 34zM1 §7-3: the int4 arm — the same activations against the int4-clamped
+    // weights (the pack face's ±7 domain). The nibble pack/unpack is a
+    // bijection, so matching its own clamped-domain host reference bit for
+    // bit is the twin proof at int4 width.
+    let w4v: Vec<i32> = w.iter().map(|v| v.clamp(&-7, &7)).copied().collect();
+    let mut w4: Vec<u8> = Vec::with_capacity(ROWS * (K / 2));
+    for r in 0..ROWS {
+        for c in 0..K {
+            let nib = (w4v[r * K + c] as i8 as u8) & 0xF;
+            if c % 2 == 0 {
+                w4.push(nib);
+            } else if let Some(last) = w4.last_mut() {
+                *last |= nib << 4;
+            }
+        }
+    }
+    let mut expect4: Vec<i32> = Vec::with_capacity(T * ROWS);
+    for t in 0..T {
+        for r in 0..ROWS {
+            let mut blk: i64 = 0;
+            for k in 0..K {
+                blk += a[t * K + k] as i64 * w4v[r * K + k] as i64;
+            }
+            if blk > i32::MAX as i64 || blk < i32::MIN as i64 {
+                return Err(format!("i4 reference overflow at t={t} r={r}: {blk}"));
+            }
+            expect4.push(round_clamp_i32_host((blk as f64 * 1.0f64) * s[r]));
+        }
+    }
+    let buf_w4 = Buf::alloc(w4.len(), "buf_w4");
+    buf_w4.upload(&w4);
+    let out4_b = run("gemm_i4", &buf_w4)?;
+    kat_check_arm("k_gemm_i4", &out4_b, &expect4)?;
     Ok(sha16(&out8_b))
 }
 
