@@ -1155,6 +1155,7 @@ impl Forward {
         // G19 Phase 0: the allocations are complete — print the budget.
         vram_budget_report();
 
+        println!("i4 mode={} (quant={})", i4, quant);
         let i4_fmts: std::collections::HashSet<String> = if i4 {
             index
                 .iter()
@@ -1164,6 +1165,7 @@ impl Forward {
         } else {
             std::collections::HashSet::new()
         };
+        println!("i4_fmts={} of {} tensors", i4_fmts.len(), index.len());
 
         let mut fwd = Forward {
             gpu,
@@ -1650,7 +1652,13 @@ impl Forward {
             *self.x_in_bytes.borrow_mut() = Some(xb);
             println!("L0 x_in {x_in_hash}");
             if self.trace {
-                assert_eq!(x_in_hash, "127da75c5951a3ec", "x_in does not match oracle");
+                // 34zM1: the constant is the p0-14b INT8-face oracle x_in. An
+                // int4 pack carries a different face, so this literal only
+                // guards the int8 reference path; the i4 face's authoritative
+                // check is the tape/logits reconciliation below.
+                if self.i4_fmts.is_empty() {
+                    assert_eq!(x_in_hash, "127da75c5951a3ec", "x_in does not match oracle");
+                }
             }
         }
 
@@ -1765,10 +1773,10 @@ impl Forward {
                 1,
                 1,
             );
-            if self.trace && (li == 0 || li == 10) {
+            if self.trace && (li == 0 || li == 2 || li == 10) {
                 let hh = sha16(&self.h_b.download());
                 println!("{tag} h_fx {hh}");
-                if li == 0 {
+                if li == 0 && self.i4_fmts.is_empty() {
                     assert_eq!(hh, "2098dc4e225f0cc9", "h_fx");
                 }
             }
@@ -1805,7 +1813,7 @@ impl Forward {
                     step_h,
                 );
             }
-            if self.trace && (li == 0 || li == 10) {
+            if self.trace && (li == 0 || li == 2 || li == 10) {
                 for (nm, b, exp) in [
                     ("q_raw", &self.q_raw_b, "58cc4674f323c519"),
                     ("k_raw", &self.k_raw_b, "b702d8af6e57787e"),
@@ -1813,7 +1821,7 @@ impl Forward {
                 ] {
                     let hh = sha16(&b.download());
                     println!("{tag} {nm} {hh}");
-                    if li == 0 {
+                    if li == 0 && self.i4_fmts.is_empty() {
                         assert_eq!(hh, exp, "{nm}");
                     }
                 }
@@ -1882,14 +1890,14 @@ impl Forward {
                     A::U32(self.rep as u32),
                 ],
             );
-            if self.trace && (li == 0 || li == 10) {
+            if self.trace && (li == 0 || li == 2 || li == 10) {
                 for (nm, b, exp) in [
                     ("q_fx", &self.q_fx_b, "701a4c3f0de8e7f3"),
                     ("k_fx_rep", &self.k_fx_b, "c4e828459aea5ee2"),
                 ] {
                     let hh = sha16(&b.download());
                     println!("{tag} {nm} {hh}");
-                    if li == 0 {
+                    if li == 0 && self.i4_fmts.is_empty() {
                         assert_eq!(hh, exp, "{nm}");
                     }
                 }
@@ -1919,14 +1927,14 @@ impl Forward {
                 &self.va_b,
                 &self.vs_b,
             );
-            if self.trace && (li == 0 || li == 10) {
+            if self.trace && (li == 0 || li == 2 || li == 10) {
                 for (nm, b, exp) in [
                     ("q16m", &self.qa_b, "e020563a5286fcd6"),
                     ("k16m", &self.ka_b, "bca08d94eb4dc7d2"),
                 ] {
                     let hh = sha16(&b.download());
                     println!("{tag} {nm} {hh}");
-                    if li == 0 {
+                    if li == 0 && self.i4_fmts.is_empty() {
                         assert_eq!(hh, exp, "{nm}");
                     }
                 }
@@ -1963,10 +1971,10 @@ impl Forward {
                     A::U32(self.nh as u32),
                 ],
             );
-            if self.trace && (li == 0 || li == 10) {
+            if self.trace && (li == 0 || li == 2 || li == 10) {
                 let pr = sha16(&self.probs_b.download_n(n * 8));
                 println!("{tag} probs_q0h0 {pr}");
-                if li == 0 {
+                if li == 0 && self.i4_fmts.is_empty() {
                     assert_eq!(pr, "d14dd99905bc1986", "probs_q0h0");
                 }
             }
@@ -1985,10 +1993,10 @@ impl Forward {
                     A::U32(self.hd as u32),
                 ],
             );
-            if self.trace && (li == 0 || li == 10) {
+            if self.trace && (li == 0 || li == 2 || li == 10) {
                 let hh = sha16(&self.attn_b.download());
                 println!("{tag} attn_t {hh}");
-                if li == 0 {
+                if li == 0 && self.i4_fmts.is_empty() {
                     assert_eq!(hh, "61bb80fd9f73b3b6", "attn_t");
                 }
             }
@@ -2010,10 +2018,10 @@ impl Forward {
             );
             self.addres(&x_b, &self.o_out_b, &x2_b, n * self.h_dim);
             std::mem::swap(&mut x_b, &mut x2_b);
-            if self.trace && (li == 0 || li == 10) {
+            if self.trace && (li == 0 || li == 2 || li == 10) {
                 let hh = sha16(&x_b.download());
                 println!("{tag} x_attn {hh}");
-                if li == 0 {
+                if li == 0 && self.i4_fmts.is_empty() {
                     assert_eq!(hh, "37ecaf603b2810f9", "x_attn");
                 }
             }
@@ -2067,14 +2075,14 @@ impl Forward {
                 0.0,
                 stepa,
             );
-            if self.trace && (li == 0 || li == 10) {
+            if self.trace && (li == 0 || li == 2 || li == 10) {
                 for (nm, b, exp) in [
                     ("g_raw", &self.g_rawb, "d72208467f185b25"),
                     ("u_raw", &self.u_rawb, "a588892a141213d2"),
                 ] {
                     let hh = sha16(&b.download());
                     println!("{tag} {nm} {hh}");
-                    if li == 0 {
+                    if li == 0 && self.i4_fmts.is_empty() {
                         assert_eq!(hh, exp, "{nm}");
                     }
                 }
@@ -2092,10 +2100,10 @@ impl Forward {
                     A::U32((n * self.inter) as u32),
                 ],
             );
-            if self.trace && (li == 0 || li == 10) {
+            if self.trace && (li == 0 || li == 2 || li == 10) {
                 let hh = sha16(&self.act_b.download());
                 println!("{tag} act {hh}");
-                if li == 0 {
+                if li == 0 && self.i4_fmts.is_empty() {
                     assert_eq!(hh, "b5094945b3575881", "act");
                 }
             }
@@ -2129,12 +2137,18 @@ impl Forward {
                 if li == 0 {
                     *self.tape0_bytes.borrow_mut() = Some(xb.clone());
                 }
+                // 34zM1 spike: VIDI_TAPE_DUMP=<dir> writes the raw per-layer x
+                // (i64 LE, T×H) so the oracle side can walk the same layer with
+                // element-level forensics.
+                if let Ok(d) = std::env::var("VIDI_TAPE_DUMP") {
+                    let _ = std::fs::write(format!("{d}{sep}L{li}.i64", sep = std::path::MAIN_SEPARATOR), &xb);
+                }
                 if let Some(t) = tape.as_mut() {
                     t.push(hh.clone());
                 }
-                if self.trace && (li == 0 || li == 10) {
+                if self.trace && (li == 0 || li == 2 || li == 10) {
                     println!("{tag} x_mlp {hh}");
-                    if li == 0 {
+                    if li == 0 && self.i4_fmts.is_empty() {
                         assert_eq!(hh, "e2e9dbfb52bce502", "x_mlp");
                     }
                 }
