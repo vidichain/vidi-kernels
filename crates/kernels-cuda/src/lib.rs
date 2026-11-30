@@ -2002,6 +2002,15 @@ impl Forward {
             }
             // 10. o_proj (mode 1) + residual
             let vs_val = f64::from_le_bytes(self.vs_b.download().try_into().unwrap());
+            if self.trace && (li == 0 || li == 2 || li == 10) {
+                use sha2::Digest as _;
+                let mut th = sha2::Sha256::new();
+                th.update(&self.a_b.download());
+                println!(
+                    "{tag} oproj_q16 vs={vs_val} a_b={:x}",
+                    th.finalize()
+                );
+            }
             self.gemm(
                 &self.v_b,
                 &self.attn_b,
@@ -2021,6 +2030,11 @@ impl Forward {
             if self.trace && (li == 0 || li == 2 || li == 10) {
                 let hh = sha16(&x_b.download());
                 println!("{tag} x_attn {hh}");
+                if let Ok(d) = std::env::var("VIDI_TAPE_DUMP") {
+                    let oo = self.o_out_b.download();
+                    let _ = std::fs::write(format!("{d}{sep}OO_L{li}.i64", sep = std::path::MAIN_SEPARATOR), &oo);
+                    let _ = std::fs::write(format!("{d}{sep}XA_L{li}.i64", sep = std::path::MAIN_SEPARATOR), &x_b.download());
+                }
                 if li == 0 && self.i4_fmts.is_empty() {
                     assert_eq!(hh, "37ecaf603b2810f9", "x_attn");
                 }
