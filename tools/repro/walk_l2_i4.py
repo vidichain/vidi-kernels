@@ -172,9 +172,13 @@ def main():
     act = np.clip(fx.rne_shift(fx.silu_fx(g_raw.astype(np.int64), ACT_Q) * u_raw.astype(np.int64), ACT_Q), I32MIN, I32MAX)
     save("s12_act", act)
     d_w8, d_s = WQ[p + "mlp.down_proj.weight"]
-    a2, step2 = q16(act)
-    S_d = np.einsum("tk,rk->tr", a2.astype(np.float64), d_w8.astype(np.float64), optimize=False)
-    d_fx = np.clip(np.round(S_d.astype(np.float64) * step2 * d_s[None, :]), I32MIN, I32MAX).astype(np.int64)
+    # oracle semantics verbatim (gen_expected_14b_i4 L130-131): RAW act (i64,
+    # the silu·up fx face) @ down_w — NO q16 re-quantization — × the row scale.
+    # The spurious q16 here was the second §7-2b walk bug (o_proj was the
+    # first); int16 quantization noise is exactly the ±1..4 scattered LSB
+    # diff face the first walk showed against CUDA.
+    S_d = np.einsum("tk,rk->tr", act.astype(np.float64), d_w8.astype(np.float64), optimize=False)
+    d_fx = np.clip(np.round(S_d.astype(np.float64) * d_s[None, :]), I32MIN, I32MAX).astype(np.int64)
     x_out = x_mid + d_fx
     save("s13_x_out", x_out)
 
