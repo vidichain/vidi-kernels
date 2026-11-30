@@ -188,7 +188,7 @@ extern "C" __global__ void k_q16quant(const int* in, const unsigned* amax, int* 
 extern "C" __global__ void k_gemm(const int* a32, const i64* a64, const int* w8, const double* s,
                                 int* out32, i64* out64, unsigned* err,
                                 unsigned T, unsigned K, unsigned ROWS, unsigned MODE,
-                                unsigned IN_I64, double vs, double gainf, double stepa) {
+                                unsigned IN_I64, double vs, double gainf, double stepa, unsigned out32mode) {
     unsigned NE = T * ROWS;
     unsigned griddim = gridDim.x * blockDim.x;
     for (unsigned idx = blockIdx.x * blockDim.x + threadIdx.x; idx < NE; idx += griddim) {
@@ -218,6 +218,12 @@ extern "C" __global__ void k_gemm(const int* a32, const i64* a64, const int* w8,
         } else if (MODE == 2) {
             double v = (double)total * s[r];
             out64[idx] = (i64)round_clamp_i32(v);
+        } else if (out32mode) {
+            long long iv = llrint(((double)total * s[r]) / gainf);
+            if (iv > 2147483647LL || iv < -2147483648LL) {
+                atomicExch(&err[0], 2u);
+            }
+            ((int*)out64)[idx] = (int)iv;
         } else {
             double v = ((double)total * s[r]) / gainf;
             out64[idx] = (i64)rint(v);
@@ -247,7 +253,7 @@ k_gemm_i8(const int* __restrict__ a32, const i64* __restrict__ a64,
           const signed char* __restrict__ w8, const double* __restrict__ s,
           int* __restrict__ out32, i64* __restrict__ out64, unsigned* __restrict__ err,
           unsigned T, unsigned K, unsigned ROWS, unsigned MODE,
-          unsigned IN_I64, double vs, double gainf, double stepa) {
+          unsigned IN_I64, double vs, double gainf, double stepa, unsigned out32mode) {
     unsigned NE = T * ROWS;
     unsigned griddim = gridDim.x * blockDim.x;
     bool vec16 = ((K & 15u) == 0u);
@@ -337,6 +343,12 @@ k_gemm_i8(const int* __restrict__ a32, const i64* __restrict__ a64,
         } else if (MODE == 2) {
             double v = (double)total * s[r];
             out64[idx] = (i64)round_clamp_i32(v);
+        } else if (out32mode) {
+            long long iv = llrint(((double)total * s[r]) / gainf);
+            if (iv > 2147483647LL || iv < -2147483648LL) {
+                atomicExch(&err[0], 2u);
+            }
+            ((int*)out64)[idx] = (int)iv;
         } else {
             double v = ((double)total * s[r]) / gainf;
             out64[idx] = (i64)rint(v);
@@ -361,7 +373,7 @@ k_gemm_i8_tiled(const int* __restrict__ a32, const i64* __restrict__ a64,
                 const signed char* __restrict__ w8, const double* __restrict__ s,
                 int* __restrict__ out32, i64* __restrict__ out64, unsigned* __restrict__ err,
                 unsigned T, unsigned K, unsigned ROWS, unsigned MODE,
-                unsigned IN_I64, double vs, double gainf, double stepa) {
+                unsigned IN_I64, double vs, double gainf, double stepa, unsigned out32mode) {
     __shared__ i64 atile[GEMM_T_TILE][GEMM_KT];
     __shared__ signed char wtile[GEMM_R_TILE][GEMM_KT];
 
@@ -430,6 +442,12 @@ k_gemm_i8_tiled(const int* __restrict__ a32, const i64* __restrict__ a64,
             out64[idx] = (i64)round_clamp_i32((((double)total[j] * vs) * s[r]) / gainf);
         } else if (MODE == 2) {
             out64[idx] = (i64)round_clamp_i32((double)total[j] * s[r]);
+        } else if (out32mode) {
+            long long iv = llrint(((double)total[j] * s[r]) / gainf);
+            if (iv > 2147483647LL || iv < -2147483648LL) {
+                atomicExch(&err[0], 2u);
+            }
+            ((int*)out64)[idx] = (int)iv;
         } else {
             out64[idx] = (i64)rint(((double)total[j] * s[r]) / gainf);
         }

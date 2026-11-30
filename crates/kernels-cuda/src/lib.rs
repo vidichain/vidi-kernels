@@ -609,6 +609,10 @@ pub struct Forward {
     x_in_bytes: std::cell::RefCell<Option<Vec<u8>>>,
     /// post-L0 hidden bytes from the most recent taped run (tape[0] content)
     tape0_bytes: std::cell::RefCell<Option<Vec<u8>>>,
+    // G19.5 Option A: mode-3 stores i32 logits (VRAM_LOGITS_I32=1, default
+    // off = the i64 face). logits()/logits_with_tape() widen back to i64 so
+    // every caller signature — and the digest input bytes — stay identical.
+    logits_i32: bool,
     // ---- G19 Phase 2 layer streaming (VRAM_LAYER_STREAM=1; every face here
     // is inert while `streaming` is false — the non-streaming behavior is
     // byte-for-byte the pre-Phase-2 behavior).
@@ -928,7 +932,11 @@ impl Forward {
         let u_rawb = Buf::alloc(n * inter * 4, "u_rawb");
         let d_outb = Buf::alloc(n * h_dim * 8, "d_outb");
         let err_b = Buf::alloc(4, "err_b");
-        let logits_b = Buf::alloc(n * vocab * 8, "logits_b");
+        // G19.5 Option A: i32 logits storage halves the largest workspace
+        // buffer (450 MiB -> 225 MiB at n=388) when VRAM_LOGITS_I32=1.
+        let logits_i32 = std::env::var("VRAM_LOGITS_I32").is_ok();
+        let logits_elem = if logits_i32 { 4 } else { 8 };
+        let logits_b = Buf::alloc(n * vocab * logits_elem, "logits_b");
         vram_budget_report_at("pre-activations-tail");
 
         // P2_TRACE: per-stage hash prints + anchor asserts (the tape/None paths keep them, as before)
@@ -1002,6 +1010,7 @@ impl Forward {
             x_in_bytes: std::cell::RefCell::new(None),
             tape0_bytes: std::cell::RefCell::new(None),
             cur_n: n,
+            logits_i32,
             streaming,
             host_pread,
             pack_dir_buf: pack_dir.to_path_buf(),
@@ -1283,6 +1292,10 @@ impl Forward {
                 A::F64(vs),
                 A::F64(self.gain_f),
                 A::F64(stepa),
+                // G19.5 Option A: mode-3 stores i32 logits when the env gate
+                // is on (value range proven by the static lm_head scan; the
+                // kernel's err=2 guard is the fail-closed backstop).
+                A::U32(self.logits_i32 as u32),
             ],
         );
     }
@@ -1881,12 +1894,19 @@ impl Forward {
             err, 0,
             "fail-closed: gemm block-bound guard tripped (int32 chunk out of bounds)"
         );
-        let lg = self
-            .logits_b
-            .download()
-            .chunks_exact(8)
-            .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
-            .collect();
+        let raw = self.logits_b.download();
+        // Option A: i32 device rows widen back to the i64 Vec — the returned
+        // VALUES (and therefore the digest input bytes) are identical to the
+        // i64 face, so the caller signatures and the digest contract hold.
+        let lg: Vec<i64> = if self.logits_i32 {
+            raw.chunks_exact(4)
+                .map(|c| i64::from(i32::from_le_bytes(c.try_into().unwrap())))
+                .collect()
+        } else {
+            raw.chunks_exact(8)
+                .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+                .collect()
+        };
         (lg, tape)
     }
 
@@ -1980,7 +2000,16 @@ pub fn run_prototype() {
     let t0 = std::time::Instant::now();
     fwd.run(Some(&mut tape));
     let secs = t0.elapsed().as_secs_f64();
-    let lg = fwd.logits_b.download();
+    // Option A: widen i32 device rows back to the i64 byte face so the
+    // comparison below stays byte-for-byte against expected/logits.bin.
+    let lg = if fwd.logits_i32 {
+        let raw = fwd.logits_b.download();
+        raw.chunks_exact(4)
+            .flat_map(|c| i64::from(i32::from_le_bytes(c.try_into().unwrap())).to_le_bytes())
+            .collect::<Vec<u8>>()
+    } else {
+        fwd.logits_b.download()
+    };
     let exp_logits = read(&dir.join("expected/logits.bin"));
 
     // block-bound guard and async errors
@@ -2229,6 +2258,7 @@ pub fn overflow_probe() -> Result<String, String> {
                     A::F64(1.0),      // vs      (unused at MODE 0)
                     A::F64(1.0),      // gainf   (unused at MODE 0)
                     A::F64(1.0),      // stepa
+                    A::U32(0),        // out32mode = 0: the wide i64 store
                 ],
             );
             ck(unsafe { cuCtxSynchronize() }, "overflow_probe sync");
@@ -2371,6 +2401,7 @@ pub fn kat_gemm() -> Result<String, String> {
                 A::F64(1.0),
                 A::F64(1.0),
                 A::F64(1.0),
+                A::U32(0),   // out32mode = 0: the wide i64 store (kat faces)
             ],
         );
         ck(unsafe { cuCtxSynchronize() }, "kat sync");
@@ -2483,6 +2514,7 @@ pub fn kat_gemm_tiled() -> Result<String, String> {
                 A::F64(1.0),
                 A::F64(1.0),
                 A::F64(1.0),
+                A::U32(0),   // out32mode = 0: the wide i64 store (kat faces)
             ],
         );
         ck(unsafe { cuCtxSynchronize() }, "tiled kat sync");
