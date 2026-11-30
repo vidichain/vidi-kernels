@@ -17,3 +17,7 @@ default-run = "kernels-cuda"
 sha2 = "0.10"
 serde_json = "1"
 pow2-pcg64 = { path = "../pow2-pcg64" }
+# 34zV2 (V3): the pack wq fingerprint uses the ONE shared byte recipe
+# (vidi-kernels-ref/pack.rs) — the miner's claim and the manifest pin hash
+# the same bytes; no second implementation of the recipe.
+vidi-kernels-ref = { path = "../vidi-kernels-ref" }

@@ -819,6 +819,9 @@ impl Forward {
         let mut tb_s: HashMap<String, Buf> = HashMap::new();
         let mut tcount = 0;
         let mut wbytes: usize = 0;
+        // 34zV2 (V3): pack fingerprint hasher — the shared byte recipe over
+        // the EXACT loaded face (tensors in manifest order, then gains).
+        let mut wqh = sha2::Sha256::new();
         // G19 Phase 2: in streaming mode the layer projection tensors skip
         // device residency here — the ring uploads them per layer at run
         // time (ram-mode bytes retained above, pread-mode re-read from disk).
@@ -837,6 +840,10 @@ impl Forward {
             let sani = name.replace('/', "__");
             let wb = try_read(&pack_dir.join(format!("expected/pack/{sani}.w8.bin")))?;
             let sb = try_read(&pack_dir.join(format!("expected/pack/{sani}.s.bin")))?;
+            // 34zV2 (V3): feed the pack fingerprint — the shared byte recipe
+            // (vidi-kernels-ref/pack.rs) over the loaded bytes.
+            let (rows, cols) = tensor_shape(index, name)?;
+            vidi_kernels_ref::pack::wq_update_tensor_bytes(&mut wqh, name, rows, cols, &wb, &sb);
             // int8-resident weights (k_gemm_i8): no host-side widening, so the
             // resident weight set is exactly the packed artifact size.
             wbytes += wb.len();
@@ -862,6 +869,28 @@ impl Forward {
             b.upload(bytes);
             gains.insert(name.clone(), b);
         }
+        // 34zV2 (V3): gains face + the manifest pin comparison — the loaded
+        // byte face must reproduce manifest.pack.wq exactly (fail-closed:
+        // a swapped/truncated/edited tensor cannot load).
+        let mut gnames: Vec<&String> = gains_host.keys().collect();
+        gnames.sort();
+        for g in gnames {
+            let bytes = &gains_host[g];
+            vidi_kernels_ref::pack::wq_update_gains(&mut wqh, g, bytes.len() / 8, bytes);
+        }
+        let want_wq = man
+            .get("pack")
+            .and_then(|p| p.get("wq"))
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "manifest field 'pack.wq' missing".to_string())?;
+        let got_wq = vidi_kernels_ref::pack::wq_finish_hex(wqh);
+        if got_wq[..16] != *want_wq {
+            return Err(format!(
+                "pack wq fingerprint mismatch: manifest {want_wq} != loaded {} (the loaded byte face does not reproduce the manifest pin)",
+                &got_wq[..16]
+            ));
+        }
+        println!("pack wq ok ({want_wq})");
         println!("tensors uploaded: {tcount}");
         vram_budget_report_at("mid-load-after-weights");
         println!(
@@ -1043,7 +1072,79 @@ impl Forward {
         if streaming {
             fwd.streaming_setup()?;
         }
+        // 34zV2 (V3): the end-to-end startup KAT — ONE taped prefill over the
+        // pack's pinned ids, compared against manifest.expected (per-layer
+        // tape sha16 anchors + the logits sha16). Fail-closed: a pack whose
+        // compute face does not reproduce its own golden anchors refuses to
+        // load. Runs after streaming_setup so the ring is live in the same
+        // shape the miner will drive.
+        fwd.startup_kat(&man)?;
         Ok(fwd)
+    }
+
+    /// 34zV2 (V3): the end-to-end startup KAT — one taped prefill over the
+    /// pack's pinned ids, compared against manifest.expected: every tape
+    /// anchor (sha16, order-pinned) and the logits digest. This is the face
+    /// the GEMM-level KAT cannot cover: it pins the WHOLE forward path
+    /// (embed → 28 layers → final norm → lm_head → sampling-free logits)
+    /// against the pack's own golden anchors.
+    fn startup_kat(&mut self, man: &serde_json::Value) -> Result<(), String> {
+        let exp = man
+            .get("expected")
+            .ok_or_else(|| "manifest field 'expected' missing".to_string())?;
+        let tape_exp: Vec<String> = exp
+            .get("tape")
+            .and_then(|t| t.as_array())
+            .ok_or_else(|| "manifest field 'expected.tape' missing".to_string())?
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| "expected.tape entry not a string".to_string())
+            })
+            .collect::<Result<Vec<String>, String>>()?;
+        let want_lg = exp
+            .get("logits")
+            .and_then(|l| l.get("sha16"))
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "manifest field 'expected.logits.sha16' missing".to_string())?
+            .to_string();
+        let ids: Vec<i64> = try_read(&self.pack_dir_buf.join("ids.i64.bin"))?
+            .chunks_exact(8)
+            .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        self.set_ids(&ids)?;
+        let (lg, tape) = self.logits_with_tape()?;
+        let mut h = sha2::Sha256::new();
+        for v in &lg {
+            h.update(&v.to_le_bytes());
+        }
+        let full = format!("{:x}", h.finalize());
+        let got_lg = full[..16].to_string();
+        if tape.len() != tape_exp.len() {
+            return Err(format!(
+                "startup KAT: tape length {} != manifest {}",
+                tape.len(),
+                tape_exp.len()
+            ));
+        }
+        for (i, (g, w)) in tape.iter().zip(tape_exp.iter()).enumerate() {
+            if g != w {
+                return Err(format!(
+                    "startup KAT: tape anchor {i} mismatch (got {g}, want {w})"
+                ));
+            }
+        }
+        if got_lg != want_lg {
+            return Err(format!(
+                "startup KAT: logits sha16 mismatch (got {got_lg}, want {want_lg})"
+            ));
+        }
+        println!(
+            "startup e2e KAT ok (tape {} anchors, logits {got_lg})",
+            tape.len()
+        );
+        Ok(())
     }
 
     /// G19 Phase 2: create the upload stream, per-slot events and pinned
@@ -1966,6 +2067,31 @@ impl Forward {
     }
 }
 
+/// 34zV2 (V3): the [rows, cols] a manifest weights.index entry carries —
+/// the wq recipe hashes "(rows, cols)" per tensor.
+fn tensor_shape(
+    index: &serde_json::Map<String, serde_json::Value>,
+    name: &str,
+) -> Result<(usize, usize), String> {
+    let s = index
+        .get(name)
+        .and_then(|e| e.get("shape"))
+        .and_then(|s| s.as_array())
+        .ok_or_else(|| format!("weights.index['{name}'].shape missing"))?;
+    if s.len() != 2 {
+        return Err(format!("weights.index['{name}'].shape is not 2-d"));
+    }
+    let r = s[0]
+        .as_u64()
+        .ok_or_else(|| format!("weights.index['{name}'].shape[0] not an integer"))?
+        as usize;
+    let c = s[1]
+        .as_u64()
+        .ok_or_else(|| format!("weights.index['{name}'].shape[1] not an integer"))?
+        as usize;
+    Ok((r, c))
+}
+
 /// 34zV2: per-layer streaming staging bytes (w8, scales) from the manifest
 /// dims — the exact per-tensor sum (see `streaming_setup`); extracted pure so
 /// the formula stays unit-pinned for both pack shapes.
@@ -2633,5 +2759,73 @@ mod kat_gate_tests {
         );
         // a wrong-length output is a refusal too, never an index panic
         assert!(kat_check_arm("short", &got[..16], &expect).is_err());
+    }
+}
+
+#[cfg(test)]
+mod v3_kat_gate_tests {
+    use super::*;
+
+    /// 34zV2 (V3): a pack whose loaded byte face does not reproduce
+    /// manifest.pack.wq must fail CLOSED at load (the wq pin is the
+    /// swapped/truncated-tensor gate), and a pack whose expected tape
+    /// anchors do not match must fail the startup KAT.
+    #[test]
+    fn corrupted_pack_fails_closed_at_load() {
+        let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/p0-06b");
+        if !src.join("manifest.json").exists() {
+            return; // vector pack not present on this checkout
+        }
+        // base copy: a tiny pack, cheap to clone
+        let base = std::env::temp_dir().join(format!("v3-kat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        copy_dir(&src, &base).expect("copy pack");
+
+        // 1) honest copy loads clean
+        let n = {
+            let man: serde_json::Value =
+                serde_json::from_str(&String::from_utf8(try_read(&base.join("manifest.json")).unwrap()).unwrap()).unwrap();
+            man["n_tokens"].as_u64().unwrap() as usize
+        };
+        let _ = Forward::load(&base, n).expect("honest copy loads");
+
+        // 2) corrupt one weight byte: wq pin must refuse
+        let bad_wq = base.join("wq-bad");
+        copy_dir(&src, &bad_wq).unwrap();
+        let wpath = bad_wq.join("expected/pack/model.layers.0.self_attn.q_proj.weight.w8.bin");
+        let mut bytes = std::fs::read(&wpath).unwrap();
+        bytes[0] ^= 0xFF;
+        std::fs::write(&wpath, &bytes).unwrap();
+        let err = match Forward::load(&bad_wq, n) { Ok(_) => panic!("corrupted tensor must fail the wq pin"), Err(e) => e };
+        assert!(err.contains("pack wq fingerprint mismatch"), "typed: {err}");
+
+        // 3) corrupt the expected tape anchor: the KAT must refuse
+        let bad_tape = base.join("tape-bad");
+        copy_dir(&src, &bad_tape).unwrap();
+        let mpath = bad_tape.join("manifest.json");
+        let mut man: serde_json::Value =
+            serde_json::from_str(&String::from_utf8(std::fs::read(&mpath).unwrap()).unwrap()).unwrap();
+        man["expected"]["tape"][0] = serde_json::json!("0000000000000000");
+        std::fs::write(&mpath, serde_json::to_string(&man).unwrap()).unwrap();
+        let err = match Forward::load(&bad_tape, n) { Ok(_) => panic!("tampered tape anchor must fail the KAT"), Err(e) => e };
+        assert!(err.contains("startup KAT: tape anchor 0 mismatch"), "typed: {err}");
+
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(&bad_wq);
+        let _ = std::fs::remove_dir_all(&bad_tape);
+    }
+
+    fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(dst)?;
+        for ent in std::fs::read_dir(src)? {
+            let ent = ent?;
+            let to = dst.join(ent.file_name());
+            if ent.file_type()?.is_dir() {
+                copy_dir(&ent.path(), &to)?;
+            } else {
+                std::fs::copy(ent.path(), &to)?;
+            }
+        }
+        Ok(())
     }
 }
