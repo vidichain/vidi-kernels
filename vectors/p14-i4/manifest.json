@@ -1,0 +1,2877 @@
+{
+ "vector_set": "p14-i4",
+ "date": "2026-12-01",
+ "model": "qwen3-14b-base",
+ "quant": "i4v1",
+ "tied": false,
+ "n_tokens": 388,
+ "config": {
+  "architectures": [
+   "Qwen3ForCausalLM"
+  ],
+  "attention_bias": false,
+  "attention_dropout": 0.0,
+  "bos_token_id": 151643,
+  "eos_token_id": 151643,
+  "head_dim": 128,
+  "hidden_act": "silu",
+  "hidden_size": 5120,
+  "initializer_range": 0.02,
+  "intermediate_size": 17408,
+  "max_position_embeddings": 32768,
+  "max_window_layers": 40,
+  "model_type": "qwen3",
+  "num_attention_heads": 40,
+  "num_hidden_layers": 40,
+  "num_key_value_heads": 8,
+  "rms_norm_eps": 1e-06,
+  "rope_scaling": null,
+  "rope_theta": 1000000,
+  "sliding_window": null,
+  "tie_word_embeddings": false,
+  "torch_dtype": "bfloat16",
+  "transformers_version": "4.51.0",
+  "use_cache": true,
+  "use_sliding_window": false,
+  "vocab_size": 151936
+ },
+ "ids": {
+  "file": "E:/github_project/第五个八项目/vidi/vidi-kernels/vectors\\p0-06b\\ids.i64.bin",
+  "sha16": "e7839044781427e8"
+ },
+ "weights": {
+  "dtype": "i4+scale-f64",
+  "bin": "weights.i4.bin",
+  "sha16": "555df3dac54e68f7",
+  "index": {
+   "model.embed_tokens.weight": {
+    "fmt": "i8t",
+    "offset": 0,
+    "count": 777912320,
+    "shape": [
+     151936,
+     5120
+    ],
+    "scale": 0.00812007874015748
+   },
+   "model.layers.0.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 777912320,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.0.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 822476800,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.0.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 867041280,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.0.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 911605760,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.0.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 914227200,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.0.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 927334400,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.0.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 940441600,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.1.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 943063040,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.1.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 987627520,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.1.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1032192000,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.1.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1076756480,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.1.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1079377920,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.1.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1092485120,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.1.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1105592320,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.2.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1108213760,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.2.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1152778240,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.2.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1197342720,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.2.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1241907200,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.2.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1244528640,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.2.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1257635840,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.2.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1270743040,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.3.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1273364480,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.3.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1317928960,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.3.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1320550400,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.3.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1333657600,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.3.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1346764800,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.3.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1349386240,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.3.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1393950720,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.4.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1438515200,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.4.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1483079680,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.4.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1527644160,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.4.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1572208640,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.4.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1574830080,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.4.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1587937280,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.4.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1601044480,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.5.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1603665920,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.5.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1648230400,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.5.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1692794880,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.5.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1737359360,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.5.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1739980800,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.5.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1753088000,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.5.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1766195200,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.6.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1768816640,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.6.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1813381120,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.6.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1857945600,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.6.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1902510080,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.6.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1905131520,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.6.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1918238720,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.6.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1931345920,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.7.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1933967360,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.7.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 1978531840,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.7.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2023096320,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.7.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2067660800,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.7.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2070282240,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.7.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2083389440,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.7.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2096496640,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.8.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2099118080,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.8.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2143682560,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.8.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2188247040,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.8.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2232811520,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.8.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2235432960,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.8.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2248540160,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.8.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2261647360,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.9.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2264268800,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.9.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2308833280,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.9.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2311454720,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.9.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2324561920,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.9.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2337669120,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.10.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2340290560,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.10.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2384855040,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.10.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2429419520,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.10.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2473984000,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.10.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2476605440,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.10.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2489712640,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.10.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2502819840,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.11.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2505441280,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.11.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2550005760,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.11.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2594570240,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.11.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2639134720,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.11.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2641756160,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.11.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2654863360,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.11.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2667970560,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.12.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2670592000,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.12.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2715156480,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.12.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2759720960,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.12.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2804285440,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.12.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2806906880,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.12.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2820014080,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.12.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2833121280,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.13.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2835742720,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.13.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2880307200,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.13.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2924871680,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.13.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2969436160,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.13.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2972057600,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.13.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2985164800,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.13.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 2998272000,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.14.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3000893440,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.14.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3045457920,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.14.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3090022400,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.14.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3134586880,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.14.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3137208320,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.14.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3150315520,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.14.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3163422720,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.15.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3166044160,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.15.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3210608640,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.15.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3213230080,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.15.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3226337280,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.15.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3239444480,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.9.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3242065920,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.9.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3286630400,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.15.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3331194880,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.15.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3375759360,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.16.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3420323840,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.16.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3464888320,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.16.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3509452800,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.16.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3554017280,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.16.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3556638720,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.16.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3569745920,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.16.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3582853120,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.17.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3585474560,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.17.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3630039040,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.17.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3674603520,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.17.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3719168000,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.17.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3721789440,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.17.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3734896640,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.17.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3748003840,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.18.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3750625280,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.18.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3795189760,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.18.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3839754240,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.18.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3884318720,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.18.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3886940160,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.18.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3900047360,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.18.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3913154560,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.19.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3915776000,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.19.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 3960340480,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.19.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4004904960,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.19.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4049469440,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.19.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4052090880,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.19.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4065198080,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.19.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4078305280,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.20.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4080926720,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.20.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4125491200,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.20.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4170055680,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.20.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4214620160,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.20.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4217241600,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.20.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4230348800,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.20.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4243456000,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.21.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4246077440,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.21.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4290641920,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.21.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4293263360,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.21.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4306370560,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.21.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4319477760,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.21.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4322099200,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.21.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4366663680,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.22.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4411228160,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.22.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4455792640,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.22.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4500357120,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.22.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4544921600,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.22.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4547543040,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.22.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4560650240,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.22.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4573757440,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.23.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4576378880,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.23.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4620943360,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.23.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4665507840,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.23.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4710072320,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.23.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4712693760,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.23.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4725800960,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.23.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4738908160,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.24.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4741529600,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.24.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4786094080,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.24.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4830658560,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.24.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4875223040,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.24.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4877844480,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.24.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4890951680,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.24.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4904058880,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.25.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4906680320,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.25.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4951244800,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.25.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 4995809280,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.25.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5040373760,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.25.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5042995200,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.25.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5056102400,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.25.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5069209600,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.26.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5071831040,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.26.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5116395520,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.26.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5160960000,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.26.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5205524480,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.26.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5208145920,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.26.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5221253120,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.26.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5234360320,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.27.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5236981760,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.27.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5281546240,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.27.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5284167680,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.27.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5297274880,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.27.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5310382080,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.27.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5313003520,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.27.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5357568000,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.28.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5402132480,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.28.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5446696960,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.28.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5491261440,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.28.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5535825920,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.28.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5538447360,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.28.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5551554560,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.28.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5564661760,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.29.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5567283200,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.29.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5611847680,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.29.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5656412160,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.29.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5700976640,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.29.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5703598080,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.29.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5716705280,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.29.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5729812480,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.30.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5732433920,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.30.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5776998400,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.30.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5821562880,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.30.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5866127360,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.30.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5868748800,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.30.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5881856000,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.30.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5894963200,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.31.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5897584640,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.31.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5942149120,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.31.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 5986713600,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.31.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6031278080,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.31.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6033899520,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.31.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6047006720,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.31.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6060113920,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.32.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6062735360,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.32.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6107299840,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.32.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6151864320,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.32.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6196428800,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.32.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6199050240,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.32.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6212157440,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.32.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6225264640,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.33.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6227886080,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.33.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6272450560,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.33.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6275072000,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.33.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6288179200,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.33.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6301286400,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.33.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6303907840,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.33.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6348472320,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.34.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6393036800,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.34.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6437601280,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.34.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6482165760,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.34.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6526730240,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.34.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6529351680,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.34.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6542458880,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.34.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6555566080,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.35.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6558187520,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.35.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6602752000,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.35.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6647316480,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.35.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6691880960,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.35.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6694502400,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.35.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6707609600,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.35.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6720716800,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.36.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6723338240,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.36.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6767902720,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.36.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6812467200,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.36.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6857031680,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.36.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6859653120,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.36.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6872760320,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.36.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6885867520,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.37.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6888488960,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.37.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6933053440,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.37.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 6977617920,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.37.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7022182400,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.37.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7024803840,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.37.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7037911040,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.37.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7051018240,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.38.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7053639680,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.38.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7098204160,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.38.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7142768640,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.38.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7187333120,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.38.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7189954560,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.38.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7203061760,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.38.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7216168960,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.39.mlp.gate_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7218790400,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   },
+   "model.layers.39.self_attn.k_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7263354880,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "model.layers.39.self_attn.o_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7265976320,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.39.self_attn.q_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7279083520,
+    "rows": 5120,
+    "cols": 5120,
+    "shape": [
+     5120,
+     5120
+    ]
+   },
+   "model.layers.39.self_attn.v_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7292190720,
+    "rows": 1024,
+    "cols": 5120,
+    "shape": [
+     1024,
+     5120
+    ]
+   },
+   "lm_head.weight": {
+    "fmt": "i4r",
+    "offset": 7294812160,
+    "rows": 151936,
+    "cols": 5120,
+    "shape": [
+     151936,
+     5120
+    ]
+   },
+   "model.layers.39.mlp.down_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7683768320,
+    "rows": 5120,
+    "cols": 17408,
+    "shape": [
+     5120,
+     17408
+    ]
+   },
+   "model.layers.39.mlp.up_proj.weight": {
+    "fmt": "i4r",
+    "offset": 7728332800,
+    "rows": 17408,
+    "cols": 5120,
+    "shape": [
+     17408,
+     5120
+    ]
+   }
+  }
+ },
+ "gains": {
+  "bin": "gains.i64.bin",
+  "count": 161
+ },
+ "pack": {
+  "lm_key": "lm_head.weight",
+  "wq4": "f74cb46fc8b72ba9"
+ }
+}
