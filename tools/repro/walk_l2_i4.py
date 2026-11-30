@@ -157,9 +157,11 @@ def main():
         attn_T[:, hh, :] = probs[:, hh, :] @ v16_i[:, hh, :]
     save("s8_attn", attn_T.reshape(t, -1))
     o_w8, o_s = WQ[p + "self_attn.o_proj.weight"]
-    a, step = q16(attn_T.reshape(t, -1))
-    S_o = np.einsum("tk,rk->tr", a.astype(np.float64), o_w8.astype(np.float64), optimize=False)
-    a_fx = np.clip(np.round((S_o.astype(np.float64) * step) * o_s[None, :] / GAIN), I32MIN, I32MAX).astype(np.int64)
+    # oracle semantics verbatim (gen_vectors_14b): RAW attention (i64, the
+    # quantized-v units) @ o_w — NO re-quantization — then the V step converts
+    # the units back. The spurious q16 here was the §7-2b bug.
+    S_o = np.einsum("tk,rk->tr", attn_T.reshape(t, -1).astype(np.float64), o_w8.astype(np.float64), optimize=False)
+    a_fx = np.clip(np.round((S_o.astype(np.float64) * vs) * o_s[None, :] / GAIN), I32MIN, I32MAX).astype(np.int64)
     save("s9_a_fx", a_fx)
     x_mid = x + a_fx
     save("s10_x_mid", x_mid)
