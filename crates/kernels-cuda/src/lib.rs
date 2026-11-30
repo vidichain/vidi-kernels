@@ -1241,6 +1241,13 @@ impl Forward {
         // fail-closed with the tensor name — a streaming bookkeeping bug must
         // name the missing key, never degrade to a bare Option unwrap.
         let w = self.tb_w8.get(wname).unwrap_or_else(|| {
+            if std::env::var("VRAM_DEBUG_KEYS").is_ok() {
+                let mut ks: Vec<&String> = self.tb_w8.keys().collect();
+                ks.sort();
+                for k in ks.iter().take(24) {
+                    println!("DBG-KEY {k}");
+                }
+            }
             panic!(
                 "gemm weight missing: {wname} (tb_w8.len={} streaming={})",
                 self.tb_w8.len(),
@@ -1345,15 +1352,46 @@ impl Forward {
             // GPU-side stream wait, so the host never blocks on compute.
             let slot = li % 2;
             if self.streaming {
-                ck(
-                    unsafe { cuEventSynchronize(self.upload_done[slot]) },
-                    "upload_done wait",
-                );
-                // Free layer li-2 by NAME PREFIX — slot-indexed bookkeeping
-                // cannot work here: a slot's kick overwrites slot_names before
-                // the previous occupant is freed, which would delete the layer
-                // about to run and leak the one being replaced. The prefix is
-                // the ground truth (each layer's tensors carry its own index).
+                // Ring-displacement check FIRST: any earlier forward (the
+                // miner's seal rebuild, or simply the previous candidate of
+                // the judge loop) rotates the ring to the last layers, so a
+                // fresh forward's L0 must re-upload synchronously. Cost = one
+                // layer upload per forward start; the layer-to-layer pipeline
+                // below still hides the other 35 uploads.
+                let self_name = format!("model.layers.{li}.self_attn.q_proj.weight");
+                let displaced = !self.tb_w8.contains_key(&self_name);
+                if displaced {
+                    ck(unsafe { cuCtxSynchronize() }, "streaming resync");
+                    let stale: Vec<String> = self
+                        .tb_w8
+                        .keys()
+                        .filter(|k| k.starts_with("model.layers."))
+                        .cloned()
+                        .collect();
+                    for v in stale {
+                        if let Some(b) = self.tb_w8.remove(&v) {
+                            b.release();
+                        }
+                        if let Some(b) = self.tb_s.remove(&v) {
+                            b.release();
+                        }
+                    }
+                    if let Err(e) = self.kick_layer_upload(li, slot) {
+                        panic!("streaming resync upload failed: {e}");
+                    }
+                    ck(
+                        unsafe { cuEventSynchronize(self.upload_done[slot]) },
+                        "resync upload wait",
+                    );
+                } else {
+                    ck(
+                        unsafe { cuEventSynchronize(self.upload_done[slot]) },
+                        "upload_done wait",
+                    );
+                }
+                // Free layer li-2 by NAME PREFIX — the prefix is the ground
+                // truth (each layer's tensors carry its own index); slot-index
+                // bookkeeping would mis-generation across kicks.
                 if li >= 2 {
                     let dead = format!("model.layers.{}.", li - 2);
                     let victims: Vec<String> = self
@@ -1371,16 +1409,21 @@ impl Forward {
                         }
                     }
                 }
-                // Kick the NEXT layer. Layers 0 and 1 were prefilled at load —
-                // the first in-loop kick targets layer 2 (at li = 1).
-                if li >= 1 && li + 1 < self.layers {
-                    let ns = (li + 1) % 2;
-                    ck(
-                        unsafe { cuStreamWaitEvent(self.upload_stream, self.compute_done[ns], 0) },
-                        "s1 wait compute_done",
-                    );
-                    if let Err(e) = self.kick_layer_upload(li + 1, ns) {
-                        panic!("streaming upload failed: {e}");
+                // Kick the NEXT layer (async, hidden under this layer's
+                // compute) whenever it is not already resident.
+                if li + 1 < self.layers {
+                    let next_q = format!("model.layers.{}.self_attn.q_proj.weight", li + 1);
+                    if !self.tb_w8.contains_key(&next_q) {
+                        let ns = (li + 1) % 2;
+                        ck(
+                            unsafe {
+                                cuStreamWaitEvent(self.upload_stream, self.compute_done[ns], 0)
+                            },
+                            "s1 wait compute_done",
+                        );
+                        if let Err(e) = self.kick_layer_upload(li + 1, ns) {
+                            panic!("streaming upload failed: {e}");
+                        }
                     }
                 }
             }
