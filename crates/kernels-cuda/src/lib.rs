@@ -92,6 +92,24 @@ fn ck(code: CUresult, what: &str) {
     }
 }
 
+/// Runtime-path twin of [`ck`] for error-PROPAGATION sites (34zV1 V9): same
+/// message shape, but returns Err instead of panicking, so a GPU-process
+/// failure reaches the miner as a typed error and the process exits
+/// gracefully (CLAUDE.md §4: no force-kill, no panic inside the GPU process).
+fn ck_result(code: CUresult, what: &str) -> Result<(), String> {
+    if code == 0 {
+        return Ok(());
+    }
+    let mut nm: *const c_char = std::ptr::null();
+    unsafe { cuGetErrorName(code, &mut nm) };
+    let s = if nm.is_null() {
+        "?".to_string()
+    } else {
+        unsafe { CStr::from_ptr(nm) }.to_string_lossy().into_owned()
+    };
+    Err(format!("CUDA error {code} ({s}) at {what}"))
+}
+
 /// Admission-path twin of [`ck`]: the device-enumeration calls return Err
 /// (carrying the pinned [`KAT_FAIL_MARKER`]) instead of panicking, so "no
 /// CUDA device" and "KAT mismatch" reach the operator as ONE discriminated
@@ -204,21 +222,21 @@ impl Buf {
     /// G19 Phase 2: stream-ordered H2D from PINNED host memory. `data` must
     /// stay valid until the copy completes (the caller gates reuse via the
     /// upload_done event recorded on the same stream after this call).
-    fn upload_async(&self, data: &[u8], stream: *mut c_void) {
-        assert!(
-            data.len() <= self.bytes,
-            "upload {} > buf {}",
-            data.len(),
-            self.bytes
-        );
+    /// 34zV1 (V9): returns Err instead of panicking — an upload failure is a
+    /// typed error the miner can exit on gracefully.
+    fn upload_async(&self, data: &[u8], stream: *mut c_void) -> Result<(), String> {
+        if data.len() > self.bytes {
+            return Err(format!("upload_async {} > buf {}", data.len(), self.bytes));
+        }
         if !data.is_empty() {
-            ck(
+            return ck_result(
                 unsafe {
                     cuMemcpyHtoDAsync_v2(self.ptr, data.as_ptr() as *const c_void, data.len(), stream)
                 },
                 "cuMemcpyHtoDAsync",
             );
         }
+        Ok(())
     }
     /// G19 Phase 2: explicit device free for streaming ring Bufs (Buf is
     /// Copy with no Drop — a plain drop would leak the allocation). Also
@@ -1111,23 +1129,30 @@ impl Forward {
                 std::ptr::copy_nonoverlapping(wb.as_ptr(), stage.add(off), wb.len());
             }
             let bw = Buf::alloc(wb.len(), name.clone());
-            unsafe {
+            if let Err(e) = unsafe {
                 bw.upload_async(
                     std::slice::from_raw_parts(stage.add(off), wb.len()),
                     self.upload_stream,
                 )
-            };
+            } {
+                bw.release();
+                return Err(format!("streaming upload {name}: {e}"));
+            }
             off += wb.len();
             unsafe {
                 std::ptr::copy_nonoverlapping(sb.as_ptr(), stage.add(off), sb.len());
             }
             let bs = Buf::alloc(sb.len(), format!("{name} [scales]"));
-            unsafe {
+            if let Err(e) = unsafe {
                 bs.upload_async(
                     std::slice::from_raw_parts(stage.add(off), sb.len()),
                     self.upload_stream,
                 )
-            };
+            } {
+                bw.release();
+                bs.release();
+                return Err(format!("streaming upload {name} [scales]: {e}"));
+            }
             off += sb.len();
             self.tb_w8.insert(name.clone(), bw);
             self.tb_s.insert(name.clone(), bs);
@@ -1303,8 +1328,10 @@ impl Forward {
     /// One forward pass: embed → 28 layers → final norm → lm_head.
     /// tape=Some records the tape + prints/asserts anchors (correctness run);
     /// None is pure compute with zero downloads (bench/miner path — P2_TRACE
-    /// still prints, exactly as the former closure did).
-    pub fn run(&mut self, mut tape: Option<&mut Vec<String>>) {
+    /// still prints, exactly as the former closure did). Returns Err (never
+    /// panics) on a streaming layer-upload failure — 34zV1 (V9): the miner
+    /// turns it into a graceful exit.
+    pub fn run(&mut self, mut tape: Option<&mut Vec<String>>) -> Result<(), String> {
         let rec = tape.is_some();
         let n = self.cur_n;
         // Buf is a plain handle: local copies, so the x/x2 swap works under &self
@@ -1390,7 +1417,9 @@ impl Forward {
                         }
                     }
                     if let Err(e) = self.kick_layer_upload(li, slot) {
-                        panic!("streaming resync upload failed: {e}");
+                        // 34zV1 (V9): typed error out of the GPU process, never
+                        // a panic — the miner exits gracefully (CLAUDE.md §4).
+                        return Err(format!("streaming resync upload failed: {e}"));
                     }
                     ck(
                         unsafe { cuEventSynchronize(self.upload_done[slot]) },
@@ -1435,7 +1464,9 @@ impl Forward {
                             "s1 wait compute_done",
                         );
                         if let Err(e) = self.kick_layer_upload(li + 1, ns) {
-                            panic!("streaming upload failed: {e}");
+                            // 34zV1 (V9): typed error out of the GPU process,
+                            // never a panic — the miner exits gracefully.
+                            return Err(format!("streaming upload failed: {e}"));
                         }
                     }
                 }
@@ -1869,15 +1900,17 @@ impl Forward {
             println!("VRAM-BUDGET: snapshot=after-first-forward");
             vram_budget_report();
         }
+        Ok(())
     }
 
     /// Tape-free forward for the miner: no tape, no per-stage downloads.
     /// Returns the int64 logits for all `n` tokens (row-major n×vocab,
     /// little-endian on the wire only through this Vec). The block-bound
     /// overflow guard is checked fail-closed before anything is returned —
-    /// a tripped guard is a hard error, never silently degraded logits.
-    pub fn logits(&mut self) -> Vec<i64> {
-        self.logits_with_tape().0
+    /// a tripped guard is a hard Err, never silently degraded logits; a
+    /// streaming upload failure is likewise an Err (34zV1 V9).
+    pub fn logits(&mut self) -> Result<Vec<i64>, String> {
+        Ok(self.logits_with_tape()?.0)
     }
 
     /// B1b-2c localization: ONE forward (identical compute path to logits())
@@ -1885,15 +1918,17 @@ impl Forward {
     /// No second forward, no stage downloads beyond the 36 x readbacks the
     /// tape itself performs. Default-off call sites gate this behind an env
     /// check in the miner; the packed-forward byte path is untouched.
-    pub fn logits_with_tape(&mut self) -> (Vec<i64>, Vec<String>) {
+    pub fn logits_with_tape(&mut self) -> Result<(Vec<i64>, Vec<String>), String> {
         let mut tape = Vec::new();
-        self.run(Some(&mut tape));
+        self.run(Some(&mut tape))?;
         let err = u32::from_le_bytes(self.err_b.download().try_into().unwrap());
         ck(unsafe { cuCtxSynchronize() }, "logits sync");
-        assert_eq!(
-            err, 0,
-            "fail-closed: gemm block-bound guard tripped (int32 chunk out of bounds)"
-        );
+        if err != 0 {
+            // 34zV1 (V9): typed error, never a panic inside the GPU process.
+            return Err(format!(
+                "fail-closed: gemm block-bound guard tripped (int32 chunk out of bounds), err={err}"
+            ));
+        }
         let raw = self.logits_b.download();
         // Option A: i32 device rows widen back to the i64 Vec — the returned
         // VALUES (and therefore the digest input bytes) are identical to the
@@ -1907,7 +1942,7 @@ impl Forward {
                 .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
                 .collect()
         };
-        (lg, tape)
+        Ok((lg, tape))
     }
 
     /// Mining-side input (B1b-2): replace the id vector and the active
@@ -1948,7 +1983,7 @@ pub fn check_set_ids(pack_dir: &Path) -> Result<(), String> {
         .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
         .collect();
     fwd.set_ids(&ids)?;
-    let lg = fwd.logits();
+    let lg = fwd.logits()?;
     let exp_bytes = try_read(&pack_dir.join("expected/logits.bin"))?;
     let exp: Vec<i64> = exp_bytes
         .chunks_exact(8)
@@ -1998,7 +2033,10 @@ pub fn run_prototype() {
 
     let mut tape: Vec<String> = Vec::new();
     let t0 = std::time::Instant::now();
-    fwd.run(Some(&mut tape));
+    if let Err(e) = fwd.run(Some(&mut tape)) {
+        eprintln!("fail-closed: {e}");
+        std::process::exit(3);
+    }
     let secs = t0.elapsed().as_secs_f64();
     // Option A: widen i32 device rows back to the i64 byte face so the
     // comparison below stays byte-for-byte against expected/logits.bin.
@@ -2083,12 +2121,18 @@ pub fn run_prototype() {
 
     // ---- P3 bench (reached only after the correctness gate PASSes; pure compute with zero downloads, warmup pass then timing)
     if bench {
-        fwd.run(None);
+        if let Err(e) = fwd.run(None) {
+            eprintln!("fail-closed: {e}");
+            std::process::exit(3);
+        }
         ck(unsafe { cuCtxSynchronize() }, "bench warmup sync");
         fwd.gpu.prof_discard(); // correctness-run/warmup events outside the timing window stay out of the profile
         let tb = std::time::Instant::now();
         for _ in 0..bench_reps {
-            fwd.run(None);
+            if let Err(e) = fwd.run(None) {
+                eprintln!("fail-closed: {e}");
+                std::process::exit(3);
+            }
         }
         ck(unsafe { cuCtxSynchronize() }, "bench final sync");
         let dt = tb.elapsed().as_secs_f64();

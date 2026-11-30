@@ -81,7 +81,13 @@ fn main() {
         })
         .unwrap();
     f.set_ids(&ids).expect("set_ids");
-    let (lg, tape) = f.logits_with_tape();
+    let (lg, tape) = match f.logits_with_tape() {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("FATAL: logits_with_tape: {e}");
+            std::process::exit(3);
+        }
+    };
 
     // ---- embed anchor (B1b-2c gate 5): rmsnorm+q16 are scale-invariant under
     // exact power-of-two row scaling, so the per-layer tape CANNOT see an
