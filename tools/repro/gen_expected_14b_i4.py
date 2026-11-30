@@ -138,6 +138,15 @@ def main():
     logits_int = np.round(S_lm.astype(np.float64) * lm_s[None, :] / GAIN).astype(np.int64)
     tape = [hashlib.sha256(xl.astype("<i8").tobytes()).hexdigest()[:16] for xl in x_layers]
 
+    # dual-run cross-check (the gen_vectors_14b discipline): the instrumented
+    # loop must reproduce ora.forward ON THE SAME (int4-overwritten) WQ bit for
+    # bit — transcription drift here would poison the GPU reconciliation target
+    print("cross-check vs oracle.forward (int4 face) ...", flush=True)
+    tape_ref, _lgr, lgi_ref = ora.forward(ids)
+    assert tape_ref == tape, "instrumented tape != oracle tape (transcription drift!)"
+    assert np.array_equal(lgi_ref, logits_int), "instrumented logits != oracle"
+    print("  dual-run cross-check bitwise OK", flush=True)
+
     outd = os.path.join(PACK, "expected")
     os.makedirs(outd, exist_ok=True)
     with open(os.path.join(outd, "logits.i4.bin"), "wb") as f:
