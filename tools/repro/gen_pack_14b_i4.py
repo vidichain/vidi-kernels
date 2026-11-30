@@ -175,6 +175,11 @@ def main():
     with open(os.path.join(OUT, "gains.i64.bin"), "wb") as f:
         for k in sorted(gains):
             f.write(np.ascontiguousarray(gains[k], dtype="<i8").tobytes())
+    # rope constants + gains write-order: pinned explicitly (the cross-language
+    # ordering lesson — consumers must never re-derive an order from container
+    # defaults). freqs/sqrt_hd are pure config constants for this model; the
+    # p0-14b oracle manifest carries the oracle-computed values.
+    p014 = json.load(open(os.path.join(VECTOR_ROOT, "p0-14b", "manifest.json"), encoding="utf-8"))
 
     # wq4 was accumulated streaming in manifest-index (file) order — the
     # Rust loader mirrors the same order via the manifest index.
@@ -191,10 +196,20 @@ def main():
         # order on the consumer side (34zM1 §7-2b live-fire lesson)
         "order": list(index.keys()),
         "note": "n_tokens=384: the spike reconciliation unit (p0-06b ids). The miner's 388-row autoregressive face (384+4 sampled continuations) is a §7-2b window concern, not a pack field.",
-        "config": cfg,
+        # compact config face — the SAME keys the oracle vector sets carry
+        # (the CUDA/WGSL loaders jusize() these; the raw HF cfg is not usable)
+        "config": {
+            "h": cfg["hidden_size"], "l": cfg["num_hidden_layers"],
+            "nh": cfg["num_attention_heads"], "kvh": cfg["num_key_value_heads"],
+            "hd": cfg.get("head_dim", cfg["hidden_size"] // cfg["num_attention_heads"]),
+            "rep": cfg["num_attention_heads"] // cfg["num_key_value_heads"],
+            "vocab": cfg["vocab_size"], "inter": cfg["intermediate_size"],
+        },
         "ids": {"file": os.path.join(P0DIR, "ids.i64.bin"), "sha16": sha16(ids.astype("<i8").tobytes())},
         "weights": {"dtype": "i4+scale-f64", "bin": "weights.i4.bin", "sha16": payload_sha, "index": index},
-        "gains": {"bin": "gains.i64.bin", "count": len(gains)},
+        "gains": {"bin": "gains.i64.bin", "count": len(gains), "order": list(gains.keys())},
+        "freqs_q": p014["freqs_q"],
+        "sqrt_hd_bits": p014["sqrt_hd_bits"],
         "pack": {"lm_key": "lm_head.weight", "wq4": wq4.hexdigest()[:16]},
     }
     with open(os.path.join(OUT, "manifest.json"), "w", encoding="utf-8") as f:
