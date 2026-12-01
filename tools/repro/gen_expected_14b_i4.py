@@ -158,6 +158,24 @@ def main():
                         "logits_top1_first16": [int(v) for v in logits_int[:-1].argmax(-1)[:16]]}
     with open(os.path.join(PACK, "manifest.expected-i4.json"), "w", encoding="utf-8") as f:
         json.dump(man2, f, indent=1, ensure_ascii=False)
+    # 34zM1 rider (调度裁定 2026-12-01 15:2x 三): SHA256SUMS carries the
+    # expected-i4 line — the expected side of the pack dir is gen_expected's
+    # responsibility, so refresh exactly that one line after rewriting the
+    # file; every other line is pack-side and stays verbatim. Line order
+    # follows the pack generator's sorted convention.
+    sums_path = os.path.join(PACK, "SHA256SUMS")
+    new_entry = (hashlib.sha256(open(os.path.join(PACK, "manifest.expected-i4.json"),
+                                     "rb").read()).hexdigest()
+                 + "  manifest.expected-i4.json")
+    entries = []
+    if os.path.exists(sums_path):
+        entries = [l.strip() for l in open(sums_path, encoding="utf-8")
+                   if l.strip() and not l.strip().endswith("manifest.expected-i4.json")]
+    entries.append(new_entry)
+    with open(sums_path, "w", encoding="utf-8", newline="\n") as f:
+        for e in sorted(entries):
+            f.write(e + "\n")
+    print(f"SHA256SUMS: manifest.expected-i4.json line refreshed", flush=True)
     print("tape[:3] =", tape[:3])
     print("top1[:4] =", man2["expected"]["logits_top1_first16"][:4])
     print("EXPECTED-I4 GEN DONE", flush=True)
