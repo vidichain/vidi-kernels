@@ -105,7 +105,6 @@ def main():
 
     os.makedirs(OUT, exist_ok=True)
     pack_bytes = hashlib.sha256()
-    wq4 = hashlib.sha256()
     index = {}
     gains = {}
     off = 0
@@ -138,10 +137,6 @@ def main():
                 sb = struct.pack("<d", s)
                 scales_f.write(sb)
                 # wq4 recipe: manifest-index (file) order, name+shape+payload+scales
-                wq4.update(k.encode())
-                wq4.update(str(tuple(a.shape)).encode())
-                wq4.update(b)
-                wq4.update(sb)
                 off += len(b)
                 embed_done = True
                 print(f"  [{si}] {k}: i8t {a.shape} ({len(b)/1e6:.1f} MB)", flush=True)
@@ -153,10 +148,6 @@ def main():
                 payload_f.write(packed); pack_bytes.update(packed)
                 sb = np.ascontiguousarray(s, dtype="<f8").tobytes()
                 scales_f.write(sb)
-                wq4.update(k.encode())
-                wq4.update(str(tuple(a.shape)).encode())
-                wq4.update(packed)
-                wq4.update(sb)
                 off += len(packed)
                 print(f"  [{si}] {k}: i4r {a.shape} ({len(packed)/1e6:.1f} MB packed)", flush=True)
                 del packed, s
@@ -172,17 +163,49 @@ def main():
     payload_sha = sha16(open(os.path.join(OUT, "weights.i4.bin"), "rb").read())
     print(f"payload: {off/1e9:.2f} GB sha16={payload_sha}", flush=True)
 
+    # wq4: the Rust loader's recipe verbatim — tensors in ALPHABETICAL index
+    # order (name + "(rows, cols)" + payload + this tensor's scale rows), then
+    # sorted gains (name + "(count,)" + i64 bytes). The serde_json map on the
+    # consumer side iterates alphabetically; the digest convention follows the
+    # loader, NOT the payload write order (which the manifest "order" array
+    # pins separately for the scale spans).
+    wq4 = hashlib.sha256()
+    scales_all = np.fromfile(os.path.join(OUT, "scales.f64.bin"), dtype="<f8")
+    payload_f = open(os.path.join(OUT, "weights.i4.bin"), "rb")
+    spans = {}
+    cum = 0
+    for k2, e2 in index.items():
+        spans[k2] = cum
+        cum += e2["rows"] if e2["fmt"] == "i4r" else 1
+    for k, e in sorted(index.items()):
+        wq4.update(k.encode())
+        wq4.update(str(tuple(e["shape"])).encode())
+        payload_f.seek(e["offset"])
+        if e["fmt"] == "i4r":
+            n = (e["cols"] + 1) // 2
+            wq4.update(payload_f.read(n * e["rows"]))
+            wq4.update(scales_all[spans[k]:spans[k] + e["rows"]].astype("<f8").tobytes())
+        else:
+            wq4.update(payload_f.read(e["count"]))
+            wq4.update(struct.pack("<d", e["scale"]))
+    payload_f.close()
+    for g in sorted(gains):
+        gb = np.ascontiguousarray(gains[g], dtype="<i8").tobytes()
+        wq4.update(g.encode())
+        wq4.update(f"({len(gains[g])},)".encode())
+        wq4.update(gb)
     with open(os.path.join(OUT, "gains.i64.bin"), "wb") as f:
         for k in sorted(gains):
             f.write(np.ascontiguousarray(gains[k], dtype="<i8").tobytes())
     # rope constants + gains write-order: pinned explicitly (the cross-language
     # ordering lesson — consumers must never re-derive an order from container
-    # defaults). freqs/sqrt_hd are pure config constants for this model; the
+    # defaults). The gains manifest order MUST equal the file's sorted write
+    # order above — the shard-major scramble (34zM1 §7-3: per-shard sorted
+    # insertion vs the globally sorted file silently reassigned every layer's
+    # gains from layer 2 on) is the reason this pin exists.
+    # freqs/sqrt_hd are pure config constants for this model; the
     # p0-14b oracle manifest carries the oracle-computed values.
     p014 = json.load(open(os.path.join(VECTOR_ROOT, "p0-14b", "manifest.json"), encoding="utf-8"))
-
-    # wq4 was accumulated streaming in manifest-index (file) order — the
-    # Rust loader mirrors the same order via the manifest index.
 
     man = {
         "vector_set": "p14-i4",
@@ -207,7 +230,7 @@ def main():
         },
         "ids": {"file": os.path.join(P0DIR, "ids.i64.bin"), "sha16": sha16(ids.astype("<i8").tobytes())},
         "weights": {"dtype": "i4+scale-f64", "bin": "weights.i4.bin", "sha16": payload_sha, "index": index},
-        "gains": {"bin": "gains.i64.bin", "count": len(gains), "order": list(gains.keys())},
+        "gains": {"bin": "gains.i64.bin", "count": len(gains), "order": sorted(gains.keys()), "counts": {k: int(np.asarray(gains[k]).size) for k in gains}},
         "freqs_q": p014["freqs_q"],
         "sqrt_hd_bits": p014["sqrt_hd_bits"],
         "pack": {"lm_key": "lm_head.weight", "wq4": wq4.hexdigest()[:16]},
@@ -218,11 +241,13 @@ def main():
         f.write(ids.astype("<i8").tobytes())
 
     with open(os.path.join(OUT, "SHA256SUMS"), "w", encoding="utf-8", newline="\n") as f:
-        import subprocess
         for fn in sorted(os.listdir(OUT)):
             if fn == "SHA256SUMS":
                 continue
-            h = hashlib.sha256(open(os.path.join(OUT, fn), "rb").read()).hexdigest()
+            fp = os.path.join(OUT, fn)
+            if not os.path.isfile(fp):
+                continue  # side-dirs (expected/) are not pack payloads
+            h = hashlib.sha256(open(fp, "rb").read()).hexdigest()
             f.write(f"{h}  {fn}\n")
     print(f"pack -> {OUT}  wq4={man['pack']['wq4']}  GEN DONE", flush=True)
 
