@@ -12,8 +12,14 @@
 use wgpu;
 
 fn main() {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
-    let adapters = instance.enumerate_adapters(wgpu::Backends::all());
+    // 34zP16 (wgpu 30): headless InstanceDescriptor (Default removed at v28)
+    // and the DX12 shader compiler pinned to Fxc - same shader codegen as
+    // the 0.20 era; Auto would introduce a DXC/FXC fallback face (dispatch
+    // ruling 2026-12-03: bit-exactness variable held fixed).
+    let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    instance_desc.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
+    let instance = wgpu::Instance::new(instance_desc); // 34zP16: wgpu 30 takes InstanceDescriptor by value
+    let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all())); // 34zP16: async at wgpu 28+
     println!("adapters found: {}", adapters.len());
     if adapters.is_empty() {
         println!("PROBE FAIL: no wgpu adapters (check driver/DX12/Vulkan)");
@@ -50,8 +56,9 @@ fn main() {
             label: Some("p1-probe"),
             required_features: wgpu::Features::empty(),
             required_limits: wgpu::Limits::default(),
-        },
-        None,
+        
+            ..Default::default() // 34zP16: experimental_features/memory_hints/trace at wgpu 30 defaults
+        }
     )) {
         Ok((_dev, _q)) => {
             println!(

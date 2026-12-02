@@ -1302,11 +1302,18 @@ fn main() {
     ));
 
     // ---- Device
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    // 34zP16 (wgpu 30): headless InstanceDescriptor (Default removed at v28)
+    // and the DX12 shader compiler pinned to Fxc - same shader codegen as
+    // the 0.20 era; Auto would introduce a DXC/FXC fallback face (dispatch
+    // ruling 2026-12-03: bit-exactness variable held fixed).
+    let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    instance_desc.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
+    let instance = wgpu::Instance::new(instance_desc); // 34zP16: wgpu 30 takes InstanceDescriptor by value
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: None,
         force_fallback_adapter: false,
+        apply_limit_buckets: false, // 34zP16: real adapter limits (0.20 behavior), no bucketing
     }))
     .expect("no adapter");
     let feats = adapter.features();
@@ -1333,8 +1340,9 @@ fn main() {
                     wgpu::Features::empty()
                 },
             required_limits: limits,
-        },
-        None,
+        
+            ..Default::default() // 34zP16: experimental_features/memory_hints/trace at wgpu 30 defaults
+        }
     ))
     .expect("request_device");
 
@@ -1347,8 +1355,9 @@ fn main() {
             label: Some(entry),
             layout: None,
             module,
-            entry_point: entry,
+            entry_point: Some(entry), // 34zP16: Option<&str> at wgpu 23+
             compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None, // 34zP16: wgpu 22+ pipeline cache field
         })
     };
     let mut pipelines = HashMap::new();
@@ -1385,7 +1394,7 @@ fn main() {
             mapped_at_creation: true,
         });
         if !bytes.is_empty() {
-            b.slice(..).get_mapped_range_mut()[..bytes.len()].copy_from_slice(bytes);
+            b.slice(0..bytes.len() as u64).get_mapped_range_mut().expect("buffer map").copy_from_slice(bytes); // 34zP16: wgpu 29+ write views are WriteOnly - map the sub-range instead
         }
         b.unmap();
         b
@@ -1422,10 +1431,10 @@ fn main() {
         s.map_async(wgpu::MapMode::Read, move |res| {
             t.send(res).unwrap();
         });
-        let _ = device.poll(wgpu::Maintain::Wait);
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
         r.recv().unwrap().expect("map");
-        let out = s.get_mapped_range().to_vec();
-        drop(s.get_mapped_range());
+        let out = s.get_mapped_range().expect("buffer map").to_vec();
+        drop(s.get_mapped_range().expect("buffer map"));
         rb.unmap();
         out
     }
@@ -2575,17 +2584,17 @@ fn main() {
             sl.map_async(wgpu::MapMode::Read, move |res| {
                 tch.send(res).unwrap();
             });
-            let _ = device.poll(wgpu::Maintain::Wait);
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
             rch.recv().unwrap().expect("map");
             // wgpu 0.20 reports ns/tick (Vulkan timestampPeriod=1.0; amendment convention: ms = ticks×1e-6.
             // sanity: after the correction gemm ~632ms/pass and kernel_sum < 1s wall clock check out)
             let period = queue.get_timestamp_period() as f64 * 1e-6; // ns → ms/tick
             let data: Vec<u64> = sl
-                .get_mapped_range()
+                .get_mapped_range().expect("buffer map")
                 .chunks_exact(8)
                 .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
                 .collect();
-            drop(sl.get_mapped_range());
+            drop(sl.get_mapped_range().expect("buffer map"));
             rdst.unmap();
             let mut acc: HashMap<&'static str, (f64, usize)> = HashMap::new();
             let names = prof.as_ref().map(|p| p.names.borrow()).unwrap();

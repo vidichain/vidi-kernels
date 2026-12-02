@@ -10,5 +10,5 @@ keywords = ["wgpu", "gpu", "vulkan", "probe"]
 categories = ["command-line-utilities", "graphics"]
 
 [dependencies]
-wgpu = "0.20"
+wgpu = "30.0"
 pollster = "0.3"

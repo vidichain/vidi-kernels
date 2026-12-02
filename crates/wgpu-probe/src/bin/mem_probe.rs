@@ -8,11 +8,18 @@
 use pollster::block_on;
 
 fn main() {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    // 34zP16 (wgpu 30): headless InstanceDescriptor (Default removed at v28)
+    // and the DX12 shader compiler pinned to Fxc - same shader codegen as
+    // the 0.20 era; Auto would introduce a DXC/FXC fallback face (dispatch
+    // ruling 2026-12-03: bit-exactness variable held fixed).
+    let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    instance_desc.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
+    let instance = wgpu::Instance::new(instance_desc); // 34zP16: wgpu 30 takes InstanceDescriptor by value
     let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: None,
         force_fallback_adapter: false,
+        apply_limit_buckets: false, // 34zP16: real adapter limits (0.20 behavior), no bucketing
     }))
     .expect("no adapter");
     let al = adapter.limits();
@@ -27,8 +34,9 @@ fn main() {
             label: Some("probe"),
             required_features: wgpu::Features::SHADER_F64 | wgpu::Features::SHADER_INT64,
             required_limits: limits,
-        },
-        None,
+        
+            ..Default::default() // 34zP16: experimental_features/memory_hints/trace at wgpu 30 defaults
+        }
     ))
     .expect("device");
     // Replicates the 8B pack shape: embed 622MB + 36 layers (q/o 1024×4096=4MB×4? simplified at near-true ratios)
@@ -56,7 +64,7 @@ fn main() {
         for (i, off) in (0..*sz as usize).step_by(CHUNK).enumerate() {
             let len = CHUNK.min(*sz as usize - off);
             queue.write_buffer(&b, off as u64, &full[..len]);
-            device.poll(wgpu::Maintain::Wait);
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
             let _ = i;
         }
         total += sz;
