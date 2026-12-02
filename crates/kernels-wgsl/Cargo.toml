@@ -14,5 +14,4 @@ wgpu = "0.20"
 pollster = "0.3"
 sha2 = "0.10"
 serde_json = { version = "1", features = ["float_roundtrip"] }
-pow2-pcg64 = { path = "../pow2-pcg64" }
 

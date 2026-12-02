@@ -472,7 +472,6 @@ name = "kernels-wgsl"
 version = "0.1.0"
 dependencies = [
  "pollster",
- "pow2-pcg64",
  "serde_json",
  "sha2",
  "wgpu",
