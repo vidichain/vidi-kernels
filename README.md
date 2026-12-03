@@ -23,7 +23,12 @@
 
 ## C6 hard data (WGSL/wgpu 0.20 · Vulkan/4090, measured 2026-11-11)
 
-1. **naga 0.20: f64 multiplication is bit-exact, f64 addition loses precision** — `v=(w8·s)·GAIN` matches the CPU
+> Stack note (2026-12-03): the host stack has since migrated to wgpu/naga
+> **30.0.2** (34zP16-b); the figures below are the 0.20-era measurements and
+> the shipped shaders still follow the same bit-field layer, re-validated
+> bit-exact on wgpu 30.
+
+1. **naga 0.20-era: f64 multiplication is bit-exact, f64 addition loses precision** — `v=(w8·s)·GAIN` matches the CPU
    bit patterns bit-for-bit; the magic-number rounding `(m+2^52)-2^52` breaks on the GPU (-52.88→-52).
    **Conclusion: f64 semantics inside WGSL must not rely on addition**.
 2. The **fix = u64 bit-field decomposition with round-half-even** (IEEE-double bit manipulation, pure integer,
@@ -34,7 +39,7 @@
 4. **naga integer pitfalls**: i64 `%` mis-handles negative operands (build the remainder from truncating
    division); u64 division/multiplication is untrustworthy (use i64 in the non-negative domain); shift counts ≥
    the bit width wrap around (rne needs a width guard).
-5. naga 0.20 syntax pitfalls: no `enable` directive; no 64-bit literals (u64 constants are assembled as
+5. naga 0.20-era syntax pitfalls (recorded under naga 0.20; the shipped shaders still follow them): no `enable` directive; no 64-bit literals (u64 constants are assembled as
    `u64(0x80000000u)<<32`); u64 shift counts must be u32; the uniform address space rejects f64 (use storage);
    builtin min/max does no abstract-literal conversion.
 6. Backend matrix: Vulkan=INT64+F64+TIMESTAMP ✓; Dx12=no INT64/F64; OpenGL=storage buffer capped at 16.
@@ -62,7 +67,7 @@ cargo test --release -p vidi-kernels-ref
 
 Pass criteria: per-tensor byte-identical weight pack + per-layer x_i tape (sha256[:16] chain) bit-exact + int64
 logits byte-identical. If the vectors are missing, regenerate them: `python -I tools/repro/gen_vectors_p0.py`
-(~4 minutes, writes ~3.5GB; the 0.6B fixture comes from the internal archive — `VIDI_ARCHIVE_ROOT`; full env-var
+(writes ~3.5GB; runtime untested here — the 0.6B fixture comes from the internal archive — `VIDI_ARCHIVE_ROOT`; full env-var
 and step-by-step instructions in `tools/repro/README.md`, including a model-free mining-form reproduction).
 
 **P0 status (late night 2026-11-11): PASS** — 197 tensors + gains byte-identical / 28-layer tape bit-exact /
@@ -98,8 +103,9 @@ t-minor grid mapping (lm weight words get L2 reuse across t). Same-session A/B (
 561.85→73.19 ms (7.7×), full-pipeline kernel_sum 637→160 ms (4.0×).
 
 **Second target (2026-11-12): norm2/softmax2/q16amax2 + scores i32 window, all bit-exact PASS** — norm
-40.35→1.60 ms (25×) / softmax 36.18→2.84 ms (12.7×) / q16amax 8.65→0.50 ms (17×); the scores window gained only
+27.46→1.08 ms (25×) / softmax 26.56→1.90 ms (14×) / q16amax 5.98→0.32 ms (19×); the scores window gained only
 −7% (multiplication is not the bottleneck; scattered q/k reads dominate → next target: a tiled rewrite).
+(Values follow the canonical report registry, which supersedes the earlier prefix-truncated figures.)
 
 **gemm2 v3 deep-dive (2026-11-12): 4 outputs/lane + counter-free unrolled window, bit-exact PASS** — m0 2.17×,
 lm 3.10× (the WIN=8 per-product counter confirmed as the lm culprit); the i64 paths (m1/m2) keep their products
@@ -112,7 +118,8 @@ values follow the full-scope figure. **Optimization-stage closing pieces**: `sco
 memory + 4-way ILP, 27.4→4.48ms) + `gemm2i` (dedicated entry for modes 1/2: the i64 4-out variant had raised
 gemm2's whole-kernel register pressure and pushed lm into a +40% regression; caught in measurement, the entries
 were split to isolate it → lm 14.44ms; HD==128 hard contract falls back to v1). Registry section v4 (main.rs
-`7b1744ffadb18e70`). Remaining: wsum 5.3ms, m0 25.3ms (k-dim staging).
+`7b1744ffadb18e70`; superseded 2026-12-03 by `cf770b885ba2fc15` after the wgpu-30 host-API migration, shader
+pin unchanged). Remaining: wsum 5.3ms, m0 25.3ms (k-dim staging).
 
 ## Semantic-trap quick reference (must-read for implementers; details in spec §3/§4.2)
 
