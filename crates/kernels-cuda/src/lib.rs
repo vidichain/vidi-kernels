@@ -2580,9 +2580,18 @@ fn kat_check_arm(what: &str, got: &[u8], expect: &[i32]) -> Result<(), String> {
 ///     legal AT the int16 ceiling (the documented ~0.78% margin), err stays 0;
 ///   injected-upper: 512×100000×127 = 6,502,400,000 > 2^31-1 → err = 1;
 ///   injected-lower: 512×100000×(−128) = −6,553,600,000 < −2^31 → err = 1.
-/// Both kernel arms run every case (the kat dual-arm discipline). GPU window
-/// only: this bin is NOT in the mandatory gate (the 44 kernels-cuda ruling —
-/// gate machines carry no CUDA toolkit and must not need one).
+/// All three kernel arms run every case (the kat dual-arm discipline, the
+/// int4 twin added at 34zM1). 34zP21 correction: the int4 arm's weight
+/// domain is ±7 (the pack face), which the 34zM1 note missed — the int8
+/// activations do NOT carry the injected cases across ±2^31 there
+/// (512×100000×7 = 358,400,000, comfortably inside the bound, so the
+/// guard is CORRECTLY silent and the old expectation was stale red). The
+/// i4 arm therefore runs the injected cases at its own scale:
+/// 512×640000×7 = 2,293,760,000 > 2^31-1 (and the negative mirror), while
+/// its legal case keeps the production ceiling (512×32767×7 = 117,440,512,
+/// err stays 0). GPU window only: this bin is NOT in the mandatory gate
+/// (the 44 kernels-cuda ruling — gate machines carry no CUDA toolkit and
+/// must not need one).
 pub fn overflow_probe() -> Result<String, String> {
     const K: usize = 512; // exactly one block: the guard's accounting unit
     const ROWS: usize = 1;
@@ -2603,19 +2612,19 @@ pub fn overflow_probe() -> Result<String, String> {
 
     let mut report = String::new();
     for (label, av, wv, want) in cases {
-        let a: Vec<u8> = (0..K).flat_map(|_| av.to_le_bytes()).collect();
         let w32: Vec<u8> = (0..ROWS * K).flat_map(|_| wv.to_le_bytes()).collect();
         let w8b: Vec<u8> = (0..ROWS * K).map(|_| wv as i8 as u8).collect();
         // 34zM1: the int4 arm — weights clamped to the pack face's ±7 domain;
         // K is even here, so the constant-nibble packing needs no pad nibble.
-        // The guard expectations carry over: 512·32767·7 and 512·100000·(±7)
-        // land on the same sides of 2^31 as their int8 counterparts.
+        // 34zP21: the guard expectations do NOT carry over by themselves —
+        // the ±7 domain attenuates the injected accumulation 18.14x below
+        // the int8 arm's, so the i4 arm runs the injected cases at its own
+        // activation scale (see the function doc); the legal case keeps the
+        // production ceiling.
         let wvi = wv.clamp(-7, 7) as i8 as u8 & 0xF;
         let w4b: Vec<u8> = (0..ROWS * (K / 2)).map(|_| wvi | (wvi << 4)).collect();
         let s_b: Vec<u8> = 1.0f64.to_le_bytes().to_vec();
 
-        let buf_a = Buf::alloc(a.len(), "buf_a");
-        buf_a.upload(&a);
         let buf_a64 = Buf::alloc(8, "buf_a64"); // IN_I64=0: the i64 lane stays a null slot
         let buf_w32 = Buf::alloc(w32.len(), "buf_w32");
         buf_w32.upload(&w32);
@@ -2636,6 +2645,14 @@ pub fn overflow_probe() -> Result<String, String> {
             ("gemm_i8", &buf_w8),
             ("gemm_i4", &buf_w4),
         ] {
+            // 34zP21: per-arm activation scale — the i4 arm's ±7 weights need
+            // av=640000 to cross the block bound (512×640000×7 =
+            // 2,293,760,000 > 2^31-1; the ±128 mirror lands the same side),
+            // while the int8 arms keep the shared av.
+            let arm_av = if kname == "gemm_i4" && want == 1 { 640_000i32 } else { av };
+            let a: Vec<u8> = (0..K).flat_map(|_| arm_av.to_le_bytes()).collect();
+            let buf_a = Buf::alloc(a.len(), "buf_a");
+            buf_a.upload(&a);
             gpu.launch(
                 kname,
                 T * ROWS,
