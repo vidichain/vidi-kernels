@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const PINNED_SHADER_FP: &str = "34a664a257aecaac";
-const PINNED_MAINRS_FP: &str = "00fa130e307ffdef";
+const PINNED_MAINRS_FP: &str = "cf770b885ba2fc15"; // 34zP16: wgpu-30 host-API migration main.rs baseline
 
 /// Resolve the vector-set root: CLI argument > VIDI_VECTOR_ROOT > this repo's vectors/.
 fn vector_root(crate_dir: &Path) -> PathBuf {
