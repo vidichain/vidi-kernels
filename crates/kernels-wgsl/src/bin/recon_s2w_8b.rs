@@ -240,7 +240,7 @@ fn main() {
         "proxy8",
         ["L00", "L09", "L19", "L27"]
             .iter()
-            .map(|s| s.to_string())
+            .map(std::string::ToString::to_string)
             .collect(),
     )];
 

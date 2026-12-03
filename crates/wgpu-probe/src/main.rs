@@ -9,7 +9,6 @@
 // shipped alongside this crate. You may not use this file except in
 // compliance with the License.
 #[allow(unused_imports)]
-use wgpu;
 
 fn main() {
     // 34zP16 (wgpu 30): headless InstanceDescriptor (Default removed at v28)

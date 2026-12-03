@@ -72,7 +72,7 @@ pub fn verify_tables() -> Result<(), String> {
     }
     let payload = CORDIC_ATAN
         .iter()
-        .map(|v| v.to_string())
+        .map(std::string::ToString::to_string)
         .collect::<Vec<_>>()
         .join("|")
         + &format!("|{LOG2E}|{LN2}|{PI}|{TWO_PI}|{gain_i}|{INV_SQRT2}|Q={Q}");

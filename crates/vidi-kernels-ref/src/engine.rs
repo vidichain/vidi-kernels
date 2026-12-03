@@ -265,14 +265,14 @@ impl<'p> Engine<'p> {
         let dig64 = |v: &[i64]| {
             let mut h = Sha256::new();
             for x in v {
-                h.update(&x.to_le_bytes());
+                h.update(x.to_le_bytes());
             }
             format!("{:x}", h.finalize())[..16].to_string()
         };
         let dig32 = |v: &[i32]| {
             let mut h = Sha256::new();
             for x in v {
-                h.update(&x.to_le_bytes());
+                h.update(x.to_le_bytes());
             }
             format!("{:x}", h.finalize())[..16].to_string()
         };
@@ -294,9 +294,9 @@ impl<'p> Engine<'p> {
         }
 
         // q/k/v proj
-        let q_raw = self.gemm(&g_buf, t, d.h, &(p.clone() + "self_attn.q_proj.weight"));
-        let k_raw = self.gemm(&g_buf, t, d.h, &(p.clone() + "self_attn.k_proj.weight"));
-        let v_fx = self.gemm(&g_buf, t, d.h, &(p.clone() + "self_attn.v_proj.weight"));
+        let q_raw = self.gemm(g_buf, t, d.h, &(p.clone() + "self_attn.q_proj.weight"));
+        let k_raw = self.gemm(g_buf, t, d.h, &(p.clone() + "self_attn.k_proj.weight"));
+        let v_fx = self.gemm(g_buf, t, d.h, &(p.clone() + "self_attn.v_proj.weight"));
         if trace && li == 0 {
             eprintln!("L0 h_fx {}", dig32(g_buf));
             eprintln!("L0 q_raw {}", dig32(&q_raw));
@@ -314,7 +314,7 @@ impl<'p> Engine<'p> {
                 .get(&(p.clone() + "self_attn.q_norm.weight"))
                 .expect("gain"),
             false,
-            &pos,
+            pos,
         );
         let k_fx_rep = self.norm_rope_repeat(
             &k_raw,
@@ -325,7 +325,7 @@ impl<'p> Engine<'p> {
                 .get(&(p.clone() + "self_attn.k_norm.weight"))
                 .expect("gain"),
             true,
-            &pos,
+            pos,
         );
         let v_rep = repeat_heads(&v_fx, t, d.kvh, d.hd, d.rep);
         if trace && li == 0 {
@@ -457,7 +457,7 @@ impl<'p> Engine<'p> {
         *x = x_attn;
         if trace && li == 0 {
             eprintln!("L0 o_acc {}", dig64(&o_acc));
-            eprintln!("L0 x_attn {}", dig64(&x));
+            eprintln!("L0 x_attn {}", dig64(x));
         }
 
         // post_attention_layernorm + gate/up + silu·up + down (trap #2, no division) + residual add
@@ -472,8 +472,8 @@ impl<'p> Engine<'p> {
             );
             g_buf[i * d.h..(i + 1) * d.h].copy_from_slice(&out);
         }
-        let g_raw = self.gemm(&g_buf, t, d.h, &(p.clone() + "mlp.gate_proj.weight"));
-        let u_raw = self.gemm(&g_buf, t, d.h, &(p.clone() + "mlp.up_proj.weight"));
+        let g_raw = self.gemm(g_buf, t, d.h, &(p.clone() + "mlp.gate_proj.weight"));
+        let u_raw = self.gemm(g_buf, t, d.h, &(p.clone() + "mlp.up_proj.weight"));
         let mut act = vec![0i64; t * d.inter];
         for idx in 0..act.len() {
             let v = fx::rne_shift(
@@ -503,13 +503,13 @@ impl<'p> Engine<'p> {
             eprintln!("L0 u_raw {}", dig32(&u_raw));
             eprintln!("L0 act {}", dig64(&act));
             eprintln!("L0 d_acc {}", dig64(&d_acc));
-            eprintln!("L0 x_mlp {}", dig64(&x));
+            eprintln!("L0 x_mlp {}", dig64(x));
         }
 
         // tape: sha256(x_i int64 LE)[:16]
         let mut hasher = Sha256::new();
         for v in x.iter() {
-            hasher.update(&v.to_le_bytes());
+            hasher.update(v.to_le_bytes());
         }
         let hex = format!("{:x}", hasher.finalize());
         hex[..16].to_string()
