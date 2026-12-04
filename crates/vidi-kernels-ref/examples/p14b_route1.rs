@@ -69,8 +69,8 @@ fn main() {
         "ids sha"
     );
     let ids: Vec<i64> = ids_bytes
-        .chunks_exact(8)
-        .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+        .as_chunks::<8>().0.iter()
+        .map(|c| i64::from_le_bytes(*c))
         .collect();
 
     // ---- weight integrity: streaming sha (59GB never held fully in memory)
@@ -121,7 +121,7 @@ fn main() {
             let off = ent["offset"].as_u64().unwrap_or_else(|| {
                 eprintln!("weights.index '{name}': offset missing or not an unsigned integer");
                 std::process::exit(1);
-            }) as u64;
+            });
             let count = ent["count"].as_u64().unwrap_or_else(|| {
                 eprintln!("weights.index '{name}': count missing or not an unsigned integer");
                 std::process::exit(1);
@@ -150,8 +150,8 @@ fn main() {
                 std::process::exit(1);
             });
             let data: Vec<f64> = raw
-                .chunks_exact(4)
-                .map(|c| f32::from_le_bytes(c.try_into().unwrap()) as f64)
+                .as_chunks::<4>().0.iter()
+                .map(|c| f32::from_le_bytes(*c) as f64)
                 .collect();
             drop(raw);
             if shape.len() == 2 {

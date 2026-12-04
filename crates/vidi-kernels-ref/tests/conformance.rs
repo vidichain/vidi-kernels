@@ -12,7 +12,7 @@
 // compliance with the License.
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use vidi_kernels_ref as vk;
 
 fn sha16(bytes: &[u8]) -> String {
@@ -28,26 +28,20 @@ fn read(p: &PathBuf) -> Vec<u8> {
 fn load_f64(bin: &[u8], count: usize) -> Vec<f64> {
     match bin.len() / 8 {
         n if n == count => bin
-            .chunks_exact(8)
-            .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<8>().0.iter()
+            .map(|c| f64::from_le_bytes(*c))
             .collect(),
         _ => bin
-            .chunks_exact(4)
-            .map(|c| f32::from_le_bytes(c.try_into().unwrap()) as f64)
+            .as_chunks::<4>().0.iter()
+            .map(|c| f32::from_le_bytes(*c) as f64)
             .collect(),
     }
 }
 
 /// Loads the vector set's raw inputs (manifest/raw2d/gains/freqs/sqrt_bits) — shared by conformance and A2
-fn load_raw_inputs(
-    dir: &PathBuf,
-) -> (
-    Value,
-    Vec<vk::pack::RawTensor>,
-    Vec<(String, Vec<f64>)>,
-    Vec<i64>,
-    u64,
-) {
+type RawInputs = (Value, Vec<vk::pack::RawTensor>, Vec<(String, Vec<f64>)>, Vec<i64>, u64);
+
+fn load_raw_inputs(dir: &Path) -> RawInputs {
     let man: Value =
         serde_json::from_str(&String::from_utf8(read(&dir.join("manifest.json"))).unwrap())
             .expect("manifest.json");
@@ -142,8 +136,8 @@ fn conformance_p0_06b() {
         "ids sha"
     );
     let ids: Vec<i64> = ids_bytes
-        .chunks_exact(8)
-        .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+        .as_chunks::<8>().0.iter()
+        .map(|c| i64::from_le_bytes(*c))
         .collect();
 
     let dtype = man["weights"]["dtype"].as_str().unwrap();
