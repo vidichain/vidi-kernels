@@ -56,7 +56,7 @@ pub fn q16(t: &[i64]) -> (Vec<f64>, f64) {
     for &v in t {
         let q32 = (v as f32) / step32; // i64→f32 rounding + correctly-rounded f32 division
         let a32 = round_half_even_f32(q32);
-        let a32 = a32.max(-32767.0).min(32767.0); // f32-domain clamp (same as numpy/torch)
+        let a32 = a32.clamp(-32767.0, 32767.0); // f32-domain clamp (same as numpy/torch; input is integer-derived, never NaN)
         a.push(a32 as f64); // integral value ±32767, widening is exact
     }
     (a, step)

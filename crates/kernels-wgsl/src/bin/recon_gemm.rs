@@ -46,15 +46,15 @@ fn sha16(b: &[u8]) -> String {
 }
 
 fn read(p: &Path) -> Vec<u8> {
-    std::fs::read(p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()))
+    std::fs::read(p).unwrap_or_else(|e| { eprintln!("recon_gemm: read {}: {e}", p.display()); std::process::exit(1); })
 }
 
 fn extract_literal(src: &str, anchor: &str) -> String {
     let i = src
         .find(anchor)
-        .unwrap_or_else(|| panic!("anchor not found: {anchor}"))
+        .unwrap_or_else(|| { eprintln!("recon_gemm: anchor not found: {anchor}"); std::process::exit(1); })
         + anchor.len();
-    let j = src[i..].find("\"#;").expect("terminator not found") + i;
+    let j = src[i..].find("\"#;").unwrap_or_else(|| { eprintln!("recon_gemm: terminator not found"); std::process::exit(1); }) + i;
     src[i..j].to_string()
 }
 
@@ -84,7 +84,7 @@ fn main() {
 
     let src_bytes = read(&mainrs);
     let mainrs_fp = sha16(&src_bytes);
-    let src = String::from_utf8(src_bytes.clone()).expect("utf8");
+    let src = String::from_utf8(src_bytes.clone()).unwrap_or_else(|e| { eprintln!("recon_gemm: utf8: {e}"); std::process::exit(1); });
     let common = extract_literal(&src, "const COMMON: &str = r#\"");
     let shaders = extract_literal(&src, "const SHADERS: &str = r#\"");
     let shader_fp = sha16(format!("{common}{shaders}").as_bytes());
@@ -100,24 +100,24 @@ fn main() {
     );
 
     let man: serde_json::Value =
-        serde_json::from_slice(&read(&vset.join("manifest.json"))).expect("manifest");
+        serde_json::from_slice(&read(&vset.join("manifest.json"))).unwrap_or_else(|e| { eprintln!("recon_gemm: manifest: {e}"); std::process::exit(1); });
     let hp: serde_json::Value =
-        serde_json::from_slice(&read(&vset.join("host_params.json"))).expect("host_params");
+        serde_json::from_slice(&read(&vset.join("host_params.json"))).unwrap_or_else(|e| { eprintln!("recon_gemm: host_params: {e}"); std::process::exit(1); });
     let man06: serde_json::Value =
-        serde_json::from_slice(&read(&pack06.join("manifest.json"))).expect("p0-06b manifest");
+        serde_json::from_slice(&read(&pack06.join("manifest.json"))).unwrap_or_else(|e| { eprintln!("recon_gemm: p0-06b manifest: {e}"); std::process::exit(1); });
     let man14: Option<serde_json::Value> = if pack14.join("manifest.json").exists() {
-        Some(serde_json::from_slice(&read(&pack14.join("manifest.json"))).expect("p0-14b manifest"))
+        Some(serde_json::from_slice(&read(&pack14.join("manifest.json"))).unwrap_or_else(|e| { eprintln!("recon_gemm: p0-14b manifest: {e}"); std::process::exit(1); }))
     } else {
         None
     };
 
     // Per-file fingerprint checks (fail-closed vector set)
-    for (_grp, files) in man["files"].as_object().unwrap() {
-        for (rel, ent) in files.as_object().unwrap() {
-            let want = ent["sha16"].as_str().unwrap();
+    for (_grp, files) in man["files"].as_object().unwrap_or_else(|| { eprintln!("recon_gemm: json: files: missing or wrong type"); std::process::exit(1); }) {
+        for (rel, ent) in files.as_object().unwrap_or_else(|| { eprintln!("recon_gemm: json: files: missing or wrong type"); std::process::exit(1); }) {
+            let want = ent["sha16"].as_str().unwrap_or_else(|| { eprintln!("recon_gemm: json: sha16: missing or wrong type"); std::process::exit(1); });
             let got = sha16(&read(&vset.join(rel)));
             if got != want {
-                panic!("vector fingerprint mismatch: {rel}");
+                { eprintln!("recon_gemm: vector fingerprint mismatch: {rel}"); std::process::exit(1); };
             }
         }
     }
@@ -125,9 +125,11 @@ fn main() {
         "vector set: all {} file fingerprints verified",
         man["files"]
             .as_object()
-            .unwrap()
+            .unwrap_or_else(|| {
+                    eprintln!("recon_gemm: json: files: missing or wrong type"); std::process::exit(1);
+                })
             .values()
-            .map(|v| v.as_object().unwrap().len())
+            .map(|v| v.as_object().unwrap_or_else(|| { eprintln!("recon_gemm: json: files: missing or wrong type"); std::process::exit(1); }).len())
             .sum::<usize>()
     );
 
@@ -145,7 +147,9 @@ fn main() {
         force_fallback_adapter: false,
         apply_limit_buckets: false, // 34zP16: real adapter limits (0.20 behavior), no bucketing
     }))
-    .expect("no adapter");
+    .unwrap_or_else(|e| {
+            eprintln!("recon_gemm: no adapter: {e}"); std::process::exit(1);
+        });
     let feats = adapter.features();
     assert!(
         feats.contains(wgpu::Features::SHADER_F64 | wgpu::Features::SHADER_INT64),
@@ -172,7 +176,9 @@ fn main() {
             ..Default::default() // 34zP16: experimental_features/memory_hints/trace at wgpu 30 defaults
         }
     ))
-    .expect("request_device");
+    .unwrap_or_else(|e| {
+            eprintln!("recon_gemm: request_device: {e}"); std::process::exit(1);
+        });
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("recon-gemm"),
         source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(format!("{common}{shaders}"))),
@@ -247,7 +253,7 @@ fn main() {
             t.send(res).unwrap();
         });
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        r.recv().unwrap().expect("map");
+        r.recv().unwrap().unwrap_or_else(|e| { eprintln!("recon_gemm: map: {e}"); std::process::exit(1); });
         let out = s.get_mapped_range().expect("buffer map").to_vec();
         drop(s.get_mapped_range().expect("buffer map"));
         rb.unmap();
@@ -281,8 +287,8 @@ fn main() {
                 .join(format!("{sani}.s.bin")),
         );
         let ent = &man["weights"]["index"][name];
-        let rows = ent["shape"][0].as_u64().unwrap() as usize;
-        let kk = ent["shape"][1].as_u64().unwrap() as usize;
+        let rows = ent["shape"][0].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: shape: missing or wrong type"); std::process::exit(1); }) as usize;
+        let kk = ent["shape"][1].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: shape: missing or wrong type"); std::process::exit(1); }) as usize;
         assert_eq!(wb.len(), rows * kk, "w8 size mismatch: {name}");
         let r4 = rows.div_ceil(4);
         let mut wt = vec![0u32; kk * r4];
@@ -323,15 +329,15 @@ fn main() {
         out_elems: usize,
         out_i64: bool,
     ) -> (Vec<u8>, u32) {
-        let t = p["T"].as_u64().unwrap() as u32;
-        let k = p["K"].as_u64().unwrap() as u32;
-        let rows = p["ROWS"].as_u64().unwrap() as u32;
-        let mode = p["MODE"].as_u64().unwrap() as u32;
-        let rb = p["rb"].as_u64().unwrap() as u32;
-        let rowsp4 = p["rowsp4"].as_u64().unwrap() as u32;
-        let win = p["win"].as_u64().unwrap() as u32;
-        let gate = p["gate"].as_u64().unwrap() as u32;
-        let d = p["D"].as_u64().unwrap() as u32;
+        let t = p["T"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: T: missing or wrong type"); std::process::exit(1); }) as u32;
+        let k = p["K"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: K: missing or wrong type"); std::process::exit(1); }) as u32;
+        let rows = p["ROWS"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: ROWS: missing or wrong type"); std::process::exit(1); }) as u32;
+        let mode = p["MODE"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: MODE: missing or wrong type"); std::process::exit(1); }) as u32;
+        let rb = p["rb"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: rb: missing or wrong type"); std::process::exit(1); }) as u32;
+        let rowsp4 = p["rowsp4"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: rowsp4: missing or wrong type"); std::process::exit(1); }) as u32;
+        let win = p["win"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: win: missing or wrong type"); std::process::exit(1); }) as u32;
+        let gate = p["gate"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: gate: missing or wrong type"); std::process::exit(1); }) as u32;
+        let d = p["D"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: D: missing or wrong type"); std::process::exit(1); }) as u32;
         let in_i64: u32 = if mode == 1 || mode == 2 { 1 } else { 0 };
         let prm = storage_buf(
             device,
@@ -490,14 +496,15 @@ fn main() {
         };
         let qa_attn = read(&d.join("qa_attn.bin"));
         let qa_mlp = read(&d.join("qa_mlp.bin"));
-        let step_attn: [u8; 8] = read(&d.join("step_attn.f64.bin")).try_into().unwrap();
-        let step_mlp: [u8; 8] = read(&d.join("step_mlp.f64.bin")).try_into().unwrap();
-        let vs: [u8; 8] = read(&d.join("vs.f64.bin")).try_into().unwrap();
+        let step_attn: [u8; 8] = read(&d.join("step_attn.f64.bin")).try_into().unwrap_or_else(|_| { eprintln!("recon_gemm: input size: byte length does not fit the fixed-size array"); std::process::exit(1); });
+        let step_mlp: [u8; 8] = read(&d.join("step_mlp.f64.bin")).try_into().unwrap_or_else(|_| { eprintln!("recon_gemm: input size: byte length does not fit the fixed-size array"); std::process::exit(1); });
+        let vs: [u8; 8] = read(&d.join("vs.f64.bin")).try_into().unwrap_or_else(|_| { eprintln!("recon_gemm: input size: byte length does not fit the fixed-size array"); std::process::exit(1); });
         let vs_f = f64::from_le_bytes(vs);
         let stepa_a = f64::from_le_bytes(step_attn);
         let stepa_m = f64::from_le_bytes(step_mlp);
         let attn_in = read(&d.join("attn_in.bin"));
         let act_in = read(&d.join("act_in.bin"));
+        #[allow(clippy::type_complexity)]
         let calls: [(&str, u32, &Vec<u8>, [u8; 8], f64, &str, bool); 7] = [
             (
                 "out_q",
@@ -567,8 +574,8 @@ fn main() {
             let key = format!("{lp}/{out_name}");
             let p = &hp[&key];
             let (wt, sb) = site(wname);
-            let rows_n = p["ROWS"].as_u64().unwrap() as usize;
-            let t_n = p["T"].as_u64().unwrap() as usize;
+            let rows_n = p["ROWS"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: ROWS: missing or wrong type"); std::process::exit(1); }) as usize;
+            let t_n = p["T"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: T: missing or wrong type"); std::process::exit(1); }) as usize;
             let exp = read(&d.join(format!("{out_name}.bin")));
             let out_i64 = *out_i64;
             let (got, errv) = run_gemm(
@@ -608,10 +615,10 @@ fn main() {
             let amax_b = storage_buf(&device, &0u32.to_le_bytes());
             let in_b = storage_buf(&device, &hfx);
             let qa_b = storage_buf(&device, &vec![0u8; nelem * 4]);
-            let step_b = storage_buf(&device, &vec![0u8; 8]);
+            let step_b = storage_buf(&device, &[0u8; 8][..]);
             let p1 = storage_buf(&device, &u32p(&[trows as u32, kk as u32]));
             let p2 = storage_buf(&device, &u32p(&[nelem as u32]));
-            let dbg = storage_buf(&device, &vec![0u8; 64]);
+            let dbg = storage_buf(&device, &[0u8; 64][..]);
             let bg1 = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 layout: &pipe_q16amax2.get_bind_group_layout(0),
                 entries: &[
@@ -714,15 +721,15 @@ fn main() {
         let hfx = read(&vset.join("real/lm/hfx.i32.bin"));
         let exp = read(&vset.join("real/lm/logits.i64.bin"));
         let hfx_i32: Vec<i32> = hfx
-            .chunks_exact(4)
-            .map(|c| i32::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<4>().0.iter()
+            .map(|c| i32::from_le_bytes(*c))
             .collect();
         let amax = hfx_i32
             .iter()
             .fold(0.0f64, |a, &v| a.max((v as f64).abs()))
             .to_bits() as u32;
-        let t_n = p["T"].as_u64().unwrap() as usize;
-        let rows_n = p["ROWS"].as_u64().unwrap() as usize;
+        let t_n = p["T"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: T: missing or wrong type"); std::process::exit(1); }) as usize;
+        let rows_n = p["ROWS"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: ROWS: missing or wrong type"); std::process::exit(1); }) as usize;
         let (got, errv) = run_gemm(
             &device,
             &queue,
@@ -764,21 +771,22 @@ fn main() {
     if proxy14_available {
         for l in [0usize, 13, 26, 39] {
             let lp = format!("proxy14/L{l:02}");
-            let d14 = vset.join("proxy14").join(&format!("L{l:02}"));
+            let d14 = vset.join("proxy14").join(format!("L{l:02}"));
             let din = vset.join("proxy14").join("inputs");
             let mut site = |name: &str| -> (Vec<u8>, Vec<u8>) {
                 load_weight(&pack14, man14.as_ref().unwrap(), name, &mut pack_cache)
             };
             let qa_attn = read(&din.join("qa_attn.i32.bin"));
             let qa_mlp = read(&din.join("qa_mlp.i32.bin"));
-            let step_attn: [u8; 8] = read(&din.join("step_attn.f64.bin")).try_into().unwrap();
-            let step_mlp: [u8; 8] = read(&din.join("step_mlp.f64.bin")).try_into().unwrap();
-            let vs: [u8; 8] = read(&din.join("vs.f64.bin")).try_into().unwrap();
+            let step_attn: [u8; 8] = read(&din.join("step_attn.f64.bin")).try_into().unwrap_or_else(|_| { eprintln!("recon_gemm: input size: byte length does not fit the fixed-size array"); std::process::exit(1); });
+            let step_mlp: [u8; 8] = read(&din.join("step_mlp.f64.bin")).try_into().unwrap_or_else(|_| { eprintln!("recon_gemm: input size: byte length does not fit the fixed-size array"); std::process::exit(1); });
+            let vs: [u8; 8] = read(&din.join("vs.f64.bin")).try_into().unwrap_or_else(|_| { eprintln!("recon_gemm: input size: byte length does not fit the fixed-size array"); std::process::exit(1); });
             let vs_f = f64::from_le_bytes(vs);
             let stepa_a = f64::from_le_bytes(step_attn);
             let stepa_m = f64::from_le_bytes(step_mlp);
             let attn_in = read(&din.join("attn_in.i64.bin"));
             let act_in = read(&din.join("act_in.i64.bin"));
+            #[allow(clippy::type_complexity)]
             let calls: [(&str, &Vec<u8>, [u8; 8], f64, &str, bool); 7] = [
                 (
                     "out_q",
@@ -841,10 +849,10 @@ fn main() {
                 let key = format!("{lp}/{out_name}");
                 let p = &hp[&key];
                 let (wt, sb) = site(wname);
-                let rows_n = p["ROWS"].as_u64().unwrap() as usize;
-                let t_n = p["T"].as_u64().unwrap() as usize;
+                let rows_n = p["ROWS"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: ROWS: missing or wrong type"); std::process::exit(1); }) as usize;
+                let t_n = p["T"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: T: missing or wrong type"); std::process::exit(1); }) as usize;
                 let exp = read(&d14.join(format!("{out_name}.bin")));
-                let mode = p["MODE"].as_u64().unwrap() as u32;
+                let mode = p["MODE"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: MODE: missing or wrong type"); std::process::exit(1); }) as u32;
                 let oi = *out_i64;
                 let (got, errv) = run_gemm(
                     &device,
@@ -888,15 +896,15 @@ fn main() {
             let hfx = read(&vset.join("proxy14/inputs/hfx_final.i32.bin"));
             let exp = read(&vset.join("proxy14/lm/logits.i64.bin"));
             let hfx_i32: Vec<i32> = hfx
-                .chunks_exact(4)
-                .map(|c| i32::from_le_bytes(c.try_into().unwrap()))
+                .as_chunks::<4>().0.iter()
+                .map(|c| i32::from_le_bytes(*c))
                 .collect();
             let amax = hfx_i32
                 .iter()
                 .fold(0.0f64, |a, &v| a.max((v as f64).abs()))
                 .to_bits() as u32;
-            let t_n = p["T"].as_u64().unwrap() as usize;
-            let rows_n = p["ROWS"].as_u64().unwrap() as usize;
+            let t_n = p["T"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: T: missing or wrong type"); std::process::exit(1); }) as usize;
+            let rows_n = p["ROWS"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: ROWS: missing or wrong type"); std::process::exit(1); }) as usize;
             println!(
                 "proxy14/lm: uploading {:.0}MB of weights…",
                 wt.len() as f64 / 1048576.0
@@ -925,8 +933,18 @@ fn main() {
                     .zip(exp.iter())
                     .position(|(a, b)| a != b)
                     .unwrap_or(0);
-                let gv = i64::from_le_bytes(got[nd..nd + 8].try_into().unwrap());
-                let ev = i64::from_le_bytes(exp[nd..nd + 8].try_into().unwrap());
+                let g8 = &got[nd..(nd + 8).min(got.len())];
+                let gv = i64::from_le_bytes(g8.try_into().unwrap_or_else(|_| {
+                    let mut b = [0u8; 8];
+                    b[..g8.len()].copy_from_slice(g8);
+                    b
+                }));
+                let e8 = &exp[nd..(nd + 8).min(exp.len())];
+                let ev = i64::from_le_bytes(e8.try_into().unwrap_or_else(|_| {
+                    let mut b = [0u8; 8];
+                    b[..e8.len()].copy_from_slice(e8);
+                    b
+                }));
                 println!("proxy14/lm first difference: byte {nd} got={gv} exp={ev}");
                 println!("proxy14/lm python cross-proof: S[0,0]=56202499 s[0]=5.6902e-4 → rne(S*s/4096)=8 = this side's GPU output; the oracle file=1 contradicts the declared input×weight math = generator-side anomaly (second occurrence), pending vidi-dc review and regeneration");
             }
@@ -969,8 +987,8 @@ fn main() {
         let w8 = read(&d.join("w8.i8.bin"));
         let sb = read(&d.join("s.f64.bin"));
         // k-major packing (shape inferred from host_params T/K/ROWS: rows=ROWS, k=K)
-        let rows_n = p["ROWS"].as_u64().unwrap() as usize;
-        let k_n = p["K"].as_u64().unwrap() as usize;
+        let rows_n = p["ROWS"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: ROWS: missing or wrong type"); std::process::exit(1); }) as usize;
+        let k_n = p["K"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: K: missing or wrong type"); std::process::exit(1); }) as usize;
         assert_eq!(w8.len(), rows_n * k_n, "bound w8 size: {suite}");
         let r4 = rows_n.div_ceil(4);
         let mut wt = vec![0u32; k_n * r4];
@@ -987,17 +1005,17 @@ fn main() {
             }
         }
         let wt_bytes: Vec<u8> = wt.iter().flat_map(|v| v.to_le_bytes()).collect();
-        let mode = p["MODE"].as_u64().unwrap() as u32;
-        let t_n = p["T"].as_u64().unwrap() as usize;
+        let mode = p["MODE"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: MODE: missing or wrong type"); std::process::exit(1); }) as u32;
+        let t_n = p["T"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: T: missing or wrong type"); std::process::exit(1); }) as usize;
         // Inputs/scalars routed by mode (scalar canon = .f64.bin files; amax canon = amax.u32.bin)
         let in_i64 = mode == 1 || mode == 2;
         let vs_f = if d.join("vs.f64.bin").exists() {
-            f64::from_le_bytes(read(&d.join("vs.f64.bin")).try_into().unwrap())
+            f64::from_le_bytes(read(&d.join("vs.f64.bin")).try_into().unwrap_or_else(|_| { eprintln!("recon_gemm: input size: byte length does not fit the fixed-size array"); std::process::exit(1); }))
         } else {
             p.get("VS").and_then(|v| v.as_f64()).unwrap_or(1.0)
         };
         let stepa_f = if d.join("step.f64.bin").exists() {
-            f64::from_le_bytes(read(&d.join("step.f64.bin")).try_into().unwrap())
+            f64::from_le_bytes(read(&d.join("step.f64.bin")).try_into().unwrap_or_else(|_| { eprintln!("recon_gemm: input size: byte length does not fit the fixed-size array"); std::process::exit(1); }))
         } else {
             p.get("STEPA").and_then(|v| v.as_f64()).unwrap_or(1.0)
         };
@@ -1007,8 +1025,8 @@ fn main() {
                 read(&d.join("a.i64.bin"))
             } else {
                 let af = read(&d.join("a.f64.bin"));
-                af.chunks_exact(8)
-                    .map(|c| f64::from_le_bytes(c.try_into().unwrap()) as i64)
+                af.as_chunks::<8>().0.iter()
+                    .map(|c| f64::from_le_bytes(*c) as i64)
                     .flat_map(|v| v.to_le_bytes())
                     .collect()
             };
@@ -1016,11 +1034,11 @@ fn main() {
         } else if mode == 3 {
             let h = read(&d.join("h.i32.bin"));
             let amax = if d.join("amax.u32.bin").exists() {
-                u32::from_le_bytes(read(&d.join("amax.u32.bin")).try_into().unwrap())
+                u32::from_le_bytes(read(&d.join("amax.u32.bin")).try_into().unwrap_or_else(|_| { eprintln!("recon_gemm: input size: byte length does not fit the fixed-size array"); std::process::exit(1); }))
             } else {
                 let hi: Vec<i32> = h
-                    .chunks_exact(4)
-                    .map(|c| i32::from_le_bytes(c.try_into().unwrap()))
+                    .as_chunks::<4>().0.iter()
+                    .map(|c| i32::from_le_bytes(*c))
                     .collect();
                 hi.iter()
                     .fold(0.0f64, |a, &v| a.max((v as f64).abs()))
@@ -1078,8 +1096,8 @@ fn main() {
         let d = vset.join("bound").join(suite);
         let w8 = read(&d.join("w8.i8.bin"));
         let sb = read(&d.join("s.f64.bin"));
-        let rows_n = p0["ROWS"].as_u64().unwrap() as usize;
-        let k_n = p0["K"].as_u64().unwrap() as usize;
+        let rows_n = p0["ROWS"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: ROWS: missing or wrong type"); std::process::exit(1); }) as usize;
+        let k_n = p0["K"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: K: missing or wrong type"); std::process::exit(1); }) as usize;
         let r4 = rows_n.div_ceil(4);
         let mut wt = vec![0u32; k_n * r4];
         for ki in 0..k_n {
@@ -1096,10 +1114,10 @@ fn main() {
         }
         let wt_bytes: Vec<u8> = wt.iter().flat_map(|v| v.to_le_bytes()).collect();
         let h = read(&d.join("h.i32.bin"));
-        let amax = u32::from_le_bytes(read(&d.join("amax.u32.bin")).try_into().unwrap());
+        let amax = u32::from_le_bytes(read(&d.join("amax.u32.bin")).try_into().unwrap_or_else(|_| { eprintln!("recon_gemm: input size: byte length does not fit the fixed-size array"); std::process::exit(1); }));
         let exp = read(&d.join("out.bin"));
-        let t_n = p0["T"].as_u64().unwrap() as usize;
-        let mut p_on = p0.clone();
+        let t_n = p0["T"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: T: missing or wrong type"); std::process::exit(1); }) as usize;
+        let p_on = p0.clone();
         let mut p_off = p0.clone();
         p_off["gate"] = serde_json::json!(0u32); // force the always-i64 path
         let (a1, _) = run_gemm(
@@ -1167,7 +1185,7 @@ fn main() {
         "elapsed_s": t_all.elapsed().as_secs_f64(),
     });
     let outp = tdir.join("verify_gemm_recon_result.json");
-    std::fs::write(&outp, serde_json::to_string_pretty(&res).unwrap()).expect("write");
+    std::fs::write(&outp, serde_json::to_string_pretty(&res).unwrap_or_else(|e| { eprintln!("recon_gemm: output write: {e}"); std::process::exit(1); })).unwrap_or_else(|e| { eprintln!("recon_gemm: write: {e}"); std::process::exit(1); });
     println!("result -> {}", outp.display());
     if !all_ok {
         std::process::exit(1);

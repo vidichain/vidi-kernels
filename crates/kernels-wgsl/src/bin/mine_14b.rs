@@ -1190,7 +1190,7 @@ fn sha16(bytes: &[u8]) -> String {
 }
 
 fn read(p: &PathBuf) -> Vec<u8> {
-    std::fs::read(p).unwrap_or_else(|e| panic!("read {:?}: {e}", p))
+    std::fs::read(p).unwrap_or_else(|e| { eprintln!("mine_14b: read {:?}: {e}", p); std::process::exit(1); })
 }
 
 fn isqrt_host(n: i64) -> i64 {
@@ -1337,6 +1337,7 @@ fn smp1_rne_div(a: i64, b: i64) -> i64 {
     q + up as i64
 }
 
+#[allow(dead_code)]
 fn smp1_isqrt_scalar(n: i64) -> i64 {
     if n <= 0 {
         return 0;
@@ -1366,6 +1367,7 @@ fn fx_exp2_neg(x_q: &[i64], q_in: i32, q_out: i32, chain: &[i64]) -> Vec<i64> {
             let n = (xq >> q_in).clamp(0, 62);
             let frac = xq - (n << q_in);
             let mut out = (1i64 << q_out) >> n;
+            #[allow(clippy::needless_range_loop)]
             for k in 0..q_in as usize {
                 let bit = (frac >> (q_in - 1 - k as i32)) & 1;
                 if bit == 1 {
@@ -1396,6 +1398,7 @@ fn order_desc_tie(v: &[i64]) -> Vec<usize> {
     idx
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sampler(
     logits: &[i64],
     draw: u64,
@@ -1472,31 +1475,35 @@ fn main() {
     // set — those faces are quantization-independent and byte-identical.
     let i4dir = std::env::var("VIDI_I4_PACK").ok().map(PathBuf::from);
     let i4man: serde_json::Value = match &i4dir {
-        Some(d) => serde_json::from_str(&String::from_utf8(read(&d.join("manifest.json"))).unwrap())
-            .expect("i4 manifest"),
+        Some(d) => serde_json::from_str(&String::from_utf8(read(&d.join("manifest.json"))).unwrap_or_else(|e| { eprintln!("mine_14b: input read: {e}"); std::process::exit(1); }))
+            .unwrap_or_else(|e| {
+                    eprintln!("mine_14b: i4 manifest: {e}"); std::process::exit(1);
+                }),
         None => serde_json::Value::Null,
     };
     let i4index = i4man["weights"]["index"].as_object().cloned();
     let man: serde_json::Value =
-        serde_json::from_str(&String::from_utf8(read(&dir.join("manifest.json"))).unwrap())
-            .expect("manifest");
-    let h_dim = man["config"]["h"].as_u64().unwrap() as usize;
-    let layers = man["config"]["l"].as_u64().unwrap() as usize;
-    let nh = man["config"]["nh"].as_u64().unwrap() as usize;
-    let kvh = man["config"]["kvh"].as_u64().unwrap() as usize;
-    let hd = man["config"]["hd"].as_u64().unwrap() as usize;
-    let rep = man["config"]["rep"].as_u64().unwrap() as usize;
-    let vocab = man["config"]["vocab"].as_u64().unwrap() as usize;
-    let inter = man["config"]["inter"].as_u64().unwrap() as usize;
-    let n_man = man["n_tokens"].as_u64().unwrap() as usize; // 384-fixture convention (for anchoring/expected comparison)
+        serde_json::from_str(&String::from_utf8(read(&dir.join("manifest.json"))).unwrap_or_else(|e| { eprintln!("mine_14b: input read: {e}"); std::process::exit(1); }))
+            .unwrap_or_else(|e| {
+                    eprintln!("mine_14b: manifest: {e}"); std::process::exit(1);
+                });
+    let h_dim = man["config"]["h"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: h: missing or wrong type"); std::process::exit(1); }) as usize;
+    let layers = man["config"]["l"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: l: missing or wrong type"); std::process::exit(1); }) as usize;
+    let nh = man["config"]["nh"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: nh: missing or wrong type"); std::process::exit(1); }) as usize;
+    let kvh = man["config"]["kvh"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: kvh: missing or wrong type"); std::process::exit(1); }) as usize;
+    let hd = man["config"]["hd"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: hd: missing or wrong type"); std::process::exit(1); }) as usize;
+    let rep = man["config"]["rep"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: rep: missing or wrong type"); std::process::exit(1); }) as usize;
+    let vocab = man["config"]["vocab"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: vocab: missing or wrong type"); std::process::exit(1); }) as usize;
+    let inter = man["config"]["inter"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: inter: missing or wrong type"); std::process::exit(1); }) as usize;
+    let n_man = man["n_tokens"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: n_tokens: missing or wrong type"); std::process::exit(1); }) as usize; // 384-fixture convention (for anchoring/expected comparison)
     let qdim = nh * hd;
     let kvdim = kvh * hd;
 
     // ---- side-load: all expected-pack tensors + gains + ids
-    let index = man["weights"]["index"].as_object().unwrap();
+    let index = man["weights"]["index"].as_object().unwrap_or_else(|| { eprintln!("mine_14b: json: index: missing or wrong type"); std::process::exit(1); });
     let mut gains_host: HashMap<String, Vec<u8>> = HashMap::new();
     for (name, ent) in index {
-        if ent["shape"].as_array().unwrap().len() == 1 {
+        if ent["shape"].as_array().unwrap_or_else(|| { eprintln!("mine_14b: json: shape: missing or wrong type"); std::process::exit(1); }).len() == 1 {
             let sani = name.replace('/', "__");
             gains_host.insert(
                 name.clone(),
@@ -1506,14 +1513,14 @@ fn main() {
     }
     let (w8_i8, s_bytes) = match (&i4dir, &i4index) {
         (Some(d), Some(ix)) => {
-            let e = ix.get("model.embed_tokens.weight").expect("i4 embed face missing");
-            assert_eq!(e["fmt"].as_str().unwrap(), "i8t", "embed face must be i8t");
-            let mut f = std::fs::File::open(d.join("weights.i4.bin")).expect("i4 payload");
+            let e = ix.get("model.embed_tokens.weight").unwrap_or_else(|| { eprintln!("mine_14b: i4 embed face missing"); std::process::exit(1); });
+            assert_eq!(e["fmt"].as_str().unwrap_or_else(|| { eprintln!("mine_14b: json: model.embed_tokens.weight: missing or wrong type"); std::process::exit(1); }), "i8t", "embed face must be i8t");
+            let mut f = std::fs::File::open(d.join("weights.i4.bin")).unwrap_or_else(|e| { eprintln!("mine_14b: i4 payload: {e}"); std::process::exit(1); });
             use std::io::{Read as _, Seek as _, SeekFrom};
-            f.seek(SeekFrom::Start(e["offset"].as_u64().unwrap())).unwrap();
-            let mut w8 = vec![0u8; e["count"].as_u64().unwrap() as usize];
-            f.read_exact(&mut w8).unwrap();
-            (w8, e["scale"].as_f64().unwrap().to_le_bytes().to_vec())
+            f.seek(SeekFrom::Start(e["offset"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: model.embed_tokens.weight: missing or wrong type"); std::process::exit(1); }))).unwrap_or_else(|e| { eprintln!("mine_14b: seek: {e}"); std::process::exit(1); });
+            let mut w8 = vec![0u8; e["count"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: count: missing or wrong type"); std::process::exit(1); }) as usize];
+            f.read_exact(&mut w8).unwrap_or_else(|e| { eprintln!("mine_14b: input read: {e}"); std::process::exit(1); });
+            (w8, e["scale"].as_f64().unwrap_or_else(|| { eprintln!("mine_14b: json: scale: missing or wrong type"); std::process::exit(1); }).to_le_bytes().to_vec())
         }
         _ => (
             read(&dir.join("expected/pack/model.embed_tokens.weight.w8.bin")),
@@ -1522,8 +1529,8 @@ fn main() {
     };
     let ids_bytes = read(&dir.join("ids.i64.bin"));
     let fixture_ids: Vec<i64> = ids_bytes
-        .chunks_exact(8)
-        .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+        .as_chunks::<8>().0.iter()
+        .map(|c| i64::from_le_bytes(*c))
         .take(n_man)
         .collect();
     let (exp_tape, exp_logits_full) = match &i4dir {
@@ -1531,22 +1538,30 @@ fn main() {
             let m2: serde_json::Value = serde_json::from_str(&String::from_utf8(
                 read(&d.join("manifest.expected-i4.json")),
             )
-            .unwrap())
-            .expect("i4 expected manifest");
+            .unwrap_or_else(|e| {
+                    eprintln!("mine_14b: input read: {e}"); std::process::exit(1);
+                }))
+            .unwrap_or_else(|e| {
+                    eprintln!("mine_14b: i4 expected manifest: {e}"); std::process::exit(1);
+                });
             let tape = m2["expected"]["tape"]
                 .as_array()
-                .unwrap()
+                .unwrap_or_else(|| {
+                        eprintln!("mine_14b: json: tape: missing or wrong type"); std::process::exit(1);
+                    })
                 .iter()
-                .map(|v| v.as_str().unwrap().to_string())
+                .map(|v| v.as_str().unwrap_or_else(|| { eprintln!("mine_14b: json: tape: missing or wrong type"); std::process::exit(1); }).to_string())
                 .collect::<Vec<_>>();
             (tape, read(&d.join("expected/logits.i4.bin")))
         }
         None => (
             man["expected"]["tape"]
                 .as_array()
-                .unwrap()
+                .unwrap_or_else(|| {
+                        eprintln!("mine_14b: json: tape: missing or wrong type"); std::process::exit(1);
+                    })
                 .iter()
-                .map(|v| v.as_str().unwrap().to_string())
+                .map(|v| v.as_str().unwrap_or_else(|| { eprintln!("mine_14b: json: tape: missing or wrong type"); std::process::exit(1); }).to_string())
                 .collect(),
             read(&dir.join("expected/logits.bin")),
         ),
@@ -1555,58 +1570,66 @@ fn main() {
     // ---- U4 mining fixtures (pre-registered readout thresholds §1, in internal ops archive)
     let u4dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/u4-mining");
     let mfix: serde_json::Value =
-        serde_json::from_str(&String::from_utf8(read(&u4dir.join("fixtures.json"))).unwrap())
-            .expect("u4 fixtures");
+        serde_json::from_str(&String::from_utf8(read(&u4dir.join("fixtures.json"))).unwrap_or_else(|e| { eprintln!("mine_14b: input read: {e}"); std::process::exit(1); }))
+            .unwrap_or_else(|e| {
+                    eprintln!("mine_14b: u4 fixtures: {e}"); std::process::exit(1);
+                });
     let prompts_bin = read(&u4dir.join("prompts.bin"));
-    let seq_len = mfix["global"]["seq"].as_u64().unwrap() as usize; // 384
-    let n_new = mfix["global"]["n_new"].as_u64().unwrap() as usize; // 4
-    let top_k = mfix["global"]["top_k"].as_u64().unwrap() as usize;
-    let target_bits = mfix["global"]["target_bits"].as_u64().unwrap() as usize;
-    let height_v = mfix["global"]["height"].as_u64().unwrap();
-    let t_mul = mfix["global"]["temperature_ms"][0].as_i64().unwrap();
-    let t_shift = mfix["global"]["temperature_ms"][1].as_i64().unwrap() as i32;
-    let act_q = mfix["constants"]["ACT_Q"].as_i64().unwrap() as i32;
-    let big_q = mfix["constants"]["Q"].as_i64().unwrap() as i32;
-    let log2e_v = mfix["constants"]["LOG2E"].as_i64().unwrap();
+    let seq_len = mfix["global"]["seq"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: seq: missing or wrong type"); std::process::exit(1); }) as usize; // 384
+    let n_new = mfix["global"]["n_new"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: n_new: missing or wrong type"); std::process::exit(1); }) as usize; // 4
+    let top_k = mfix["global"]["top_k"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: top_k: missing or wrong type"); std::process::exit(1); }) as usize;
+    let target_bits = mfix["global"]["target_bits"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: target_bits: missing or wrong type"); std::process::exit(1); }) as usize;
+    let height_v = mfix["global"]["height"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: height: missing or wrong type"); std::process::exit(1); });
+    let t_mul = mfix["global"]["temperature_ms"][0].as_i64().unwrap_or_else(|| { eprintln!("mine_14b: json: temperature_ms: missing or wrong type"); std::process::exit(1); });
+    let t_shift = mfix["global"]["temperature_ms"][1].as_i64().unwrap_or_else(|| { eprintln!("mine_14b: json: temperature_ms: missing or wrong type"); std::process::exit(1); }) as i32;
+    let act_q = mfix["constants"]["ACT_Q"].as_i64().unwrap_or_else(|| { eprintln!("mine_14b: json: ACT_Q: missing or wrong type"); std::process::exit(1); }) as i32;
+    let big_q = mfix["constants"]["Q"].as_i64().unwrap_or_else(|| { eprintln!("mine_14b: json: Q: missing or wrong type"); std::process::exit(1); }) as i32;
+    let log2e_v = mfix["constants"]["LOG2E"].as_i64().unwrap_or_else(|| { eprintln!("mine_14b: json: LOG2E: missing or wrong type"); std::process::exit(1); });
     let chain_fx: Vec<i64> = mfix["sqrt_chain_Q30"]
         .as_array()
-        .unwrap()
+        .unwrap_or_else(|| {
+                eprintln!("mine_14b: json: sqrt_chain_Q30: missing or wrong type"); std::process::exit(1);
+            })
         .iter()
-        .map(|x| x.as_i64().unwrap())
+        .map(|x| x.as_i64().unwrap_or_else(|| { eprintln!("mine_14b: json: sqrt_chain_Q30: missing or wrong type"); std::process::exit(1); }))
         .collect();
     let hexb = |s: &str| -> Vec<u8> {
         (0..s.len())
             .step_by(2)
-            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap_or_else(|e| { eprintln!("mine_14b: json: {e}"); std::process::exit(1); }))
             .collect()
     };
-    let miner_b: Vec<u8> = hexb(mfix["global"]["miner_hex"].as_str().unwrap());
-    let tx_root_b: Vec<u8> = hexb(mfix["global"]["tx_root_hex"].as_str().unwrap());
+    let miner_b: Vec<u8> = hexb(mfix["global"]["miner_hex"].as_str().unwrap_or_else(|| { eprintln!("mine_14b: json: miner_hex: missing or wrong type"); std::process::exit(1); }));
+    let tx_root_b: Vec<u8> = hexb(mfix["global"]["tx_root_hex"].as_str().unwrap_or_else(|| { eprintln!("mine_14b: json: tx_root_hex: missing or wrong type"); std::process::exit(1); }));
     let max_n = seq_len + n_new; // 388
     let out_path = std::env::var("M14_OUT").unwrap_or_else(|_| "mine_14b_units.jsonl".into());
     let units: Vec<&serde_json::Value> = if std::env::var("M14_SUBSET").is_ok() {
         mfix["units"]
             .as_array()
-            .unwrap()
+            .unwrap_or_else(|| {
+                    eprintln!("mine_14b: json: units: missing or wrong type"); std::process::exit(1);
+                })
             .iter()
             .filter(|u| {
-                let id = u["id"].as_str().unwrap();
+                let id = u["id"].as_str().unwrap_or_else(|| { eprintln!("mine_14b: json: id: missing or wrong type"); std::process::exit(1); });
                 id == "F"
                     || (id.starts_with('u')
                         && id[1..].parse::<usize>().map(|x| x < 10).unwrap_or(false))
             })
             .collect()
     } else {
-        mfix["units"].as_array().unwrap().iter().collect()
+        mfix["units"].as_array().unwrap_or_else(|| { eprintln!("mine_14b: json: units: missing or wrong type"); std::process::exit(1); }).iter().collect()
     };
     println!("M14 units={} seq={seq_len} n_new={n_new} max_n={max_n} top_k={top_k} target_bits={target_bits}", units.len());
 
     // ---- constants
     let freqs: Vec<i64> = man["freqs_q"]
         .as_array()
-        .unwrap()
+        .unwrap_or_else(|| {
+                eprintln!("mine_14b: json: freqs_q: missing or wrong type"); std::process::exit(1);
+            })
         .iter()
-        .map(|v| v.as_i64().unwrap())
+        .map(|v| v.as_i64().unwrap_or_else(|| { eprintln!("mine_14b: json: freqs_q: missing or wrong type"); std::process::exit(1); }))
         .collect();
     let chain = sqrt_chain_host();
     let atan: [i32; 32] = [
@@ -1621,8 +1644,10 @@ fn main() {
     let sqrt_hd = f64::from_bits(u64::from_le_bytes(
         (0..8)
             .map(|i| {
-                u8::from_str_radix(&man["sqrt_hd_bits"].as_str().unwrap()[i * 2..i * 2 + 2], 16)
-                    .unwrap()
+                u8::from_str_radix(&man["sqrt_hd_bits"].as_str().unwrap_or_else(|| { eprintln!("mine_14b: json: sqrt_hd_bits: missing or wrong type"); std::process::exit(1); })[i * 2..i * 2 + 2], 16)
+                    .unwrap_or_else(|e| {
+                            eprintln!("mine_14b: hex parse: {e}"); std::process::exit(1);
+                        })
             })
             .collect::<Vec<u8>>()
             .try_into()
@@ -1650,7 +1675,9 @@ fn main() {
         force_fallback_adapter: false,
         apply_limit_buckets: false, // 34zP16: real adapter limits (0.20 behavior), no bucketing
     }))
-    .expect("no adapter");
+    .unwrap_or_else(|e| {
+            eprintln!("mine_14b: no adapter: {e}"); std::process::exit(1);
+        });
     let feats = adapter.features();
     assert!(
         feats.contains(wgpu::Features::SHADER_F64 | wgpu::Features::SHADER_INT64),
@@ -1679,7 +1706,9 @@ fn main() {
             ..Default::default() // 34zP16: experimental_features/memory_hints/trace at wgpu 30 defaults
         }
     ))
-    .expect("request_device");
+    .unwrap_or_else(|e| {
+            eprintln!("mine_14b: request_device: {e}"); std::process::exit(1);
+        });
 
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("p1"),
@@ -1767,7 +1796,7 @@ fn main() {
             t.send(res).unwrap();
         });
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        r.recv().unwrap().expect("map");
+        r.recv().unwrap().unwrap_or_else(|e| { eprintln!("mine_14b: map: {e}"); std::process::exit(1); });
         let out = s.get_mapped_range().expect("buffer map").to_vec();
         drop(s.get_mapped_range().expect("buffer map"));
         rb.unmap();
@@ -1796,7 +1825,7 @@ fn main() {
             t.send(res).unwrap();
         });
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        r.recv().unwrap().expect("map");
+        r.recv().unwrap().unwrap_or_else(|e| { eprintln!("mine_14b: map: {e}"); std::process::exit(1); });
         let out = s.get_mapped_range().expect("buffer map").to_vec();
         drop(s.get_mapped_range().expect("buffer map"));
         rb.unmap();
@@ -1876,7 +1905,7 @@ fn main() {
             });
             pass.set_pipeline(pipeline);
             pass.set_bind_group(group, &bg, &[]);
-            pass.dispatch_workgroups(((threads as u32) + wg as u32 - 1) / wg as u32, 1, 1);
+            pass.dispatch_workgroups((threads as u32).div_ceil(wg as u32), 1, 1);
         }
         gpu.queue.submit(Some(enc.finish()));
     };
@@ -1934,7 +1963,7 @@ fn main() {
             for (gi, bg) in &bgs {
                 pass.set_bind_group(*gi, bg, &[]);
             }
-            pass.dispatch_workgroups(((threads as u32) + wg as u32 - 1) / wg as u32, 1, 1);
+            pass.dispatch_workgroups((threads as u32).div_ceil(wg as u32), 1, 1);
         }
         gpu.queue.submit(Some(enc.finish()));
     };
@@ -1979,7 +2008,7 @@ fn main() {
             .collect::<Vec<u8>>(),
         wgpu::BufferUsages::empty(),
     );
-    let emb_sb = storage_buf(&device, &s_bytes, wgpu::BufferUsages::empty());
+    let _emb_sb = storage_buf(&device, &s_bytes, wgpu::BufferUsages::empty());
     let idsb = storage_buf(&device, &vec![0u8; max_n * 4], wgpu::BufferUsages::empty());
 
     // per-layer tensor buffers (w8 i32 widening + s f64 + gains i64)
@@ -2005,19 +2034,19 @@ fn main() {
         }
         let (wb, sb) = match (&i4dir, &i4index) {
             (Some(d), Some(ix)) => {
-                let e = ix.get(name).expect("i4 index missing tensor");
+                let e = ix.get(name).unwrap_or_else(|| { eprintln!("mine_14b: i4 index missing tensor"); std::process::exit(1); });
                 use std::io::{Read as _, Seek as _, SeekFrom};
-                let mut f = std::fs::File::open(d.join("weights.i4.bin")).expect("i4 payload");
+                let mut f = std::fs::File::open(d.join("weights.i4.bin")).unwrap_or_else(|e| { eprintln!("mine_14b: i4 payload: {e}"); std::process::exit(1); });
                 let wbv;
                 let sbv;
-                match e["fmt"].as_str().unwrap() {
+                match e["fmt"].as_str().unwrap_or_else(|| { eprintln!("mine_14b: json: fmt: missing or wrong type"); std::process::exit(1); }) {
                     "i4r" => {
-                        let rows = e["rows"].as_u64().unwrap() as usize;
-                        let cols = e["cols"].as_u64().unwrap() as usize;
-                        let n = (cols + 1) / 2;
-                        f.seek(SeekFrom::Start(e["offset"].as_u64().unwrap())).unwrap();
+                        let rows = e["rows"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: rows: missing or wrong type"); std::process::exit(1); }) as usize;
+                        let cols = e["cols"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: cols: missing or wrong type"); std::process::exit(1); }) as usize;
+                        let n = cols.div_ceil(2);
+                        f.seek(SeekFrom::Start(e["offset"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: offset: missing or wrong type"); std::process::exit(1); }))).unwrap_or_else(|e| { eprintln!("mine_14b: seek: {e}"); std::process::exit(1); });
                         let mut packed = vec![0u8; rows * n];
-                        f.read_exact(&mut packed).unwrap();
+                        f.read_exact(&mut packed).unwrap_or_else(|e| { eprintln!("mine_14b: input read: {e}"); std::process::exit(1); });
                         wbv = {
                             let mut v = Vec::with_capacity(rows * cols);
                             for r in 0..rows {
@@ -2038,37 +2067,37 @@ fn main() {
                         // (the embed scalar's slot sits wherever its shard sat;
                         // live-fire §7-2b lesson: BTreeMap order mis-spanned
                         // every scale row past the first shard boundary)
-                        let order = i4man["order"].as_array().expect("i4 manifest order array");
+                        let order = i4man["order"].as_array().unwrap_or_else(|| { eprintln!("mine_14b: i4 manifest order array"); std::process::exit(1); });
                         let scales_before: u64 = order
                             .iter()
-                            .map(|v| v.as_str().unwrap())
+                            .map(|v| v.as_str().unwrap_or_else(|| { eprintln!("mine_14b: json: order: missing or wrong type"); std::process::exit(1); }))
                             .take_while(|k2| *k2 != name)
                             .filter_map(|k2| ix.get(k2))
                             .map(|e2| {
-                                if e2["fmt"].as_str().unwrap() == "i4r" {
-                                    e2["rows"].as_u64().unwrap()
+                                if e2["fmt"].as_str().unwrap_or_else(|| { eprintln!("mine_14b: json: fmt: missing or wrong type"); std::process::exit(1); }) == "i4r" {
+                                    e2["rows"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: rows: missing or wrong type"); std::process::exit(1); })
                                 } else {
                                     1
                                 }
                             })
                             .sum();
-                        let mut sf = std::fs::File::open(d.join("scales.f64.bin")).expect("i4 scales");
-                        sf.seek(SeekFrom::Start(scales_before * 8)).unwrap();
+                        let mut sf = std::fs::File::open(d.join("scales.f64.bin")).unwrap_or_else(|e| { eprintln!("mine_14b: i4 scales: {e}"); std::process::exit(1); });
+                        sf.seek(SeekFrom::Start(scales_before * 8)).unwrap_or_else(|e| { eprintln!("mine_14b: input read: {e}"); std::process::exit(1); });
                         let mut sbraw = vec![0u8; rows * 8];
-                        sf.read_exact(&mut sbraw).unwrap();
+                        sf.read_exact(&mut sbraw).unwrap_or_else(|e| { eprintln!("mine_14b: input read: {e}"); std::process::exit(1); });
                         sbv = sbraw;
                     }
                     "i8t" => {
-                        let count = e["count"].as_u64().unwrap() as usize;
-                        f.seek(SeekFrom::Start(e["offset"].as_u64().unwrap())).unwrap();
+                        let count = e["count"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: count: missing or wrong type"); std::process::exit(1); }) as usize;
+                        f.seek(SeekFrom::Start(e["offset"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: offset: missing or wrong type"); std::process::exit(1); }))).unwrap_or_else(|e| { eprintln!("mine_14b: seek: {e}"); std::process::exit(1); });
                         wbv = {
                             let mut b = vec![0u8; count];
-                            f.read_exact(&mut b).unwrap();
+                            f.read_exact(&mut b).unwrap_or_else(|e| { eprintln!("mine_14b: input read: {e}"); std::process::exit(1); });
                             b
                         };
-                        sbv = e["scale"].as_f64().unwrap().to_le_bytes().to_vec();
+                        sbv = e["scale"].as_f64().unwrap_or_else(|| { eprintln!("mine_14b: json: scale: missing or wrong type"); std::process::exit(1); }).to_le_bytes().to_vec();
                     }
-                    other => panic!("unknown i4 fmt: {other}"),
+                    other => { eprintln!("mine_14b: unknown i4 fmt: {other}"); std::process::exit(1); },
                 }
                 (wbv, sbv)
             }
@@ -2083,8 +2112,8 @@ fn main() {
                 .as_array()
                 .unwrap()
                 .clone();
-            let rows = shp[0].as_u64().unwrap() as usize;
-            let kk = shp[1].as_u64().unwrap() as usize;
+            let rows = shp[0].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: shape: missing or wrong type"); std::process::exit(1); }) as usize;
+            let kk = shp[1].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: shape: missing or wrong type"); std::process::exit(1); }) as usize;
             assert_eq!(
                 wb.len(),
                 rows * kk,
@@ -2139,16 +2168,16 @@ fn main() {
     // host computes: x = rne(f64(w8[i8]) * s[row]) * gain, multiply order matches the kernel; rne=half-to-even)
     let w8_i8: Vec<i8> = w8_i8.iter().map(|&b| b as i8).collect();
     let s_emb: Vec<f64> = s_bytes
-        .chunks_exact(8)
-        .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+        .as_chunks::<8>().0.iter()
+        .map(|c| f64::from_le_bytes(*c))
         .collect();
     let gain_emb = 4096.0f64;
     let mut x0_bytes: Vec<u8> = Vec::with_capacity(max_n * h_dim * 8);
-    let mut embed_x0 = |seq_ids: &[i64], out: &mut Vec<u8>| {
+    let embed_x0 = |seq_ids: &[i64], out: &mut Vec<u8>| {
         out.clear();
         // p0-14b embed = per-tensor quantization (CLAUDE.md convention): s.bin is a single scalar; 0.6B per-row would be a per-row table
-        for t in 0..seq_ids.len() {
-            let row = seq_ids[t] as usize;
+        for &sid in seq_ids.iter() {
+            let row = sid as usize;
             let s_row = if s_emb.len() == 1 {
                 s_emb[0]
             } else {
@@ -2160,9 +2189,7 @@ fn main() {
                 let diff = v - f;
                 let r: i64 = if diff > 0.5 {
                     f as i64 + 1
-                } else if diff < 0.5 {
-                    f as i64
-                } else if (f as i64) % 2 == 0 {
+                } else if diff < 0.5 || (f as i64) % 2 == 0 {
                     f as i64
                 } else {
                     f as i64 + 1
@@ -2457,28 +2484,30 @@ fn main() {
     };
     let gain_f_b = storage_buf(&device, &4096f64.to_le_bytes(), wgpu::BufferUsages::empty());
     let zero_f_b = storage_buf(&device, &0f64.to_le_bytes(), wgpu::BufferUsages::empty());
-    let sqrt_hd_b = storage_buf(&device, &sqrt_hd.to_le_bytes(), wgpu::BufferUsages::empty());
+    let _sqrt_hd_b = storage_buf(&device, &sqrt_hd.to_le_bytes(), wgpu::BufferUsages::empty());
     let log2e_b = storage_buf(&device, &log2e.to_le_bytes(), wgpu::BufferUsages::empty());
 
     // ---- U4 unit loop × generation-step loop (each step = one full-sequence full-recompute forward; pre-registered readout thresholds §1).
     // Note: the layer loop below follows decode_14b verbatim; indentation not reflowed (compile semantics unchanged).
     use std::io::Write as _;
-    let mut out_file = std::fs::File::create(&out_path).expect("create M14_OUT jsonl");
+    let mut out_file = std::fs::File::create(&out_path).unwrap_or_else(|e| { eprintln!("mine_14b: create M14_OUT jsonl: {e}"); std::process::exit(1); });
     let mut unit_ms_ud: Vec<f64> = Vec::new(); // u* timing samples (G7)
     for unit in &units {
-        let uid = unit["id"].as_str().unwrap().to_string();
-        let kind = unit["kind"].as_str().unwrap().to_string();
-        let nonce = unit["nonce"].as_u64().unwrap();
-        let seed_hex_f = unit["seed_hex"].as_str().unwrap().to_string();
-        let prompt_sha_f = unit["prompt_sha16"].as_str().unwrap().to_string();
+        let uid = unit["id"].as_str().unwrap_or_else(|| { eprintln!("mine_14b: json: id: missing or wrong type"); std::process::exit(1); }).to_string();
+        let kind = unit["kind"].as_str().unwrap_or_else(|| { eprintln!("mine_14b: json: kind: missing or wrong type"); std::process::exit(1); }).to_string();
+        let nonce = unit["nonce"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: nonce: missing or wrong type"); std::process::exit(1); });
+        let seed_hex_f = unit["seed_hex"].as_str().unwrap_or_else(|| { eprintln!("mine_14b: json: seed_hex: missing or wrong type"); std::process::exit(1); }).to_string();
+        let prompt_sha_f = unit["prompt_sha16"].as_str().unwrap_or_else(|| { eprintln!("mine_14b: json: prompt_sha16: missing or wrong type"); std::process::exit(1); }).to_string();
         let draws_f: Vec<u64> = unit["draws"]
             .as_array()
-            .unwrap()
+            .unwrap_or_else(|| {
+                    eprintln!("mine_14b: json: draws: missing or wrong type"); std::process::exit(1);
+                })
             .iter()
-            .map(|d| u64::from_str_radix(d.as_str().unwrap(), 16).unwrap())
+            .map(|d| u64::from_str_radix(d.as_str().unwrap_or_else(|| { eprintln!("mine_14b: json: draws: missing or wrong type"); std::process::exit(1); }), 16).unwrap_or_else(|e| { eprintln!("mine_14b: hex parse: {e}"); std::process::exit(1); }))
             .collect();
         // G2-harness: seed (pow_seed Rust port vs fixture official)
-        let prev_hex = unit["prev_hash_hex"].as_str().unwrap();
+        let prev_hex = unit["prev_hash_hex"].as_str().unwrap_or_else(|| { eprintln!("mine_14b: json: prev_hash_hex: missing or wrong type"); std::process::exit(1); });
         let prev_b: Vec<u8> = hexb(prev_hex);
         let seed = pow_seed(&prev_b, &miner_b, nonce, height_v, &tx_root_b);
         let seed_hex: String = seed.iter().map(|b| format!("{b:02x}")).collect();
@@ -2488,8 +2517,8 @@ fn main() {
         }
         // G2-harness: draws (DRAW1 port vs fixture official)
         let dr = draws_bytes(&seed, n_new, b"norma/draws/v1");
-        for (i, dby) in dr.chunks_exact(8).enumerate() {
-            let d = u64::from_le_bytes(dby.try_into().unwrap());
+        for (i, dby) in dr.as_chunks::<8>().0.iter().enumerate() {
+            let d = u64::from_le_bytes(*dby);
             if d != draws_f[i] {
                 println!("M14-FAIL G2 draws {uid}[{i}] diverged");
                 std::process::exit(1);
@@ -2499,15 +2528,15 @@ fn main() {
         let prompt: Vec<i64> = if kind == "anchor" {
             fixture_ids.clone()
         } else {
-            let off = unit["prompt_index"].as_u64().unwrap() as usize * seq_len * 8;
+            let off = unit["prompt_index"].as_u64().unwrap_or_else(|| { eprintln!("mine_14b: json: prompt_index: missing or wrong type"); std::process::exit(1); }) as usize * seq_len * 8;
             prompts_bin[off..off + seq_len * 8]
-                .chunks_exact(8)
-                .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+                .as_chunks::<8>().0.iter()
+                .map(|c| i64::from_le_bytes(*c))
                 .collect()
         };
         {
             let ph = Sha256::digest(
-                &prompt
+                prompt
                     .iter()
                     .flat_map(|v| v.to_le_bytes())
                     .collect::<Vec<u8>>(),
@@ -2605,9 +2634,11 @@ fn main() {
                     let ab = readback(&device, &queue, &a_b, 32);
                     std::fs::write(
                         "p1_a_gpu.bin",
-                        &readback(&device, &queue, &a_b, (n * h_dim * 4) as u64),
+                        readback(&device, &queue, &a_b, (n * h_dim * 4) as u64),
                     )
-                    .unwrap();
+                    .unwrap_or_else(|e| {
+                            eprintln!("mine_14b: output write: {e}"); std::process::exit(1);
+                        });
                     let st = readback(&device, &queue, &step_b, 8);
                     let mut smp = String::new();
                     for i in 0..8 {
@@ -2625,7 +2656,7 @@ fn main() {
                     ] {
                         let rb = readback(&device, &queue, b, sz as u64);
                         if nm == "q_raw" {
-                            std::fs::write("p1_qraw_gpu.bin", &rb).unwrap();
+                            std::fs::write("p1_qraw_gpu.bin", &rb).unwrap_or_else(|e| { eprintln!("mine_14b: output write: {e}"); std::process::exit(1); });
                         }
                         let mut smp = String::new();
                         for i in 0..6 {
@@ -2772,9 +2803,11 @@ fn main() {
                 if trace && (li == 0 || li == 10) {
                     std::fs::write(
                         "p1_qa_gpu.bin",
-                        &readback(&device, &queue, &qa_b, (n * qdim * 4) as u64),
+                        readback(&device, &queue, &qa_b, (n * qdim * 4) as u64),
                     )
-                    .unwrap();
+                    .unwrap_or_else(|e| {
+                            eprintln!("mine_14b: output write: {e}"); std::process::exit(1);
+                        });
                     for (nm, b, sz, exp) in [
                         ("q16m", &qa_b, n * qdim * 4, "e020563a5286fcd6"), // i32 byte-granularity hash (same convention as the oracle probe)
                         ("k16m", &ka_b, n * qdim * 4, "bca08d94eb4dc7d2"),
@@ -2961,7 +2994,7 @@ fn main() {
                 if trace && (li == 0 || li == 10) {
                     let xb = readback(&device, &queue, &x_b, (n * h_dim * 8) as u64);
                     if li == 10 {
-                        std::fs::write("p1_xattn_gpu.bin", &xb).unwrap();
+                        std::fs::write("p1_xattn_gpu.bin", &xb).unwrap_or_else(|e| { eprintln!("mine_14b: output write: {e}"); std::process::exit(1); });
                         let gb = readback(&device, &queue, &gdbg_b, 64);
                         let mut gbits = String::new();
                         for i in 0..4 {
@@ -3154,8 +3187,8 @@ fn main() {
             // ---- end-of-step readback: generation step = last row (consumed by sampler); tail/anchor steps = full (digest/G3) (pre-registered readout thresholds §1)
             let need_full = step == n_new || anchor_step;
             let row_off = ((n - 1) * vocab * 8) as u64;
-            let last_row: Vec<u8>;
-            if need_full {
+            
+            let last_row: Vec<u8> = if need_full {
                 let fb = readback(&device, &queue, &logits_b, (n * vocab * 8) as u64);
                 if anchor_step {
                     // G3 anchor gate: tape 40/40 bit-exact + logits all bytes (384-fixture convention)
@@ -3187,14 +3220,14 @@ fn main() {
                     h.update(b";");
                     logits_digest = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
                 }
-                last_row = fb[row_off as usize..row_off as usize + vocab * 8].to_vec();
+                fb[row_off as usize..row_off as usize + vocab * 8].to_vec()
             } else {
-                last_row = readback_range(&device, &queue, &logits_b, row_off, (vocab * 8) as u64);
-            }
+                readback_range(&device, &queue, &logits_b, row_off, (vocab * 8) as u64)
+            };
             if step < n_new {
                 let lg_row: Vec<i64> = last_row
-                    .chunks_exact(8)
-                    .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+                    .as_chunks::<8>().0.iter()
+                    .map(|c| i64::from_le_bytes(*c))
                     .collect();
                 let draw_u = u64::from_le_bytes(dr[step * 8..step * 8 + 8].try_into().unwrap());
                 let tok = sampler(
@@ -3226,7 +3259,7 @@ fn main() {
         h.update(b"(4,)");
         h.update(b"|");
         for t in &toks {
-            h.update(&t.to_le_bytes());
+            h.update(t.to_le_bytes());
         }
         h.update(b";");
         let pow_digest: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
@@ -3241,7 +3274,7 @@ fn main() {
             "pow_digest": pow_digest, "hit": hit,
             "fwd_ms": fwd_ms, "unit_ms": unit_ms,
         });
-        writeln!(out_file, "{rec}").unwrap();
+        writeln!(out_file, "{rec}").unwrap_or_else(|e| { eprintln!("mine_14b: output write: {e}"); std::process::exit(1); });
         println!("M14-UNIT {uid} kind={kind} toks={toks:?} hit={hit} unit_ms={unit_ms:.0}");
     }
     // ---- G7 timing: median wall clock of u0..u99 units (subset mode labels n honestly)

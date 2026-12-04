@@ -87,7 +87,7 @@ impl Pack {
             let (w8, s, kind) = if is_row {
                 let mut w8 = vec![0i8; r.data.len()];
                 let mut s = vec![0f64; r.rows];
-                for row in 0..r.rows {
+                for (row, srow) in s.iter_mut().enumerate() {
                     let off = row * r.cols;
                     let mut am = 0f64;
                     for v in &r.data[off..off + r.cols] {
@@ -100,7 +100,7 @@ impl Pack {
                         // f32 source (NEP 50): s = f32(am)/127f32; w8 = rne32(v32/s32)
                         let am32 = am as f32;
                         let sc32 = am32 / 127.0f32;
-                        s[row] = sc32 as f64;
+                        *srow = sc32 as f64;
                         for (j, v) in r.data[off..off + r.cols].iter().enumerate() {
                             let q =
                                 round_half_even_f32((*v as f32) / sc32).clamp(-127.0, 127.0) as i64;
@@ -109,7 +109,7 @@ impl Pack {
                     } else {
                         // f64 source (14B chain): s = am/127.0 (f64); w8 = rne64(v/s)
                         let sc = am / 127.0;
-                        s[row] = sc;
+                        *srow = sc;
                         for (j, v) in r.data[off..off + r.cols].iter().enumerate() {
                             let q = round_half_even_f64(v / sc).clamp(-127.0, 127.0) as i64;
                             w8[off + j] = q as i8;

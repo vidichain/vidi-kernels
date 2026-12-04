@@ -1186,7 +1186,7 @@ fn sha16(bytes: &[u8]) -> String {
 }
 
 fn read(p: &PathBuf) -> Vec<u8> {
-    std::fs::read(p).unwrap_or_else(|e| panic!("read {:?}: {e}", p))
+    std::fs::read(p).unwrap_or_else(|e| { eprintln!("kernels-wgsl: read {:?}: {e}", p); std::process::exit(1); })
 }
 
 fn isqrt_host(n: i64) -> i64 {
@@ -1225,25 +1225,27 @@ fn u32p(vals: &[u32]) -> Vec<u8> {
 fn main() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/p0-06b");
     let man: serde_json::Value =
-        serde_json::from_str(&String::from_utf8(read(&dir.join("manifest.json"))).unwrap())
-            .expect("manifest");
-    let h_dim = man["config"]["h"].as_u64().unwrap() as usize;
-    let layers = man["config"]["l"].as_u64().unwrap() as usize;
-    let nh = man["config"]["nh"].as_u64().unwrap() as usize;
-    let kvh = man["config"]["kvh"].as_u64().unwrap() as usize;
-    let hd = man["config"]["hd"].as_u64().unwrap() as usize;
-    let rep = man["config"]["rep"].as_u64().unwrap() as usize;
-    let vocab = man["config"]["vocab"].as_u64().unwrap() as usize;
-    let inter = man["config"]["inter"].as_u64().unwrap() as usize;
-    let n = man["n_tokens"].as_u64().unwrap() as usize;
+        serde_json::from_str(&String::from_utf8(read(&dir.join("manifest.json"))).unwrap_or_else(|e| { eprintln!("kernels-wgsl: input read: {e}"); std::process::exit(1); }))
+            .unwrap_or_else(|e| {
+                    eprintln!("kernels-wgsl: manifest: {e}"); std::process::exit(1);
+                });
+    let h_dim = man["config"]["h"].as_u64().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: h: missing or wrong type"); std::process::exit(1); }) as usize;
+    let layers = man["config"]["l"].as_u64().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: l: missing or wrong type"); std::process::exit(1); }) as usize;
+    let nh = man["config"]["nh"].as_u64().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: nh: missing or wrong type"); std::process::exit(1); }) as usize;
+    let kvh = man["config"]["kvh"].as_u64().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: kvh: missing or wrong type"); std::process::exit(1); }) as usize;
+    let hd = man["config"]["hd"].as_u64().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: hd: missing or wrong type"); std::process::exit(1); }) as usize;
+    let rep = man["config"]["rep"].as_u64().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: rep: missing or wrong type"); std::process::exit(1); }) as usize;
+    let vocab = man["config"]["vocab"].as_u64().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: vocab: missing or wrong type"); std::process::exit(1); }) as usize;
+    let inter = man["config"]["inter"].as_u64().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: inter: missing or wrong type"); std::process::exit(1); }) as usize;
+    let n = man["n_tokens"].as_u64().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: n_tokens: missing or wrong type"); std::process::exit(1); }) as usize;
     let qdim = nh * hd;
     let kvdim = kvh * hd;
 
     // ---- Side-load: all expected-pack tensors + gains + ids
-    let index = man["weights"]["index"].as_object().unwrap();
+    let index = man["weights"]["index"].as_object().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: index: missing or wrong type"); std::process::exit(1); });
     let mut gains_host: HashMap<String, Vec<u8>> = HashMap::new();
     for (name, ent) in index {
-        if ent["shape"].as_array().unwrap().len() == 1 {
+        if ent["shape"].as_array().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: shape: missing or wrong type"); std::process::exit(1); }).len() == 1 {
             let sani = name.replace('/', "__");
             gains_host.insert(
                 name.clone(),
@@ -1259,8 +1261,8 @@ fn main() {
     }
     let ids_bytes = read(&dir.join("ids.i64.bin"));
     let ids: Vec<i64> = ids_bytes
-        .chunks_exact(8)
-        .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+        .as_chunks::<8>().0.iter()
+        .map(|c| i64::from_le_bytes(*c))
         .collect();
     let mut ids_i32_bytes = Vec::with_capacity(n * 4);
     for v in &ids {
@@ -1268,17 +1270,21 @@ fn main() {
     }
     let exp_tape: Vec<String> = man["expected"]["tape"]
         .as_array()
-        .unwrap()
+        .unwrap_or_else(|| {
+                eprintln!("kernels-wgsl: json: tape: missing or wrong type"); std::process::exit(1);
+            })
         .iter()
-        .map(|v| v.as_str().unwrap().to_string())
+        .map(|v| v.as_str().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: tape: missing or wrong type"); std::process::exit(1); }).to_string())
         .collect();
 
     // ---- Constants
     let freqs: Vec<i64> = man["freqs_q"]
         .as_array()
-        .unwrap()
+        .unwrap_or_else(|| {
+                eprintln!("kernels-wgsl: json: freqs_q: missing or wrong type"); std::process::exit(1);
+            })
         .iter()
-        .map(|v| v.as_i64().unwrap())
+        .map(|v| v.as_i64().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: freqs_q: missing or wrong type"); std::process::exit(1); }))
         .collect();
     let chain = sqrt_chain_host();
     let atan: [i32; 32] = [
@@ -1293,8 +1299,10 @@ fn main() {
     let sqrt_hd = f64::from_bits(u64::from_le_bytes(
         (0..8)
             .map(|i| {
-                u8::from_str_radix(&man["sqrt_hd_bits"].as_str().unwrap()[i * 2..i * 2 + 2], 16)
-                    .unwrap()
+                u8::from_str_radix(&man["sqrt_hd_bits"].as_str().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: sqrt_hd_bits: missing or wrong type"); std::process::exit(1); })[i * 2..i * 2 + 2], 16)
+                    .unwrap_or_else(|e| {
+                            eprintln!("kernels-wgsl: hex parse: {e}"); std::process::exit(1);
+                        })
             })
             .collect::<Vec<u8>>()
             .try_into()
@@ -1315,7 +1323,9 @@ fn main() {
         force_fallback_adapter: false,
         apply_limit_buckets: false, // 34zP16: real adapter limits (0.20 behavior), no bucketing
     }))
-    .expect("no adapter");
+    .unwrap_or_else(|e| {
+            eprintln!("kernels-wgsl: no adapter: {e}"); std::process::exit(1);
+        });
     let feats = adapter.features();
     assert!(
         feats.contains(wgpu::Features::SHADER_F64 | wgpu::Features::SHADER_INT64),
@@ -1344,7 +1354,9 @@ fn main() {
             ..Default::default() // 34zP16: experimental_features/memory_hints/trace at wgpu 30 defaults
         }
     ))
-    .expect("request_device");
+    .unwrap_or_else(|e| {
+            eprintln!("kernels-wgsl: request_device: {e}"); std::process::exit(1);
+        });
 
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("p1"),
@@ -1432,7 +1444,7 @@ fn main() {
             t.send(res).unwrap();
         });
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        r.recv().unwrap().expect("map");
+        r.recv().unwrap().unwrap_or_else(|e| { eprintln!("kernels-wgsl: map: {e}"); std::process::exit(1); });
         let out = s.get_mapped_range().expect("buffer map").to_vec();
         drop(s.get_mapped_range().expect("buffer map"));
         rb.unmap();
@@ -1512,7 +1524,7 @@ fn main() {
             });
             pass.set_pipeline(pipeline);
             pass.set_bind_group(group, &bg, &[]);
-            pass.dispatch_workgroups(((threads as u32) + wg as u32 - 1) / wg as u32, 1, 1);
+            pass.dispatch_workgroups((threads as u32).div_ceil(wg as u32), 1, 1);
         }
         gpu.queue.submit(Some(enc.finish()));
     };
@@ -1570,7 +1582,7 @@ fn main() {
             for (gi, bg) in &bgs {
                 pass.set_bind_group(*gi, bg, &[]);
             }
-            pass.dispatch_workgroups(((threads as u32) + wg as u32 - 1) / wg as u32, 1, 1);
+            pass.dispatch_workgroups((threads as u32).div_ceil(wg as u32), 1, 1);
         }
         gpu.queue.submit(Some(enc.finish()));
     };
@@ -1648,8 +1660,8 @@ fn main() {
                 .as_array()
                 .unwrap()
                 .clone();
-            let rows = shp[0].as_u64().unwrap() as usize;
-            let kk = shp[1].as_u64().unwrap() as usize;
+            let rows = shp[0].as_u64().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: shape: missing or wrong type"); std::process::exit(1); }) as usize;
+            let kk = shp[1].as_u64().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: shape: missing or wrong type"); std::process::exit(1); }) as usize;
             assert_eq!(
                 wb.len(),
                 rows * kk,
@@ -1927,7 +1939,7 @@ fn main() {
     };
     let gain_f_b = storage_buf(&device, &4096f64.to_le_bytes(), wgpu::BufferUsages::empty());
     let zero_f_b = storage_buf(&device, &0f64.to_le_bytes(), wgpu::BufferUsages::empty());
-    let sqrt_hd_b = storage_buf(&device, &sqrt_hd.to_le_bytes(), wgpu::BufferUsages::empty());
+    let _sqrt_hd_b = storage_buf(&device, &sqrt_hd.to_le_bytes(), wgpu::BufferUsages::empty());
     let log2e_b = storage_buf(&device, &log2e.to_le_bytes(), wgpu::BufferUsages::empty());
 
     // ---- 28-layer loop
@@ -2004,9 +2016,11 @@ fn main() {
             let ab = readback(&device, &queue, &a_b, 32);
             std::fs::write(
                 "p1_a_gpu.bin",
-                &readback(&device, &queue, &a_b, (n * h_dim * 4) as u64),
+                readback(&device, &queue, &a_b, (n * h_dim * 4) as u64),
             )
-            .unwrap();
+            .unwrap_or_else(|e| {
+                    eprintln!("kernels-wgsl: output write: {e}"); std::process::exit(1);
+                });
             let st = readback(&device, &queue, &step_b, 8);
             let mut smp = String::new();
             for i in 0..8 {
@@ -2024,7 +2038,7 @@ fn main() {
             ] {
                 let rb = readback(&device, &queue, b, sz as u64);
                 if nm == "q_raw" {
-                    std::fs::write("p1_qraw_gpu.bin", &rb).unwrap();
+                    std::fs::write("p1_qraw_gpu.bin", &rb).unwrap_or_else(|e| { eprintln!("kernels-wgsl: output write: {e}"); std::process::exit(1); });
                 }
                 let mut smp = String::new();
                 for i in 0..6 {
@@ -2171,9 +2185,11 @@ fn main() {
         if trace && (li == 0 || li == 10) {
             std::fs::write(
                 "p1_qa_gpu.bin",
-                &readback(&device, &queue, &qa_b, (n * qdim * 4) as u64),
+                readback(&device, &queue, &qa_b, (n * qdim * 4) as u64),
             )
-            .unwrap();
+            .unwrap_or_else(|e| {
+                    eprintln!("kernels-wgsl: output write: {e}"); std::process::exit(1);
+                });
             for (nm, b, sz, exp) in [
                 ("q16m", &qa_b, n * qdim * 4, "e020563a5286fcd6"), // i32 byte-granularity hash (same convention as the oracle probe)
                 ("k16m", &ka_b, n * qdim * 4, "bca08d94eb4dc7d2"),
@@ -2360,7 +2376,7 @@ fn main() {
         if trace && (li == 0 || li == 10) {
             let xb = readback(&device, &queue, &x_b, (n * h_dim * 8) as u64);
             if li == 10 {
-                std::fs::write("p1_xattn_gpu.bin", &xb).unwrap();
+                std::fs::write("p1_xattn_gpu.bin", &xb).unwrap_or_else(|e| { eprintln!("kernels-wgsl: output write: {e}"); std::process::exit(1); });
                 let gb = readback(&device, &queue, &gdbg_b, 64);
                 let mut gbits = String::new();
                 for i in 0..4 {
@@ -2585,14 +2601,14 @@ fn main() {
                 tch.send(res).unwrap();
             });
             let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rch.recv().unwrap().expect("map");
+            rch.recv().unwrap().unwrap_or_else(|e| { eprintln!("kernels-wgsl: map: {e}"); std::process::exit(1); });
             // wgpu 0.20 reports ns/tick (Vulkan timestampPeriod=1.0; amendment convention: ms = ticks×1e-6.
             // sanity: after the correction gemm ~632ms/pass and kernel_sum < 1s wall clock check out)
             let period = queue.get_timestamp_period() as f64 * 1e-6; // ns → ms/tick
             let data: Vec<u64> = sl
                 .get_mapped_range().expect("buffer map")
-                .chunks_exact(8)
-                .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+                .as_chunks::<8>().0.iter()
+                .map(|c| u64::from_le_bytes(*c))
                 .collect();
             drop(sl.get_mapped_range().expect("buffer map"));
             rdst.unmap();
@@ -2637,8 +2653,8 @@ fn main() {
         for i in 0..4 {
             let row = &lg[i * vocab * 8..(i + 1) * vocab * 8];
             let mut best = (i64::MIN, 0usize);
-            for (j, c) in row.chunks_exact(8).enumerate() {
-                let x = i64::from_le_bytes(c.try_into().unwrap());
+            for (j, c) in row.as_chunks::<8>().0.iter().enumerate() {
+                let x = i64::from_le_bytes(*c);
                 if x > best.0 {
                     best = (x, j);
                 }
@@ -2649,10 +2665,12 @@ fn main() {
             "{v:?} (exp {:?})",
             man["expected"]["logits_top1_first16"]
                 .as_array()
-                .unwrap()
+                .unwrap_or_else(|| {
+                        eprintln!("kernels-wgsl: json: logits_top1_first16: missing or wrong type"); std::process::exit(1);
+                    })
                 .iter()
                 .take(4)
-                .map(|x| x.as_i64().unwrap())
+                .map(|x| x.as_i64().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: logits_top1_first16: missing or wrong type"); std::process::exit(1); }))
                 .collect::<Vec<_>>()
         )
     });

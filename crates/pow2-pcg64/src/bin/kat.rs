@@ -57,40 +57,78 @@ fn parse_case(lines: &[&str]) -> Case {
                 assert_eq!(t[1].len(), 64);
             }
             "EW" => {
-                ew_n = t[1].parse().unwrap();
+                ew_n = t[1].parse().unwrap_or_else(|e| {
+                    eprintln!("KAT EW count parse: {e}");
+                    std::process::exit(1);
+                });
                 ew = t[2..]
                     .iter()
-                    .map(|x| u32::from_str_radix(x, 16).unwrap())
+                    .map(|x| {
+                        u32::from_str_radix(x, 16).unwrap_or_else(|e| {
+                            eprintln!("KAT hex word parse: {e}");
+                            std::process::exit(1);
+                        })
+                    })
                     .collect();
             }
             "POOL" => {
                 for i in 0..4 {
-                    pool[i] = u32::from_str_radix(t[1 + i], 16).unwrap();
+                    pool[i] = u32::from_str_radix(t[1 + i], 16).unwrap_or_else(|e| {
+                        eprintln!("KAT POOL hex parse: {e}");
+                        std::process::exit(1);
+                    });
                 }
             }
             "G8" => {
                 g8 = t[1..]
                     .iter()
-                    .map(|x| u32::from_str_radix(x, 16).unwrap())
+                    .map(|x| {
+                        u32::from_str_radix(x, 16).unwrap_or_else(|e| {
+                            eprintln!("KAT hex word parse: {e}");
+                            std::process::exit(1);
+                        })
+                    })
                     .collect();
             }
             "G4" => {
                 for i in 0..4 {
-                    g4[i] = u64::from_str_radix(t[1 + i], 16).unwrap();
+                    g4[i] = u64::from_str_radix(t[1 + i], 16).unwrap_or_else(|e| {
+                        eprintln!("KAT G4 hex parse: {e}");
+                        std::process::exit(1);
+                    });
                 }
             }
             "PCG" => {
-                pcg_state = u128::from_str_radix(t[1], 16).unwrap();
-                pcg_inc = u128::from_str_radix(t[2], 16).unwrap();
+                pcg_state = u128::from_str_radix(t[1], 16).unwrap_or_else(|e| {
+                    eprintln!("KAT PCG state hex parse: {e}");
+                    std::process::exit(1);
+                });
+                pcg_inc = u128::from_str_radix(t[2], 16).unwrap_or_else(|e| {
+                    eprintln!("KAT PCG inc hex parse: {e}");
+                    std::process::exit(1);
+                });
             }
             "RAW" => {
                 raw = t[1..]
                     .iter()
-                    .map(|x| u64::from_str_radix(x, 16).unwrap())
+                    .map(|x| {
+                        u64::from_str_radix(x, 16).unwrap_or_else(|e| {
+                            eprintln!("KAT RAW hex parse: {e}");
+                            std::process::exit(1);
+                        })
+                    })
                     .collect();
             }
             "TOK" => {
-                tok = t[1..].iter().map(|x| x.parse::<i64>().unwrap()).collect();
+                tok = t[1..]
+                    .iter()
+                    .map(|x| {
+                        x.parse::<i64>().unwrap_or_else(|e| {
+                            eprintln!("KAT TOK parse: {e}");
+                            std::process::exit(1);
+                        })
+                    })
+                    .collect();
             }
             "SHA" => {
                 assert_eq!(t[1].len(), 64);
@@ -121,7 +159,12 @@ fn parse_case(lines: &[&str]) -> Case {
 
 fn hex_bytes(h: &str) -> Vec<u8> {
     (0..h.len() / 2)
-        .map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap())
+        .map(|i| {
+            u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap_or_else(|e| {
+                eprintln!("hex parse: {e}");
+                std::process::exit(1);
+            })
+        })
         .collect()
 }
 
@@ -189,7 +232,7 @@ fn main() {
         );
 
         // 6) PCG64 initial state/inc
-        let mut pcg = Pcg64::from_seedseq_words(g4_calc);
+        let pcg = Pcg64::from_seedseq_words(g4_calc);
         let (st, inc) = pcg.state_words();
         let ok = st == c.pcg_state && inc == c.pcg_inc;
         check(if ok { "" } else { &seed_hex }, i, "pcg_state", &mut fail);
@@ -211,7 +254,7 @@ fn main() {
         check(if ok { "" } else { &seed_hex }, i, "tok_head", &mut fail);
         let mut h = Sha256::new();
         for t in &toks {
-            h.update(&t.to_le_bytes());
+            h.update(t.to_le_bytes());
         }
         let sha_calc: String = h.finalize().iter().map(|x| format!("{x:02x}")).collect();
         let ok = sha_calc == c.sha;

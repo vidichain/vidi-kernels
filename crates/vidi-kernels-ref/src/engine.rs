@@ -138,6 +138,9 @@ impl<'p> Engine<'p> {
         let half = hd / 2;
         let n_heads_out = if repeat { heads * d.rep } else { heads };
         let mut out = vec![0i32; t * n_heads_out * hd];
+        // keep the indexed loop: pos.len() < t must panic loudly (fail-closed
+        // bound), and an enumerate rewrite would silently iterate short
+        #[allow(clippy::needless_range_loop)]
         for i in 0..t {
             for hh in 0..heads {
                 let base = (i * heads + hh) * hd;
@@ -255,6 +258,9 @@ impl<'p> Engine<'p> {
 
     /// Single-layer forward (layer li), returns that layer's tape hash. Shared by the forward family;
     /// semantics verbatim identical to the original monolithic loop body (P0_TRACE anchors included).
+    // &mut Vec stays: the forward family clones the buffer mid-flight (x_attn/x_mlp),
+    // and the signature is the oracle face — leave the shape, allow the nag.
+    #[allow(clippy::ptr_arg)]
     fn layer(&self, li: usize, pos: &[i64], x: &mut Vec<i64>, g_buf: &mut Vec<i32>) -> String {
         let d = self.dims;
         let t = x.len() / d.h;

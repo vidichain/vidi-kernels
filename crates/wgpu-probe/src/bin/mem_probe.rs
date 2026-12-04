@@ -21,7 +21,10 @@ fn main() {
         force_fallback_adapter: false,
         apply_limit_buckets: false, // 34zP16: real adapter limits (0.20 behavior), no bucketing
     }))
-    .expect("no adapter");
+    .unwrap_or_else(|e| {
+        eprintln!("no adapter: {e}");
+        std::process::exit(1);
+    });
     let al = adapter.limits();
     let limits = wgpu::Limits {
         max_buffer_size: al.max_buffer_size,
@@ -38,7 +41,10 @@ fn main() {
             ..Default::default() // 34zP16: experimental_features/memory_hints/trace at wgpu 30 defaults
         }
     ))
-    .expect("device");
+    .unwrap_or_else(|e| {
+        eprintln!("device: {e}");
+        std::process::exit(1);
+    });
     // Replicates the 8B pack shape: embed 622MB + 36 layers (q/o 1024×4096=4MB×4? simplified at near-true ratios)
     let mut sizes: Vec<(String, u64)> = vec![("embed".into(), 622 * 1024 * 1024)];
     for l in 0..36 {

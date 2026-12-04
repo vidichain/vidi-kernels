@@ -75,6 +75,7 @@ extern "system" {
         stream: *mut c_void,
     ) -> CUresult;
     fn cuMemHostAlloc(p: *mut *mut c_void, size: usize, flags: u32) -> CUresult;
+    #[allow(dead_code)] // binding kept for the pinned-host teardown face, 34zP96
     fn cuMemFreeHost(p: *mut c_void) -> CUresult;
     fn cuMemFree_v2(ptr: u64) -> CUresult;
 }
@@ -88,7 +89,8 @@ fn ck(code: CUresult, what: &str) {
         } else {
             unsafe { CStr::from_ptr(nm) }.to_string_lossy().into_owned()
         };
-        panic!("CUDA error {code} ({s}) at {what}");
+        eprintln!("CUDA error {code} ({s}) at {what}");
+        std::process::exit(1);
     }
 }
 
@@ -398,7 +400,10 @@ fn sha16(bytes: &[u8]) -> String {
 }
 
 fn read(p: &Path) -> Vec<u8> {
-    std::fs::read(p).unwrap_or_else(|e| panic!("read {:?}: {e}", p))
+    std::fs::read(p).unwrap_or_else(|e| {
+        eprintln!("read {:?}: {e}", p);
+        std::process::exit(1);
+    })
 }
 
 /// Non-panicking twin of [`read`] for the fail-closed loader.
@@ -504,7 +509,12 @@ pub fn open_device() -> Result<Device, String> {
         (8, 6) => CUBIN_SM86,
         (8, 9) => CUBIN_SM89,
         (10, 0) | (12, 0) | (12, 1) => CUBIN_SM120,
-        _ => panic!("fail-closed: no matching cubin (CC {major}.{minor}) — outside sm_86/sm_89/sm_120 a rebuild is required"),
+        _ => {
+            eprintln!(
+                "fail-closed: no matching cubin (CC {major}.{minor}) — outside sm_86/sm_89/sm_120 a rebuild is required"
+            );
+            std::process::exit(1);
+        }
     };
     let mut module: *mut c_void = std::ptr::null_mut();
     ck(
@@ -750,7 +760,7 @@ impl Forward {
             // manifest's gains_order + gains.counts carry the write order and
             // the per-face element counts explicitly (cross-language ordering
             // lesson — never re-derive an order from container defaults).
-            let mut blob = try_read(&pack_dir.join("gains.i64.bin"))?;
+            let blob = try_read(&pack_dir.join("gains.i64.bin"))?;
             let order: Vec<String> = man
                 .get("gains")
                 .and_then(|g| g.get("order"))
@@ -801,6 +811,7 @@ impl Forward {
                 ids_bytes.len()
             ));
         }
+        #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 34zP96
         let ids: Vec<i64> = ids_bytes
             .chunks_exact(8)
             .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
@@ -917,7 +928,7 @@ impl Forward {
                     "i4r" => {
                         let rows = e.get("rows").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
                         let cols = e.get("cols").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                        let n = (cols + 1) / 2;
+                        let n = cols.div_ceil(2);
                         f.seek(SeekFrom::Start(
                             e.get("offset").and_then(|v| v.as_u64()).unwrap_or(0),
                         ))
@@ -1285,6 +1296,7 @@ impl Forward {
             .and_then(|v| v.as_str())
             .ok_or_else(|| "manifest field 'expected.logits.sha16' missing".to_string())?
             .to_string();
+        #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 34zP96
         let ids: Vec<i64> = try_read(&self.pack_dir_buf.join("ids.i64.bin"))?
             .chunks_exact(8)
             .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
@@ -1293,7 +1305,7 @@ impl Forward {
         let (lg, tape) = self.logits_with_tape()?;
         let mut h = sha2::Sha256::new();
         for v in &lg {
-            h.update(&v.to_le_bytes());
+            h.update(v.to_le_bytes());
         }
         let full = format!("{:x}", h.finalize());
         let got_lg = full[..16].to_string();
@@ -1403,6 +1415,12 @@ impl Forward {
                         .clone(),
                 )
             };
+            assert!(
+                off + wb.len() <= self.staging_bytes,
+                "streaming staging overflow: off={off} + len={} > staging_bytes={}",
+                wb.len(),
+                self.staging_bytes
+            );
             unsafe {
                 std::ptr::copy_nonoverlapping(wb.as_ptr(), stage.add(off), wb.len());
             }
@@ -1417,6 +1435,12 @@ impl Forward {
                 return Err(format!("streaming upload {name}: {e}"));
             }
             off += wb.len();
+            assert!(
+                off + sb.len() <= self.staging_bytes,
+                "streaming staging overflow: off={off} + len={} > staging_bytes={}",
+                sb.len(),
+                self.staging_bytes
+            );
             unsafe {
                 std::ptr::copy_nonoverlapping(sb.as_ptr(), stage.add(off), sb.len());
             }
@@ -1497,6 +1521,7 @@ impl Forward {
     }
 
     // norm wrapper
+    #[allow(clippy::too_many_arguments)] // kernel-launcher signature, 34zP96
     fn norm(
         &self,
         in32: &Buf,
@@ -1535,6 +1560,7 @@ impl Forward {
     }
 
     // gemm wrapper
+    #[allow(clippy::too_many_arguments)] // kernel-launcher signature, 34zP96
     fn gemm(
         &self,
         in32: &Buf,
@@ -1573,7 +1599,7 @@ impl Forward {
         // for every shape — no tiled i4 twin in the spike).
         let (kname, threads) = if self.i4_fmts.contains(wname) {
             ("gemm_i4", trows * rows)
-        } else if trows > 0 && trows % 16 == 0 && rows % 64 == 0 {
+        } else if trows > 0 && trows.is_multiple_of(16) && rows.is_multiple_of(64) {
             let grid = (trows / 16) * (rows / 64);
             ("gemm_i8_tiled", grid * 256)
         } else {
@@ -2005,7 +2031,7 @@ impl Forward {
             if self.trace && (li == 0 || li == 2 || li == 10) {
                 use sha2::Digest as _;
                 let mut th = sha2::Sha256::new();
-                th.update(&self.a_b.download());
+                th.update(self.a_b.download());
                 println!(
                     "{tag} oproj_q16 vs={vs_val} a_b={:x}",
                     th.finalize()
@@ -2033,7 +2059,7 @@ impl Forward {
                 if let Ok(d) = std::env::var("VIDI_TAPE_DUMP") {
                     let oo = self.o_out_b.download();
                     let _ = std::fs::write(format!("{d}{sep}OO_L{li}.i64", sep = std::path::MAIN_SEPARATOR), &oo);
-                    let _ = std::fs::write(format!("{d}{sep}XA_L{li}.i64", sep = std::path::MAIN_SEPARATOR), &x_b.download());
+                    let _ = std::fs::write(format!("{d}{sep}XA_L{li}.i64", sep = std::path::MAIN_SEPARATOR), x_b.download());
                 }
                 if li == 0 && self.i4_fmts.is_empty() {
                     assert_eq!(hh, "37ecaf603b2810f9", "x_attn");
@@ -2241,6 +2267,7 @@ impl Forward {
         // Option A: i32 device rows widen back to the i64 Vec — the returned
         // VALUES (and therefore the digest input bytes) are identical to the
         // i64 face, so the caller signatures and the digest contract hold.
+        #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defenses below, 34zP96
         let lg: Vec<i64> = if self.logits_i32 {
             raw.chunks_exact(4)
                 .map(|c| i64::from(i32::from_le_bytes(c.try_into().unwrap())))
@@ -2321,6 +2348,7 @@ pub fn check_set_ids(pack_dir: &Path) -> Result<(), String> {
     let n = jusize(&man, "n_tokens")?;
     let mut fwd = Forward::load(pack_dir, n)?;
     let ids_bytes = try_read(&pack_dir.join("ids.i64.bin"))?;
+    #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 34zP96
     let ids: Vec<i64> = ids_bytes
         .chunks_exact(8)
         .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
@@ -2328,6 +2356,7 @@ pub fn check_set_ids(pack_dir: &Path) -> Result<(), String> {
     fwd.set_ids(&ids)?;
     let lg = fwd.logits()?;
     let exp_bytes = try_read(&pack_dir.join("expected/logits.bin"))?;
+    #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 34zP96
     let exp: Vec<i64> = exp_bytes
         .chunks_exact(8)
         .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
@@ -2348,11 +2377,24 @@ pub fn check_set_ids(pack_dir: &Path) -> Result<(), String> {
 /// the observable output is unchanged from the pre-extraction prototype.
 pub fn run_prototype() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/p0-06b");
-    let man: serde_json::Value =
-        serde_json::from_str(&String::from_utf8(read(&dir.join("manifest.json"))).unwrap())
-            .expect("manifest");
-    let n = man["n_tokens"].as_u64().unwrap() as usize;
-    let vocab = man["config"]["vocab"].as_u64().unwrap() as usize;
+    let man: serde_json::Value = serde_json::from_str(
+        &String::from_utf8(read(&dir.join("manifest.json"))).unwrap_or_else(|e| {
+            eprintln!("manifest.json utf8: {e}");
+            std::process::exit(1);
+        }),
+    )
+    .unwrap_or_else(|e| {
+        eprintln!("manifest: {e}");
+        std::process::exit(1);
+    });
+    let n = man["n_tokens"].as_u64().unwrap_or_else(|| {
+        eprintln!("manifest n_tokens missing or not an unsigned integer");
+        std::process::exit(1);
+    }) as usize;
+    let vocab = man["config"]["vocab"].as_u64().unwrap_or_else(|| {
+        eprintln!("manifest config.vocab missing or not an unsigned integer");
+        std::process::exit(1);
+    }) as usize;
     let mut fwd = match Forward::load(&dir, n) {
         Ok(f) => f,
         Err(e) => {
@@ -2362,9 +2404,19 @@ pub fn run_prototype() {
     };
     let exp_tape: Vec<String> = man["expected"]["tape"]
         .as_array()
-        .unwrap()
+        .unwrap_or_else(|| {
+            eprintln!("manifest expected.tape missing or not an array");
+            std::process::exit(1);
+        })
         .iter()
-        .map(|v| v.as_str().unwrap().to_string())
+        .map(|v| {
+            v.as_str()
+                .unwrap_or_else(|| {
+                    eprintln!("manifest expected.tape entry not a string");
+                    std::process::exit(1);
+                })
+                .to_string()
+        })
         .collect();
 
     // P3 bench: timing only after the correctness gate PASSes; P3_BENCH_REPS is adjustable (default 20)
@@ -2383,6 +2435,7 @@ pub fn run_prototype() {
     let secs = t0.elapsed().as_secs_f64();
     // Option A: widen i32 device rows back to the i64 byte face so the
     // comparison below stays byte-for-byte against expected/logits.bin.
+    #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 34zP96
     let lg = if fwd.logits_i32 {
         let raw = fwd.logits_b.download();
         raw.chunks_exact(4)
@@ -2433,6 +2486,7 @@ pub fn run_prototype() {
         for i in 0..4 {
             let row = &lg[i * vocab * 8..(i + 1) * vocab * 8];
             let mut best = (i64::MIN, 0usize);
+            #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 34zP96
             for (j, c) in row.chunks_exact(8).enumerate() {
                 let x = i64::from_le_bytes(c.try_into().unwrap());
                 if x > best.0 {
@@ -2445,10 +2499,18 @@ pub fn run_prototype() {
             "{v:?} (exp {:?})",
             man["expected"]["logits_top1_first16"]
                 .as_array()
-                .unwrap()
+                .unwrap_or_else(|| {
+                    eprintln!("manifest expected.logits_top1_first16 missing or not an array");
+                    std::process::exit(1);
+                })
                 .iter()
                 .take(4)
-                .map(|x| x.as_i64().unwrap())
+                .map(|x| {
+                    x.as_i64().unwrap_or_else(|| {
+                        eprintln!("manifest expected.logits_top1_first16 entry not an integer");
+                        std::process::exit(1);
+                    })
+                })
                 .collect::<Vec<_>>()
         )
     });

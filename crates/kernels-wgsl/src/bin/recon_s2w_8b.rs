@@ -48,16 +48,16 @@ fn sha16(b: &[u8]) -> String {
 }
 
 fn read(p: &Path) -> Vec<u8> {
-    std::fs::read(p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()))
+    std::fs::read(p).unwrap_or_else(|e| { eprintln!("recon_s2w_8b: read {}: {e}", p.display()); std::process::exit(1); })
 }
 
 /// Extract the r#"..."# literal from the main.rs source text (anchors fixed)
 fn extract_literal(src: &str, anchor: &str) -> String {
     let i = src
         .find(anchor)
-        .unwrap_or_else(|| panic!("anchor not found: {anchor}"))
+        .unwrap_or_else(|| { eprintln!("recon_s2w_8b: anchor not found: {anchor}"); std::process::exit(1); })
         + anchor.len();
-    let j = src[i..].find("\"#;").expect("terminator not found") + i;
+    let j = src[i..].find("\"#;").unwrap_or_else(|| { eprintln!("recon_s2w_8b: terminator not found"); std::process::exit(1); }) + i;
     src[i..j].to_string()
 }
 
@@ -68,16 +68,16 @@ fn f64_upload(val: &serde_json::Value, bits: Option<&serde_json::Value>) -> (Vec
         Some(serde_json::Value::String(hx)) => {
             let mut a = [0u8; 8];
             for i in 0..8 {
-                a[i] = u8::from_str_radix(&hx[i * 2..i * 2 + 2], 16).unwrap();
+                a[i] = u8::from_str_radix(&hx[i * 2..i * 2 + 2], 16).unwrap_or_else(|e| { eprintln!("recon_s2w_8b: json: {e}"); std::process::exit(1); });
             }
             let f = f64::from_bits(u64::from_le_bytes(a));
-            if f == val.as_f64().unwrap() {
+            if f == val.as_f64().unwrap_or_else(|| { eprintln!("recon_s2w_8b: json: field missing or wrong type"); std::process::exit(1); }) {
                 (f.to_le_bytes().to_vec(), true)
             } else {
-                (val.as_f64().unwrap().to_le_bytes().to_vec(), false)
+                (val.as_f64().unwrap_or_else(|| { eprintln!("recon_s2w_8b: json: field missing or wrong type"); std::process::exit(1); }).to_le_bytes().to_vec(), false)
             }
         }
-        _ => (val.as_f64().unwrap().to_le_bytes().to_vec(), true),
+        _ => (val.as_f64().unwrap_or_else(|| { eprintln!("recon_s2w_8b: json: field missing or wrong type"); std::process::exit(1); }).to_le_bytes().to_vec(), true),
     }
 }
 
@@ -87,17 +87,19 @@ fn bits_bytes(hp: &serde_json::Value, suite: &str) -> Vec<u8> {
         None => {
             return hp[suite]["scst_f64"]
                 .as_array()
-                .unwrap()
+                .unwrap_or_else(|| {
+                        eprintln!("recon_s2w_8b: json: scst_f64: missing or wrong type"); std::process::exit(1);
+                    })
                 .iter()
-                .flat_map(|v| v.as_f64().unwrap().to_le_bytes().to_vec())
+                .flat_map(|v| v.as_f64().unwrap_or_else(|| { eprintln!("recon_s2w_8b: json: scst_f64: missing or wrong type"); std::process::exit(1); }).to_le_bytes().to_vec())
                 .collect();
         }
     };
     let mut out = Vec::new();
     for bv in &arr {
-        let hx = bv.as_str().unwrap();
+        let hx = bv.as_str().unwrap_or_else(|| { eprintln!("recon_s2w_8b: json: scst_f64: missing or wrong type"); std::process::exit(1); });
         for i in 0..8 {
-            out.push(u8::from_str_radix(&hx[i * 2..i * 2 + 2], 16).unwrap());
+            out.push(u8::from_str_radix(&hx[i * 2..i * 2 + 2], 16).unwrap_or_else(|e| { eprintln!("recon_s2w_8b: hex parse: {e}"); std::process::exit(1); }));
         }
     }
     out
@@ -112,7 +114,7 @@ fn main() {
     // ---- 0. Production kernel byte anchoring (same pin as the 14B recon) ----
     let src_bytes = read(&mainrs);
     let mainrs_fp = sha16(&src_bytes);
-    let src = String::from_utf8(src_bytes.clone()).expect("utf8");
+    let src = String::from_utf8(src_bytes.clone()).unwrap_or_else(|e| { eprintln!("recon_s2w_8b: utf8: {e}"); std::process::exit(1); });
     let common = extract_literal(&src, "const COMMON: &str = r#\"");
     let shaders = extract_literal(&src, "const SHADERS: &str = r#\"");
     let shader_fp = sha16(format!("{common}{shaders}").as_bytes());
@@ -131,9 +133,9 @@ fn main() {
     println!("manifest fp = {man_fp} | host_params fp = {hp_fp}");
 
     let man: serde_json::Value =
-        serde_json::from_slice(&read(&vset.join("manifest.json"))).expect("manifest json");
+        serde_json::from_slice(&read(&vset.join("manifest.json"))).unwrap_or_else(|e| { eprintln!("recon_s2w_8b: manifest json: {e}"); std::process::exit(1); });
     let hp: serde_json::Value =
-        serde_json::from_slice(&read(&vset.join("host_params.json"))).expect("host_params json");
+        serde_json::from_slice(&read(&vset.join("host_params.json"))).unwrap_or_else(|e| { eprintln!("recon_s2w_8b: host_params json: {e}"); std::process::exit(1); });
 
     // ---- 1. Device (fail-closed feature checks, same convention as main.rs) ----
     // 34zP16 (wgpu 30): headless InstanceDescriptor (Default removed at v28)
@@ -149,7 +151,9 @@ fn main() {
         force_fallback_adapter: false,
         apply_limit_buckets: false, // 34zP16: real adapter limits (0.20 behavior), no bucketing
     }))
-    .expect("no adapter");
+    .unwrap_or_else(|e| {
+            eprintln!("recon_s2w_8b: no adapter: {e}"); std::process::exit(1);
+        });
     let feats = adapter.features();
     assert!(
         feats.contains(wgpu::Features::SHADER_F64 | wgpu::Features::SHADER_INT64),
@@ -170,7 +174,9 @@ fn main() {
             ..Default::default() // 34zP16: experimental_features/memory_hints/trace at wgpu 30 defaults
         }
     ))
-    .expect("request_device");
+    .unwrap_or_else(|e| {
+            eprintln!("recon_s2w_8b: request_device: {e}"); std::process::exit(1);
+        });
 
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("recon-s2w-8b"),
@@ -226,7 +232,7 @@ fn main() {
             t.send(res).unwrap();
         });
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        r.recv().unwrap().expect("map");
+        r.recv().unwrap().unwrap_or_else(|e| { eprintln!("recon_s2w_8b: map: {e}"); std::process::exit(1); });
         let out = s.get_mapped_range().expect("buffer map").to_vec();
         drop(s.get_mapped_range().expect("buffer map"));
         rb.unmap();
@@ -252,24 +258,28 @@ fn main() {
     for (hpkey, dir, metakey, layers) in &suites {
         let prm_s2: Vec<u32> = hp[*hpkey]["scores2_prm_u32"]
             .as_array()
-            .unwrap()
+            .unwrap_or_else(|| {
+                    eprintln!("recon_s2w_8b: json: scores2_prm_u32: missing or wrong type"); std::process::exit(1);
+                })
             .iter()
-            .map(|v| v.as_u64().unwrap() as u32)
+            .map(|v| v.as_u64().unwrap_or_else(|| { eprintln!("recon_s2w_8b: json: scores2_prm_u32: missing or wrong type"); std::process::exit(1); }) as u32)
             .collect();
         let prm_ws: Vec<u32> = hp[*hpkey]["wsum_prm_u32"]
             .as_array()
-            .unwrap()
+            .unwrap_or_else(|| {
+                    eprintln!("recon_s2w_8b: json: wsum_prm_u32: missing or wrong type"); std::process::exit(1);
+                })
             .iter()
-            .map(|v| v.as_u64().unwrap() as u32)
+            .map(|v| v.as_u64().unwrap_or_else(|| { eprintln!("recon_s2w_8b: json: wsum_prm_u32: missing or wrong type"); std::process::exit(1); }) as u32)
             .collect();
         let scst_b = bits_bytes(&hp, hpkey);
         for layer in layers {
             let sub = format!("{dir}/{layer}");
             let subd = vset.join(&sub);
             let t_m = &man["meta"][metakey][layer.as_str()];
-            let t = t_m["T"].as_u64().unwrap() as usize;
-            let nh = t_m["NH"].as_u64().unwrap() as usize;
-            let hd = t_m["HD"].as_u64().unwrap() as usize;
+            let t = t_m["T"].as_u64().unwrap_or_else(|| { eprintln!("recon_s2w_8b: json: T: missing or wrong type"); std::process::exit(1); }) as usize;
+            let nh = t_m["NH"].as_u64().unwrap_or_else(|| { eprintln!("recon_s2w_8b: json: NH: missing or wrong type"); std::process::exit(1); }) as usize;
+            let hd = t_m["HD"].as_u64().unwrap_or_else(|| { eprintln!("recon_s2w_8b: json: HD: missing or wrong type"); std::process::exit(1); }) as usize;
             let ntot = t * nh * t;
             // Per-file fingerprint checks (fail-closed)
             for f in [
@@ -283,7 +293,9 @@ fn main() {
                 let full = format!("{sub}/{f}");
                 let fp = man["files"][*dir][full.as_str()]["sha16"]
                     .as_str()
-                    .expect("sha16");
+                    .unwrap_or_else(|| {
+                            eprintln!("recon_s2w_8b: sha16"); std::process::exit(1);
+                        });
                 let got = sha16(&read(&subd.join(f)));
                 assert_eq!(got, fp, "vector fingerprint mismatch: {sub}/{f}");
             }
@@ -385,8 +397,8 @@ fn main() {
             let mut sc_got = sc_got0;
             if !s2_ok && (!qm_ok || !km_ok) {
                 let (qs_j, ks_j) = (
-                    t_m["qs"].as_f64().unwrap().to_le_bytes().to_vec(),
-                    t_m["ks"].as_f64().unwrap().to_le_bytes().to_vec(),
+                    t_m["qs"].as_f64().unwrap_or_else(|| { eprintln!("recon_s2w_8b: json: qs: missing or wrong type"); std::process::exit(1); }).to_le_bytes().to_vec(),
+                    t_m["ks"].as_f64().unwrap_or_else(|| { eprintln!("recon_s2w_8b: json: ks: missing or wrong type"); std::process::exit(1); }).to_le_bytes().to_vec(),
                 );
                 let (g2, _) = run_scores2(&qs_j, &ks_j);
                 s2_ok = g2 == sc_exp;
@@ -490,7 +502,7 @@ fn main() {
         "elapsed_s": t_all.elapsed().as_secs_f64(),
     });
     let outp = tdir.join("verify_s2w_recon_8b_result.json");
-    std::fs::write(&outp, serde_json::to_string_pretty(&res).unwrap()).expect("write result");
+    std::fs::write(&outp, serde_json::to_string_pretty(&res).unwrap_or_else(|e| { eprintln!("recon_s2w_8b: output write: {e}"); std::process::exit(1); })).unwrap_or_else(|e| { eprintln!("recon_s2w_8b: write result: {e}"); std::process::exit(1); });
     println!("result -> {}", outp.display());
     if !all_ok {
         std::process::exit(1);

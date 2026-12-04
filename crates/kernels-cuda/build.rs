@@ -4,6 +4,7 @@
 //!   - nvcc ≥ 12.8 (needed for sm_120; this machine has 13.4)
 //!   - vcvars64.bat (nvcc requires cl.exe on PATH even for -cubin)
 //!   - cuda.lib (driver API import library) → links against nvcuda.dll
+//!
 //! Output: OUT_DIR/kernels.cubin (per-arch SASS: sm_86 + sm_89 + sm_120, selected at runtime by device CC)
 
 // Copyright 2026 The VIDI Project Authors
@@ -40,7 +41,10 @@ fn spawn_nvcc(
         .raw_arg("/C")
         .raw_arg(&cmd)
         .output()
-        .expect("spawn cmd for nvcc")
+        .unwrap_or_else(|e| {
+            eprintln!("spawn cmd for nvcc: {e}");
+            std::process::exit(1);
+        })
 }
 
 #[cfg(not(windows))]
@@ -64,7 +68,10 @@ fn spawn_nvcc(
         .arg(out)
         .arg(src)
         .output()
-        .expect("spawn nvcc")
+        .unwrap_or_else(|e| {
+            eprintln!("spawn nvcc: {e}");
+            std::process::exit(1);
+        })
 }
 
 fn find_vcvars() -> Option<PathBuf> {
@@ -140,14 +147,16 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CUDA_PATH");
 
     let nvcc = find_nvcc().unwrap_or_else(|| {
-        panic!(
+        eprintln!(
             "fail-closed: nvcc not found. Set CUDA_PATH or NVCC, or install CUDA toolkit >= 12.8 (required for sm_120)"
-        )
+        );
+        std::process::exit(1);
     });
     // Windows: nvcc needs cl.exe on PATH → inject via vcvars64.bat; Linux: nvcc works directly
     let vcvars = if cfg!(target_os = "windows") {
         find_vcvars().unwrap_or_else(|| {
-            panic!("fail-closed: vcvars64.bat not found (nvcc needs cl.exe). Set VCVARS64_PATH")
+            eprintln!("fail-closed: vcvars64.bat not found (nvcc needs cl.exe). Set VCVARS64_PATH");
+            std::process::exit(1);
         })
     } else {
         PathBuf::new()
@@ -203,7 +212,10 @@ fn main() {
         out_dir.join("kernels_cuda_provenance.txt"),
         format!("toolkit={toolkit}\nnvcc={vnum}\nbuild={build}\narches={arches}\nfmad=false\n"),
     )
-    .expect("write kernels_cuda_provenance.txt");
+    .unwrap_or_else(|e| {
+        eprintln!("write kernels_cuda_provenance.txt: {e}");
+        std::process::exit(1);
+    });
 
     // -cubin does not support multiple gencodes → emit one per architecture, select at runtime by device CC
     // sm_86 is required by the 30-series GPU host (RTX 3060), the third testnet node.
@@ -219,10 +231,11 @@ fn main() {
                 "--- nvcc stderr ---\n{}",
                 String::from_utf8_lossy(&res.stderr)
             );
-            panic!(
+            eprintln!(
                 "fail-closed: nvcc failed to compile kernels.cu (sm_{arch}) (status {})",
                 res.status
             );
+            std::process::exit(1);
         }
         assert!(out.exists(), "nvcc output missing: {}", out.display());
     }
@@ -231,7 +244,17 @@ fn main() {
     // cuda.lib is a GetProcAddress shim); on Linux, link the toolkit stubs' libcuda.so,
     // resolved at runtime by ldconfig to the real driver library libcuda.so.1
     if cfg!(target_os = "linux") {
-        let cuda_root = nvcc.parent().unwrap().parent().unwrap().to_path_buf();
+        let cuda_root = nvcc
+            .parent()
+            .and_then(|p| p.parent())
+            .unwrap_or_else(|| {
+                eprintln!(
+                    "fail-closed: cannot derive cuda root from nvcc path {}",
+                    nvcc.display()
+                );
+                std::process::exit(1);
+            })
+            .to_path_buf();
         let stubs = cuda_root.join("lib64").join("stubs");
         if stubs.exists() {
             println!("cargo:rustc-link-search=native={}", stubs.display());
@@ -248,5 +271,8 @@ fn main() {
          pub static CUBIN_SM86: &[u8] = include_bytes!(\"kernels_sm86.cubin\");\n\
          pub static CUBIN_SM89: &[u8] = include_bytes!(\"kernels_sm89.cubin\");\n\
          pub static CUBIN_SM120: &[u8] = include_bytes!(\"kernels_sm120.cubin\");\n".to_string();
-    std::fs::write(out_dir.join("cubins.rs"), bridge).expect("write cubins bridge");
+    std::fs::write(out_dir.join("cubins.rs"), bridge).unwrap_or_else(|e| {
+        eprintln!("write cubins bridge: {e}");
+        std::process::exit(1);
+    });
 }

@@ -61,9 +61,9 @@ pub fn entropy_to_words_u32(entropy: u64) -> Vec<u32> {
     if entropy == 0 {
         return Vec::new();
     }
-    let nbytes = (64 - entropy.leading_zeros() + 7) / 8; // bit_length → bytes
+    let nbytes = (64 - entropy.leading_zeros()).div_ceil(8); // bit_length → bytes
     let bytes = entropy.to_le_bytes();
-    let mut out = vec![0u32; ((nbytes + 3) / 4) as usize];
+    let mut out = vec![0u32; nbytes.div_ceil(4) as usize];
     for i in 0..nbytes as usize {
         out[i / 4] |= (bytes[i] as u32) << (8 * (i % 4));
     }

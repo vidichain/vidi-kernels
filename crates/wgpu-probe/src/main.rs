@@ -9,7 +9,6 @@
 // shipped alongside this crate. You may not use this file except in
 // compliance with the License.
 #[allow(unused_imports)]
-
 fn main() {
     // 34zP16 (wgpu 30): headless InstanceDescriptor (Default removed at v28)
     // and the DX12 shader compiler pinned to Fxc - same shader codegen as
@@ -49,7 +48,13 @@ fn main() {
         );
     }
     // fail-closed: actually acquire a device once
-    let adapter = adapters.first().unwrap().clone();
+    let adapter = adapters
+        .first()
+        .unwrap_or_else(|| {
+            eprintln!("adapters empty at request_device (guarded above — invariant break)");
+            std::process::exit(1);
+        })
+        .clone();
     match pollster::block_on(adapter.request_device(
         &wgpu::DeviceDescriptor {
             label: Some("p1-probe"),

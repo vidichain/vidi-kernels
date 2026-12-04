@@ -25,7 +25,10 @@ fn sha16(bytes: &[u8]) -> String {
 }
 
 fn read(p: &PathBuf) -> Vec<u8> {
-    std::fs::read(p).unwrap_or_else(|e| panic!("read {:?}: {e}", p))
+    std::fs::read(p).unwrap_or_else(|e| {
+        eprintln!("read {:?}: {e}", p);
+        std::process::exit(1);
+    })
 }
 
 fn main() {
@@ -34,12 +37,22 @@ fn main() {
         std::process::exit(2);
     }
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/p0-14b");
-    let man: Value =
-        serde_json::from_str(&String::from_utf8(read(&dir.join("manifest.json"))).unwrap())
-            .expect("manifest.json");
+    let man: Value = serde_json::from_str(
+        &String::from_utf8(read(&dir.join("manifest.json"))).unwrap_or_else(|e| {
+            eprintln!("manifest.json utf8: {e}");
+            std::process::exit(1);
+        }),
+    )
+    .unwrap_or_else(|e| {
+        eprintln!("manifest.json: {e}");
+        std::process::exit(1);
+    });
     vk::tables::verify_tables().expect("fx_tables fingerprint check fail-closed");
     assert!(
-        !man["tied"].as_bool().unwrap(),
+        !man["tied"].as_bool().unwrap_or_else(|| {
+            eprintln!("manifest 'tied' flag missing or not a boolean");
+            std::process::exit(1);
+        }),
         "p0-14b must be untied (this example's acceptance point)"
     );
 
@@ -49,7 +62,10 @@ fn main() {
     let ids_bytes = read(&dir.join("ids.i64.bin"));
     assert_eq!(
         sha16(&ids_bytes),
-        man["ids"]["sha16"].as_str().unwrap(),
+        man["ids"]["sha16"].as_str().unwrap_or_else(|| {
+            eprintln!("manifest ids.sha16 missing or not a string");
+            std::process::exit(1);
+        }),
         "ids sha"
     );
     let ids: Vec<i64> = ids_bytes
@@ -61,11 +77,17 @@ fn main() {
     let wpath = dir.join("weights.float32.bin");
     {
         use std::io::Read;
-        let mut f = std::fs::File::open(&wpath).expect("open weights");
+        let mut f = std::fs::File::open(&wpath).unwrap_or_else(|e| {
+            eprintln!("open weights: {e}");
+            std::process::exit(1);
+        });
         let mut h = Sha256::new();
         let mut buf = vec![0u8; 1 << 24];
         loop {
-            let n = f.read(&mut buf).expect("read weights");
+            let n = f.read(&mut buf).unwrap_or_else(|e| {
+                eprintln!("read weights: {e}");
+                std::process::exit(1);
+            });
             if n == 0 {
                 break;
             }
@@ -74,30 +96,59 @@ fn main() {
         let got = format!("{:x}", h.finalize());
         assert_eq!(
             &got[..16],
-            man["weights"]["sha16"].as_str().unwrap(),
+            man["weights"]["sha16"].as_str().unwrap_or_else(|| {
+                eprintln!("manifest weights.sha16 missing or not a string");
+                std::process::exit(1);
+            }),
             "weights sha (streaming)"
         );
     }
 
     // ---- per-tensor seek reads (the whole file never stays resident; f32→f64 lossless widening) — Rust-side independent requantization (dual-derivation mode)
-    let index = man["weights"]["index"].as_object().unwrap();
+    let index = man["weights"]["index"].as_object().unwrap_or_else(|| {
+        eprintln!("manifest weights.index missing or not an object");
+        std::process::exit(1);
+    });
     let mut raw2d: Vec<vk::pack::RawTensor> = Vec::new();
     let mut gains_raw: Vec<(String, Vec<f64>)> = Vec::new();
     {
         use std::io::{Read, Seek, SeekFrom};
-        let mut f = std::fs::File::open(&wpath).expect("open weights");
+        let mut f = std::fs::File::open(&wpath).unwrap_or_else(|e| {
+            eprintln!("open weights: {e}");
+            std::process::exit(1);
+        });
         for (name, ent) in index.iter() {
-            let off = ent["offset"].as_u64().unwrap() as u64;
-            let count = ent["count"].as_u64().unwrap() as usize;
+            let off = ent["offset"].as_u64().unwrap_or_else(|| {
+                eprintln!("weights.index '{name}': offset missing or not an unsigned integer");
+                std::process::exit(1);
+            }) as u64;
+            let count = ent["count"].as_u64().unwrap_or_else(|| {
+                eprintln!("weights.index '{name}': count missing or not an unsigned integer");
+                std::process::exit(1);
+            }) as usize;
             let shape: Vec<usize> = ent["shape"]
                 .as_array()
-                .unwrap()
+                .unwrap_or_else(|| {
+                    eprintln!("weights.index '{name}': shape missing or not an array");
+                    std::process::exit(1);
+                })
                 .iter()
-                .map(|v| v.as_u64().unwrap() as usize)
+                .map(|v| {
+                    v.as_u64().unwrap_or_else(|| {
+                        eprintln!("weights.index '{name}': shape entry not an unsigned integer");
+                        std::process::exit(1);
+                    }) as usize
+                })
                 .collect();
             let mut raw = vec![0u8; count * 4];
-            f.seek(SeekFrom::Start(off)).expect("seek");
-            f.read_exact(&mut raw).expect("read tensor");
+            f.seek(SeekFrom::Start(off)).unwrap_or_else(|e| {
+                eprintln!("seek {name}: {e}");
+                std::process::exit(1);
+            });
+            f.read_exact(&mut raw).unwrap_or_else(|e| {
+                eprintln!("read tensor {name}: {e}");
+                std::process::exit(1);
+            });
             let data: Vec<f64> = raw
                 .chunks_exact(4)
                 .map(|c| f32::from_le_bytes(c.try_into().unwrap()) as f64)
@@ -117,49 +168,107 @@ fn main() {
     }
     let freqs: Vec<i64> = man["freqs_q"]
         .as_array()
-        .unwrap()
+        .unwrap_or_else(|| {
+            eprintln!("manifest freqs_q missing or not an array");
+            std::process::exit(1);
+        })
         .iter()
-        .map(|v| v.as_i64().unwrap())
+        .map(|v| {
+            v.as_i64().unwrap_or_else(|| {
+                eprintln!("manifest freqs_q entry not an integer");
+                std::process::exit(1);
+            })
+        })
         .collect();
-    let hexs = man["sqrt_hd_bits"].as_str().unwrap();
+    let hexs = man["sqrt_hd_bits"].as_str().unwrap_or_else(|| {
+        eprintln!("manifest sqrt_hd_bits missing or not a string");
+        std::process::exit(1);
+    });
     let hd_bytes: Vec<u8> = (0..hexs.len() / 2)
-        .map(|i| u8::from_str_radix(&hexs[2 * i..2 * i + 2], 16).unwrap())
+        .map(|i| {
+            u8::from_str_radix(&hexs[2 * i..2 * i + 2], 16).unwrap_or_else(|e| {
+                eprintln!("sqrt_hd_bits hex parse: {e}");
+                std::process::exit(1);
+            })
+        })
         .collect();
-    let sqrt_hd_bits = u64::from_le_bytes(hd_bytes.try_into().unwrap());
+    let sqrt_hd_bits = u64::from_le_bytes(hd_bytes.try_into().unwrap_or_else(|v: Vec<u8>| {
+        eprintln!("sqrt_hd_bits: got {} bytes, want 8", v.len());
+        std::process::exit(1);
+    }));
     let pack = vk::pack::Pack::build(&raw2d, &gains_raw, false, &freqs, sqrt_hd_bits, true)
-        .expect("pack build");
+        .unwrap_or_else(|e| {
+            eprintln!("pack build: {e}");
+            std::process::exit(1);
+        });
     drop(raw2d);
     drop(gains_raw);
     println!(
         "pack build: {:.1} s, lm_key={} (manifest {}), tensors={}",
         t0_load.elapsed().as_secs_f64(),
         pack.lm_key,
-        man["pack"]["lm_key"].as_str().unwrap(),
+        man["pack"]["lm_key"].as_str().unwrap_or_else(|| {
+            eprintln!("manifest pack.lm_key missing or not a string");
+            std::process::exit(1);
+        }),
         pack.tensors.len()
     );
     assert_eq!(
         pack.lm_key,
-        man["pack"]["lm_key"].as_str().unwrap(),
+        man["pack"]["lm_key"].as_str().unwrap_or_else(|| {
+            eprintln!("manifest pack.lm_key missing or not a string");
+            std::process::exit(1);
+        }),
         "lm_key resolution"
     );
     assert_eq!(
         pack.wq_digest(),
-        man["pack"]["wq"].as_str().unwrap(),
+        man["pack"]["wq"].as_str().unwrap_or_else(|| {
+            eprintln!("manifest pack.wq missing or not a string");
+            std::process::exit(1);
+        }),
         "wq fingerprint vs the oracle side (bit-exact requantization of every tensor's w8+s)"
     );
 
     let cfg = &man["config"];
     let dims = vk::engine::Dims {
-        h: cfg["h"].as_u64().unwrap() as usize,
-        l: cfg["l"].as_u64().unwrap() as usize,
-        nh: cfg["nh"].as_u64().unwrap() as usize,
-        kvh: cfg["kvh"].as_u64().unwrap() as usize,
-        hd: cfg["hd"].as_u64().unwrap() as usize,
-        rep: cfg["rep"].as_u64().unwrap() as usize,
-        vocab: cfg["vocab"].as_u64().unwrap() as usize,
-        inter: cfg["inter"].as_u64().unwrap() as usize,
+        h: cfg["h"].as_u64().unwrap_or_else(|| {
+            eprintln!("manifest config.h missing or not an unsigned integer");
+            std::process::exit(1);
+        }) as usize,
+        l: cfg["l"].as_u64().unwrap_or_else(|| {
+            eprintln!("manifest config.l missing or not an unsigned integer");
+            std::process::exit(1);
+        }) as usize,
+        nh: cfg["nh"].as_u64().unwrap_or_else(|| {
+            eprintln!("manifest config.nh missing or not an unsigned integer");
+            std::process::exit(1);
+        }) as usize,
+        kvh: cfg["kvh"].as_u64().unwrap_or_else(|| {
+            eprintln!("manifest config.kvh missing or not an unsigned integer");
+            std::process::exit(1);
+        }) as usize,
+        hd: cfg["hd"].as_u64().unwrap_or_else(|| {
+            eprintln!("manifest config.hd missing or not an unsigned integer");
+            std::process::exit(1);
+        }) as usize,
+        rep: cfg["rep"].as_u64().unwrap_or_else(|| {
+            eprintln!("manifest config.rep missing or not an unsigned integer");
+            std::process::exit(1);
+        }) as usize,
+        vocab: cfg["vocab"].as_u64().unwrap_or_else(|| {
+            eprintln!("manifest config.vocab missing or not an unsigned integer");
+            std::process::exit(1);
+        }) as usize,
+        inter: cfg["inter"].as_u64().unwrap_or_else(|| {
+            eprintln!("manifest config.inter missing or not an unsigned integer");
+            std::process::exit(1);
+        }) as usize,
     };
-    let n = man["n_tokens"].as_u64().unwrap() as usize;
+    let n = man["n_tokens"].as_u64().unwrap_or_else(|| {
+        eprintln!("manifest n_tokens missing or not an unsigned integer");
+        std::process::exit(1);
+    }) as usize;
     let engine = vk::engine::Engine::new(&pack, dims);
 
     // ---- full forward + snapshots (correctness gate)
@@ -168,9 +277,19 @@ fn main() {
     let full = t0.elapsed().as_secs_f64();
     let exp_tape: Vec<String> = man["expected"]["tape"]
         .as_array()
-        .unwrap()
+        .unwrap_or_else(|| {
+            eprintln!("manifest expected.tape missing or not an array");
+            std::process::exit(1);
+        })
         .iter()
-        .map(|v| v.as_str().unwrap().to_string())
+        .map(|v| {
+            v.as_str()
+                .unwrap_or_else(|| {
+                    eprintln!("manifest expected.tape entry not a string");
+                    std::process::exit(1);
+                })
+                .to_string()
+        })
         .collect();
     assert_eq!(tape.len(), exp_tape.len(), "tape layer count");
     let mism = tape
