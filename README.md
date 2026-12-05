@@ -13,6 +13,7 @@
 
 | path | contents |
 |---|---|
+| `crates/pow2-pcg64/` | bit-exact Rust port of numpy PCG64 + SeedSequence (charter G1 gate — the genesis prompt-seed derivation path); integer-only, KAT-verified (`POW2_KAT`, 110 cases) |
 | `crates/vidi-kernels-ref/` | **P0: CPU reference implementation (Rust)** — a 1:1 port of the oracle (`a413eb14ae7e6a51`) semantics; `tests/conformance.rs` reconciles the vector set bit-by-bit (**PASS 2026-11-11**) |
 | `crates/kernels-wgsl/` | **P1: WGSL/wgpu prototype (Vulkan) → finalized production stack (spec v0.2)** — **end-to-end PASS: tape 28/28 bit-exact + logits byte-identical, 1s (CPU reference 76.5s)**; `P1_TRACE=1` stage tracing; `P1_PROFILE=1` per-kernel device-clock profiling; **gemm2 production optimization enabled by default (2026-11-12, A/B 7.7×, bit-exact PASS; `P1_GEMM2=0` falls back to the v1 comparison baseline)** |
 | `crates/wgpu-probe/` | P1 prerequisite probe: RTX 4090 adapter capabilities (Vulkan: SHADER_F64+INT64 ✓; Dx12/OpenGL excluded — no int64) |
