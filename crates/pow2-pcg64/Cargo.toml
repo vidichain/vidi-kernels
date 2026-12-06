@@ -28,3 +28,6 @@ path = "src/bin/g2.rs"
 [lib]
 name = "pow2_pcg64"
 path = "src/lib.rs"
+
+[lints.rust]
+unsafe_code = "forbid"

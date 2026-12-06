@@ -12,3 +12,6 @@ categories = ["command-line-utilities", "graphics"]
 [dependencies]
 wgpu = "30.0"
 pollster = "0.3"
+
+[lints.rust]
+unsafe_code = "forbid"
