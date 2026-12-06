@@ -20,7 +20,10 @@ import norma_fx as fx
 from oracle_w2kernel_v01 import Oracle, q16, GAIN, ACT_Q, I32MIN, I32MAX
 
 REPOK = os.path.dirname(REPO)
-MODEL = "E:/github_project/第五个八项目/vidi/.local/技术验证/models/qwen3-14b-base"
+# env-only (34zW24 E5 ruling): no host path is baked into the public repo
+MODEL = os.environ.get("VIDI_MODEL_14B") or ""
+if not MODEL:
+    sys.exit("walk_l2_i4: set VIDI_MODEL_14B to the qwen3-14b-base model dir")
 PACK = os.path.join(REPO, "vectors", "p14-i4")
 DUMP = os.path.join(REPO, "_tapewin")
 STAGES = os.path.join(REPO, "_l2stages_np")

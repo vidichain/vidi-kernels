@@ -17,7 +17,10 @@ from oracle_w2kernel_v01 import Oracle
 from walk_l2_i4 import load_i4_face
 
 PACK = os.path.join(REPO, "vectors", "p14-i4")
-MODEL = "E:/github_project/第五个八项目/vidi/.local/技术验证/models/qwen3-14b-base"
+# env-only (34zW24 E5 ruling): no host path is baked into the public repo
+MODEL = os.environ.get("VIDI_MODEL_14B") or ""
+if not MODEL:
+    sys.exit("probe_gains_diff: set VIDI_MODEL_14B to the qwen3-14b-base model dir")
 
 
 def sha16(a):
