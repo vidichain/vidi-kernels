@@ -1337,7 +1337,7 @@ fn smp1_rne_div(a: i64, b: i64) -> i64 {
     q + up as i64
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // scalar bit-exact reference kept verbatim from the verified probe
 fn smp1_isqrt_scalar(n: i64) -> i64 {
     if n <= 0 {
         return 0;
