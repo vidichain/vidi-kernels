@@ -1,8 +1,7 @@
 # p14-i4 provenance
 
-34zM1 spike pack: the 14B int4 face (§7-1 of
-`.local/运营/34zM1-14B-int4评估-纸面开工-2026-12-01.md` — evaluation paper,
-dispatcher GO ruled 2026-12-01). Sources: public HuggingFace
+34zM1 spike pack: the 14B int4 face (§7-1 of the 14B-int4 evaluation
+paper — GO ruled 2026-12-01). Sources: public HuggingFace
 `qwen3-14b-base` safetensors + `vectors/p0-06b/ids.i64.bin` (the same
 384-token unit the n388 variant extends). Build: `tools/repro/gen_pack_14b_i4.py`
 (runs 2: run#1 aborted on a script bug before any tensor beyond embed;

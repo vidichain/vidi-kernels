@@ -1722,7 +1722,7 @@ fn main() {
         .collect();
     let gain_emb = 4096.0f64;
     let mut x0_bytes = Vec::with_capacity(n * h_dim * 8);
-    // p0-14b embed = per-tensor quantization (CLAUDE.md convention): s.bin is a single scalar; the 0.6B per-row case uses a per-row table
+    // p0-14b embed = per-tensor quantization: s.bin is a single scalar; the 0.6B per-row case uses a per-row table
     #[allow(clippy::needless_range_loop)]
     for t in 0..n {
         let row = ids[t] as usize;
@@ -2563,7 +2563,7 @@ fn main() {
     let secs = t0.elapsed().as_secs_f64();
 
     // ---- final norm + lm_head (mode 3: input h_fx i32 is not quantized, S·s/GAIN → int64)
-    // lm weight name resolved fail-closed (CLAUDE.md V24 lesson): untied must be lm_head.weight
+    // lm weight name resolved fail-closed: untied must be lm_head.weight
     let lm_wname = if man["tied"].as_bool().unwrap_or(false) {
         "model.embed_tokens.weight"
     } else {

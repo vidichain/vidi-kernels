@@ -2175,7 +2175,7 @@ fn main() {
     let mut x0_bytes: Vec<u8> = Vec::with_capacity(max_n * h_dim * 8);
     let embed_x0 = |seq_ids: &[i64], out: &mut Vec<u8>| {
         out.clear();
-        // p0-14b embed = per-tensor quantization (CLAUDE.md convention): s.bin is a single scalar; 0.6B per-row would be a per-row table
+        // p0-14b embed = per-tensor quantization: s.bin is a single scalar; 0.6B per-row would be a per-row table
         for &sid in seq_ids.iter() {
             let row = sid as usize;
             let s_row = if s_emb.len() == 1 {
@@ -3153,7 +3153,7 @@ fn main() {
             let _ = device.poll(wgpu::PollType::wait_indefinitely());
 
             // ---- final norm + lm_head (mode 3: input h_fx i32 stays unquantized, S·s/GAIN → int64)
-            // lm weight name resolved fail-closed (CLAUDE.md V24 lesson): untied must hit lm_head.weight
+            // lm weight name resolved fail-closed: untied must hit lm_head.weight
             let lm_wname = if man["tied"].as_bool().unwrap_or(false) {
                 "model.embed_tokens.weight"
             } else {

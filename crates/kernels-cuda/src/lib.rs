@@ -97,7 +97,7 @@ fn ck(code: CUresult, what: &str) {
 /// Runtime-path twin of [`ck`] for error-PROPAGATION sites (34zV1 V9): same
 /// message shape, but returns Err instead of panicking, so a GPU-process
 /// failure reaches the miner as a typed error and the process exits
-/// gracefully (CLAUDE.md §4: no force-kill, no panic inside the GPU process).
+/// gracefully (no force-kill, no panic inside the GPU process).
 fn ck_result(code: CUresult, what: &str) -> Result<(), String> {
     if code == 0 {
         return Ok(());
@@ -1732,7 +1732,7 @@ impl Forward {
                     }
                     if let Err(e) = self.kick_layer_upload(li, slot) {
                         // 34zV1 (V9): typed error out of the GPU process, never
-                        // a panic — the miner exits gracefully (CLAUDE.md §4).
+                        // a panic — the miner exits gracefully.
                         return Err(format!("streaming resync upload failed: {e}"));
                     }
                     ck(
