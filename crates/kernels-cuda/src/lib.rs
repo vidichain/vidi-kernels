@@ -3046,6 +3046,95 @@ pub fn kat_gemm_tiled() -> Result<String, String> {
     Ok(sha16(&tiled))
 }
 
+/// CUD-4 startup self-test extension (34zA2 K-2): q16 with INT32_MIN in the
+/// tensor. The u32 sign-magnitude amax keeps |INT_MIN| = 2^31; the old
+/// negate/abs forms skipped it and produced a different step and q16. The
+/// host side is the production CPU oracle (vidi-kernels-ref quant::q16), so
+/// this pins the device face to the oracle on the exact hostile input.
+pub fn kat_q16_intmin() -> Result<String, String> {
+    const K: usize = 4;
+    let input: [i32; 4] = [i32::MIN, 1, -2, 3];
+    let t64: [i64; 4] = [
+        input[0] as i64,
+        input[1] as i64,
+        input[2] as i64,
+        input[3] as i64,
+    ];
+    let (want_q, want_step) = vidi_kernels_ref::quant::q16(&t64);
+
+    let dev = open_device()?;
+    let gpu = Gpu {
+        funcs: dev.funcs,
+        prof: RefCell::new(Vec::new()),
+        profiling: false,
+        s0: std::ptr::null_mut(),
+    };
+    let in_b = Buf::alloc(K * 4, "q16_in");
+    let amax_b = Buf::alloc(4, "q16_amax");
+    let out_b = Buf::alloc(K * 4, "q16_out");
+    let step_b = Buf::alloc(8, "q16_step");
+    in_b.upload(
+        &input
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<u8>>(),
+    );
+    amax_b.zero();
+    out_b.zero();
+    step_b.zero();
+
+    gpu.launch(
+        "q16amax",
+        1,
+        64,
+        &[
+            A::P(in_b.ptr),
+            A::P(amax_b.ptr),
+            A::U32(1),
+            A::U32(K as u32),
+        ],
+    );
+    let ab = amax_b.download();
+    let amax = u32::from_le_bytes(ab[..4].try_into().unwrap());
+    if amax != 2_147_483_648u32 {
+        return Err(format!(
+            "{KAT_FAIL_MARKER}: q16 amax {amax} != 2147483648 (|INT32_MIN|)"
+        ));
+    }
+
+    gpu.launch(
+        "q16quant",
+        1,
+        256,
+        &[
+            A::P(in_b.ptr),
+            A::P(amax_b.ptr),
+            A::P(out_b.ptr),
+            A::P(step_b.ptr),
+            A::U32(K as u32),
+        ],
+    );
+    let sb = step_b.download();
+    let step = f64::from_le_bytes(sb[..8].try_into().unwrap());
+    if step.to_bits() != want_step.to_bits() {
+        return Err(format!(
+            "{KAT_FAIL_MARKER}: q16 step {step:?} != CPU oracle {want_step:?}"
+        ));
+    }
+    let ob = out_b.download();
+    let got: Vec<i32> = ob
+        .chunks_exact(4)
+        .map(|c| i32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    let want: Vec<i32> = want_q.iter().map(|v| *v as i32).collect();
+    if got != want {
+        return Err(format!(
+            "{KAT_FAIL_MARKER}: q16 output {got:?} != CPU oracle {want:?}"
+        ));
+    }
+    Ok(format!("q16 INT32_MIN amax={amax} step={step:.9} q16={got:?}"))
+}
+
 #[cfg(test)]
 mod kat_gate_tests {
     use super::{kat_check_arm, KAT_FAIL_MARKER};

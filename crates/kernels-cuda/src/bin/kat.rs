@@ -38,4 +38,15 @@ fn main() {
             std::process::exit(1);
         }
     }
+    // 34zA2 K-2: q16 with INT32_MIN — the u32 sign-magnitude amax path,
+    // compared bit-exactly against the production CPU oracle.
+    match kernels_cuda::kat_q16_intmin() {
+        Ok(detail) => {
+            println!("CUD-4 KAT q16 INT32_MIN: PASS ({detail})");
+        }
+        Err(e) => {
+            eprintln!("CUD-4 KAT q16 INT32_MIN: FAIL — {e}");
+            std::process::exit(1);
+        }
+    }
 }

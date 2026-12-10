@@ -148,25 +148,26 @@ extern "C" __global__ void k_norm(const int* in32, const i64* in64, const i64* g
     }
 }
 
-// q16 phase 1: whole-tensor amax (atomicMax on u32; values all non-negative)
+// q16 phase 1: whole-tensor amax (atomicMax on u32; u32 sign-magnitude, so
+// |INT_MIN| = 2^31 is carried exactly — 34zA2 K-2)
 extern "C" __global__ void k_q16amax(const int* in, unsigned* amax, unsigned T, unsigned K) {
     unsigned griddim = gridDim.x * blockDim.x;
     for (unsigned row = blockIdx.x * blockDim.x + threadIdx.x; row < T; row += griddim) {
         const unsigned base = row * K;
-        int m = 0;
+        unsigned m = 0;
         for (unsigned j = 0; j < K; ++j) {
-            int a = in[base + j];
-            if (a < 0) a = -a;
+            int v = in[base + j];
+            unsigned a = v < 0 ? 0u - (unsigned)v : (unsigned)v;
             if (a > m) m = a;
         }
-        atomicMax(&amax[0], (unsigned)m);
+        atomicMax(&amax[0], m);
     }
 }
 
 // q16 phase 2: f32 trap path (step is a single whole-tensor scalar, spec Sec.3)
 extern "C" __global__ void k_q16quant(const int* in, const unsigned* amax, int* out, double* step_out,
                                     unsigned NE) {
-    double step = (double)(int)amax[0] / 32767.0;
+    double step = (double)amax[0] / 32767.0;
     if (step < 1e-12) step = 1e-12;
     if (blockIdx.x == 0 && threadIdx.x == 0) step_out[0] = step;
     float step32 = (float)step;       // IEEE correctly rounded (same as np.float32)
