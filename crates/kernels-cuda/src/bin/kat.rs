@@ -13,6 +13,13 @@
 //! Run: cargo run --release -p kernels-cuda --bin kat
 
 fn main() {
+    // 34zA2 K-1: fingerprint the non-linear table constants before any
+    // dispatch — a mismatch refuses to run instead of accepting a KAT whose
+    // host reference would be built on altered tables.
+    if let Err(e) = vidi_kernels_ref::tables::verify_tables() {
+        eprintln!("CUD-4 KAT: FAIL — fx_tables: {e}");
+        std::process::exit(1);
+    }
     match kernels_cuda::kat_gemm() {
         Ok(digest) => {
             println!("CUD-4 KAT: PASS (gemm digest {digest})");

@@ -385,6 +385,7 @@ dependencies = [
  "pollster",
  "serde_json",
  "sha2",
+ "vidi-kernels-ref",
  "wgpu",
 ]
 

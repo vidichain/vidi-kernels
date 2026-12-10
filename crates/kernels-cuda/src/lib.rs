@@ -836,15 +836,14 @@ impl Forward {
             })
             .collect::<Result<Vec<i64>, String>>()?;
         let chain = sqrt_chain_host();
-        let atan: [i32; 32] = [
-            843314857, 497837829, 263043837, 133525159, 67021687, 33543516, 16775851, 8388437,
-            4194283, 2097149, 1048576, 524288, 262144, 131072, 65536, 32768, 16384, 8192, 4096,
-            2048, 1024, 512, 256, 128, 64, 32, 16, 8, 4, 2, 1, 0,
-        ];
-        let pi: i64 = 3373259426;
-        let two_pi: i64 = 6746518852;
-        let cgain: i64 = 652032874;
-        let log2e: i64 = 1549082005;
+        // 34zA2 K-1: constants from the ONE table source (vidi-kernels-ref);
+        // the kat binary fingerprints them at startup before any dispatch.
+        let atan: [i32; 32] =
+            std::array::from_fn(|i| vidi_kernels_ref::tables::CORDIC_ATAN[i] as i32);
+        let pi: i64 = vidi_kernels_ref::tables::PI;
+        let two_pi: i64 = vidi_kernels_ref::tables::TWO_PI;
+        let cgain: i64 = vidi_kernels_ref::tables::CORDIC_GAIN;
+        let log2e: i64 = vidi_kernels_ref::tables::LOG2E;
         let bits_hex = man
             .get("sqrt_hd_bits")
             .and_then(|b| b.as_str())

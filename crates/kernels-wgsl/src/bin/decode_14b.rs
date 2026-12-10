@@ -1280,6 +1280,11 @@ fn main() {
         .collect();
 
     // ---- constants
+    // 34zA2 K-1: fingerprint the table constants at startup, fail-closed.
+    if let Err(e) = vidi_kernels_ref::tables::verify_tables() {
+        eprintln!("decode_14b: fx_tables: {e}");
+        std::process::exit(1);
+    }
     let freqs: Vec<i64> = man["freqs_q"]
         .as_array()
         .unwrap_or_else(|| {
@@ -1289,15 +1294,13 @@ fn main() {
         .map(|v| v.as_i64().unwrap_or_else(|| { eprintln!("decode_14b: json: freqs_q: missing or wrong type"); std::process::exit(1); }))
         .collect();
     let chain = sqrt_chain_host();
-    let atan: [i32; 32] = [
-        843314857, 497837829, 263043837, 133525159, 67021687, 33543516, 16775851, 8388437, 4194283,
-        2097149, 1048576, 524288, 262144, 131072, 65536, 32768, 16384, 8192, 4096, 2048, 1024, 512,
-        256, 128, 64, 32, 16, 8, 4, 2, 1, 0,
-    ];
-    let pi: i64 = 3373259426;
-    let two_pi: i64 = 6746518852;
-    let cgain: i64 = 652032874;
-    let log2e: i64 = 1549082005;
+    // 34zA2 K-1: constants from the ONE table source (vidi-kernels-ref).
+    let atan: [i32; 32] =
+        std::array::from_fn(|i| vidi_kernels_ref::tables::CORDIC_ATAN[i] as i32);
+    let pi: i64 = vidi_kernels_ref::tables::PI;
+    let two_pi: i64 = vidi_kernels_ref::tables::TWO_PI;
+    let cgain: i64 = vidi_kernels_ref::tables::CORDIC_GAIN;
+    let log2e: i64 = vidi_kernels_ref::tables::LOG2E;
     let sqrt_hd = f64::from_bits(u64::from_le_bytes(
         (0..8)
             .map(|i| {
