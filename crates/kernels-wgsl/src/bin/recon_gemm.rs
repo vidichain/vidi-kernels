@@ -729,10 +729,10 @@ fn main() {
             .as_chunks::<4>().0.iter()
             .map(|c| i32::from_le_bytes(*c))
             .collect();
-        let amax = hfx_i32
-            .iter()
-            .fold(0.0f64, |a, &v| a.max((v as f64).abs()))
-            .to_bits() as u32;
+        // KR-14: magnitude in the u32 domain — a f64 bit pattern truncated
+        // to u32 is mantissa garbage, never the sign-magnitude the mode-3
+        // gate consumes (same convention as the 8B twin).
+        let amax = hfx_i32.iter().fold(0u32, |a, &v| a.max(v.unsigned_abs()));
         let t_n = p["T"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: T: missing or wrong type"); std::process::exit(1); }) as usize;
         let rows_n = p["ROWS"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: ROWS: missing or wrong type"); std::process::exit(1); }) as usize;
         let (got, errv) = run_gemm(
@@ -904,10 +904,8 @@ fn main() {
                 .as_chunks::<4>().0.iter()
                 .map(|c| i32::from_le_bytes(*c))
                 .collect();
-            let amax = hfx_i32
-                .iter()
-                .fold(0.0f64, |a, &v| a.max((v as f64).abs()))
-                .to_bits() as u32;
+            // KR-14: u32-domain magnitude (see the first site in this file).
+            let amax = hfx_i32.iter().fold(0u32, |a, &v| a.max(v.unsigned_abs()));
             let t_n = p["T"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: T: missing or wrong type"); std::process::exit(1); }) as usize;
             let rows_n = p["ROWS"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm: json: ROWS: missing or wrong type"); std::process::exit(1); }) as usize;
             println!(
@@ -1045,9 +1043,7 @@ fn main() {
                     .as_chunks::<4>().0.iter()
                     .map(|c| i32::from_le_bytes(*c))
                     .collect();
-                hi.iter()
-                    .fold(0.0f64, |a, &v| a.max((v as f64).abs()))
-                    .to_bits() as u32
+                hi.iter().fold(0u32, |a, &v| a.max(v.unsigned_abs()))
             };
             (h, vec![], amax)
         } else {

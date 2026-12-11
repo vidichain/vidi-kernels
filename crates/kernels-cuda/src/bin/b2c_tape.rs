@@ -18,6 +18,11 @@ fn main() {
         std::process::exit(1);
     });
     let pack = Path::new(&pack_arg);
+    // Fail-closed exit face: every content divergence printed below must
+    // turn the exit code non-zero. The bin is diagnostic, but its whole
+    // output is a verdict — and scripted wrappers judge by exit code, so a
+    // print-only divergence was a fail-open seam.
+    let mut diverged = false;
     // optional: run over a seed-derived verify prompt instead of the pack ids
     // (the wgsl↔cuda reconciliation face — same prompt both arms, prompt_sha
     // proves identity)
@@ -239,6 +244,7 @@ fn main() {
     if gpu_hex != cpu_hex && cpu_first != 0 {
         let r = gpu_first as f64 / cpu_first as f64;
         println!("EMBED MISMATCH: first-elem ratio gpu/cpu = {r:.6} (2^m scale test)");
+        diverged = true;
     } else if gpu_hex == cpu_hex {
         println!("EMBED: bitwise SAME");
     }
@@ -288,7 +294,10 @@ fn main() {
     }
     match first_bad {
         None => println!("TAPE: all layers ORACLE-SAME"),
-        Some(l) => println!("TAPE: first diverging layer = L{l}"),
+        Some(l) => {
+            println!("TAPE: first diverging layer = L{l}");
+            diverged = true;
+        }
     }
 
     let exp_logits = std::fs::read(pack.join("expected/logits.bin")).unwrap_or_else(|e| {
@@ -301,24 +310,33 @@ fn main() {
             lg.len() * 8,
             exp_logits.len()
         );
-        return;
-    }
-    let mut logit_diff_row: Option<usize> = None;
-    let mut diff_count: u64 = 0;
-    for (i, v) in lg.iter().enumerate() {
-        if exp_logits[i * 8..i * 8 + 8] != v.to_le_bytes() {
-            diff_count += 1;
-            if logit_diff_row.is_none() {
-                logit_diff_row = Some(i / vocab);
+        diverged = true;
+    } else {
+        let mut logit_diff_row: Option<usize> = None;
+        let mut diff_count: u64 = 0;
+        for (i, v) in lg.iter().enumerate() {
+            if exp_logits[i * 8..i * 8 + 8] != v.to_le_bytes() {
+                diff_count += 1;
+                if logit_diff_row.is_none() {
+                    logit_diff_row = Some(i / vocab);
+                }
+            }
+        }
+        match logit_diff_row {
+            None => println!("LOGITS: bitwise ORACLE-SAME ({diff_count} diffs)"),
+            Some(r) => {
+                println!(
+                    "LOGITS: DIFF first at row {r} ({}/{}) elements differ",
+                    diff_count,
+                    lg.len()
+                );
+                diverged = true;
             }
         }
     }
-    match logit_diff_row {
-        None => println!("LOGITS: bitwise ORACLE-SAME ({diff_count} diffs)"),
-        Some(r) => println!(
-            "LOGITS: DIFF first at row {r} ({}/{}) elements differ",
-            diff_count,
-            lg.len()
-        ),
+
+    if diverged {
+        eprintln!("b2c_tape: FAIL — content divergence detected (exit 1)");
+        std::process::exit(1);
     }
 }

@@ -729,7 +729,13 @@ impl Forward {
         println!("compute capability: {}.{}", dev.cc.0, dev.cc.1);
         let funcs = dev.funcs;
         let profiling = std::env::var("P3_PROFILE").is_ok();
-        let streaming = std::env::var("VRAM_LAYER_STREAM").is_ok();
+        // Value-aware gate: `VRAM_LAYER_STREAM=0` / `=false` DISABLE — a bare
+        // presence check made every value (including 0) enable, the opposite
+        // of what an operator setting 0 means.
+        let streaming = match std::env::var("VRAM_LAYER_STREAM") {
+            Ok(v) => v != "0" && v != "false",
+            Err(_) => false,
+        };
         // G19 Phase 2: VRAM_LAYER_HOST=pread re-reads layer tensors from the
         // pack files at upload time instead of retaining ~7.6GiB of host
         // bytes (the low-RAM host mode; 221 at 7.2G is the launch case).
@@ -829,6 +835,17 @@ impl Forward {
                 "dimension mismatch: ids.i64.bin holds {} ids, manifest n_tokens {n}",
                 ids.len()
             ));
+        }
+        // Range-check before the i32 narrowing: set_ids validates every
+        // runtime id, the pack-loaded face must meet the same gate — a
+        // wrap-around cast here would hand the embed guard a silent
+        // out-of-domain row (same 0..vocab loop as set_ids).
+        for (i, v) in ids.iter().enumerate() {
+            if *v < 0 || *v >= vocab as i64 {
+                return Err(format!(
+                    "ids.i64.bin[{i}] = {v} out of range [0, {vocab})"
+                ));
+            }
         }
         let ids_i32: Vec<u8> = ids.iter().flat_map(|v| (*v as i32).to_le_bytes()).collect();
 
@@ -1167,7 +1184,11 @@ impl Forward {
         err_b.zero();
         // G19.5 Option A: i32 logits storage halves the largest workspace
         // buffer (450 MiB -> 225 MiB at n=388) when VRAM_LOGITS_I32=1.
-        let logits_i32 = std::env::var("VRAM_LOGITS_I32").is_ok();
+        // Same value-aware gate as VRAM_LAYER_STREAM: `=0` disables.
+        let logits_i32 = match std::env::var("VRAM_LOGITS_I32") {
+            Ok(v) => v != "0" && v != "false",
+            Err(_) => false,
+        };
         let logits_elem = if logits_i32 { 4 } else { 8 };
         let logits_b = Buf::alloc(n * vocab * logits_elem, "logits_b");
         vram_budget_report_at("pre-activations-tail");

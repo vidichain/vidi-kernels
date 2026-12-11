@@ -816,9 +816,9 @@ fn main() {
                     .as_chunks::<4>().0.iter()
                     .map(|c| i32::from_le_bytes(*c))
                     .collect();
-                hi.iter()
-                    .fold(0.0f64, |a, &v| a.max((v as f64).abs()))
-                    .to_bits() as u32
+                // KR-14: u32-domain magnitude — same hole the 14B twin had;
+                // a f64 bit pattern truncated to u32 is mantissa garbage.
+                hi.iter().fold(0u32, |a, &v| a.max(v.unsigned_abs()))
             };
             (h, vec![], amax)
         } else {
