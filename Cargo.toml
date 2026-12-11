@@ -6,6 +6,6 @@ members = ["crates/vidi-kernels-ref", "crates/wgpu-probe", "crates/kernels-wgsl"
 opt-level = 3
 
 # vidi-kernels: int8 GEMM reference implementation + GPU implementations + fixed-point nonlinear operators + conformance test vectors
-# Semantic spec = the W2-kernel semantic specification (distributed with the internal engineering archive; current version fingerprint in the README.md header)
+# Semantic spec = the W2-kernel semantic specification (not published; the README header + the shipped oracle/vectors pin the current version)
 # P0 = crates/vidi-kernels-ref (CPU reference implementation, bit-exact against oracle a413eb14…)
 # P1/P2 members: kernels-wgsl (wgpu) / kernels-cuda
