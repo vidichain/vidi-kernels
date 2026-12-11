@@ -20,10 +20,10 @@ target-*/
 # The 0.6B pack itself is retired from the public tree; only its shared prompt
 # ids remain (see the exception at the bottom).
 vectors/p0-06b/*
-vectors/p0-08b/*
-!vectors/p0-08b/manifest.json
-!vectors/p0-08b/SHA256SUMS
-!vectors/p0-08b/PROVENANCE.md
+vectors/p0-8b/*
+!vectors/p0-8b/manifest.json
+!vectors/p0-8b/SHA256SUMS
+!vectors/p0-8b/PROVENANCE.md
 vectors/p0-8b-n388/*
 !vectors/p0-8b-n388/manifest.json
 !vectors/p0-8b-n388/SHA256SUMS
