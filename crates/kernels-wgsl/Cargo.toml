@@ -14,7 +14,7 @@ wgpu = "30.0"
 pollster = "0.3"
 sha2 = "0.10"
 serde_json = { version = "1", features = ["float_roundtrip"] }
-# 34zA2 K-1: the non-linear table constants have ONE source (tables.rs) and
+# The non-linear table constants have ONE source (tables.rs) and
 # the bins fingerprint them at startup (verify_tables, fail-closed). Pure-Rust
 # reference crate, no GPU edge — same dependency the CUDA backend and the
 # miner already carry.

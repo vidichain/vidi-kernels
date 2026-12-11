@@ -3,7 +3,8 @@
 # Large files stay out of git: vector/weight packs are regenerated from the
 # frozen chain by the generator scripts (weights never enter the repo).
 # Whitelisted back (anchored small files must travel with the source):
-#   - p0-*/manifest.json  — release manifests anchored by on-chain hash
+#   - p0-8b / p0-8b-n388 / p0-14b manifest.json — release manifests anchored
+#     by on-chain hash
 #   - u4-mining/fixtures.json
 #   - per-pack SHA256SUMS + PROVENANCE.md — full-file hash manifest and
 #     provenance/regeneration notes (F2 distribution readiness, 2026-11-18)
@@ -15,11 +16,10 @@
 target/
 target-*/
 
-# Regenerated vector packs: wipe contents, keep only the anchored small files
+# Regenerated vector packs: wipe contents, keep only the anchored small files.
+# The 0.6B pack itself is retired from the public tree; only its shared prompt
+# ids remain (see the exception at the bottom).
 vectors/p0-06b/*
-!vectors/p0-06b/manifest.json
-!vectors/p0-06b/SHA256SUMS
-!vectors/p0-06b/PROVENANCE.md
 vectors/p0-08b/*
 !vectors/p0-08b/manifest.json
 !vectors/p0-08b/SHA256SUMS

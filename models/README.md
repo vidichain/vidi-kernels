@@ -30,7 +30,8 @@ export VIDI_MODEL_14B=/path/to/Qwen3-14B-Base    # default: <repo>/models/qwen3-
 | `vectors/p0-8b`       | `qwen3-8b-base` |
 | `vectors/p0-8b-n388`  | `qwen3-8b-base` (same weights as `p0-8b`; only the vector-set parameters differ) |
 | `vectors/p0-14b`      | `qwen3-14b-base` |
-| `vectors/p0-06b`      | none — the 0.6B generator reads the W1 raw-weights fixture, not HuggingFace weights (documented scope decision; see `tools/repro/README.md`) |
+| `vectors/p14-i4`      | `qwen3-14b-base` (int4 face; also reads the shared `vectors/p0-06b/ids.i64.bin` anchor) |
+| `vectors/p0-06b`      | none — the 0.6B pack itself is retired from the public tree; its `ids.i64.bin` prompt anchor ships in-repo and is used by every pack |
 
 ## After download
 
@@ -38,8 +39,9 @@ The generators assert the tensor set fail-closed (untied head must resolve to
 `lm_head.weight`; missing shards abort). Verify your download against the
 model card's official hashes before regenerating. The full regeneration
 procedure is the four-step recipe in [`tools/repro/README.md`](../tools/repro/README.md);
-generated packs land under `vectors/` (also not committed) and carry their own
-`manifest.json` + `SHA256SUMS`.
+generated packs land under `vectors/`. The large payloads (`weights*.bin`,
+`expected/`) are not committed; each pack's `manifest.json`, `SHA256SUMS` and
+`PROVENANCE.md` travel with the source.
 
 The `p0-8b` and `p0-8b-n388` packs are built from the **same** `qwen3-8b-base`
 weights; in distribution, the weight blobs are canonical under `p0-8b` and the

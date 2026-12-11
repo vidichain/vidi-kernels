@@ -21,4 +21,5 @@ field only; no anchor field (`global`, per-unit `seed_hex`, `prompt_sha16`,
   wording change is semantically null for the whole chain)
 
 Integrity: `SHA256SUMS` (sha256sum -c format, binary marker) covers every file
-in this pack. Verify with `sha256sum -c SHA256SUMS` from this directory.
+in this pack except `SHA256SUMS` itself (`PROVENANCE.md`, `fixtures.json`,
+`prompts.bin`). Verify with `sha256sum -c SHA256SUMS` from this directory.

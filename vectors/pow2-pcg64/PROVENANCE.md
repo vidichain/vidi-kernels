@@ -17,4 +17,6 @@ the two annotation lines changed; no KAT case data changed, and both gates
 re-run green (pow2 KAT 110/110; G2 anchors + 35 KAT cases, fail=0).
 
 Integrity: `SHA256SUMS` (sha256sum -c format, binary marker) covers every file
-in this pack. Verify with `sha256sum -c SHA256SUMS` from this directory.
+in this pack except `SHA256SUMS` itself (`PROVENANCE.md`, `kat.txt`,
+`kat_gen_summary.json`). Verify with `sha256sum -c SHA256SUMS` from this
+directory.

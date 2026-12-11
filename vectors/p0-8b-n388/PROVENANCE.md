@@ -22,5 +22,6 @@ Verify this locally: the `weights.*.bin` line in this pack's `SHA256SUMS`
 matches the corresponding line in `vectors/p0-8b/SHA256SUMS`.
 
 Integrity: `SHA256SUMS` (sha256sum -c format, binary marker) covers every file
-in this pack, including the manifest itself and all of `expected/`. Verify
-with `sha256sum -c SHA256SUMS` from this directory.
+in this pack except `SHA256SUMS` itself — `PROVENANCE.md`, the manifest, the
+ids file, the weights blob, and every file under `expected/`. Verify with
+`sha256sum -c SHA256SUMS` from this directory.

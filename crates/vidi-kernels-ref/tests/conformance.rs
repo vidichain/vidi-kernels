@@ -146,16 +146,29 @@ fn conformance_public_8b() {
         eprintln!("conformance: skip in debug profile (use: cargo test --release)");
         return;
     }
-    if let Err(e) = run_conformance_8b() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(VECTOR_DIR);
+    if let Err(e) = run_conformance_at(&dir) {
         eprintln!("conformance: SKIP — vector material unavailable\n{e}");
         return;
     }
 }
 
-fn run_conformance_8b() -> Result<(), String> {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(VECTOR_DIR);
+/// The absent-pack path must be a readable error, never a panic and never a
+/// silent pass. This runs with no generated material on disk.
+#[test]
+fn missing_material_is_a_readable_hint() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../vectors/__absent_conformance_pack__");
+    let err = run_conformance_at(&dir).expect_err("missing material must return Err");
+    assert!(
+        err.contains("gen_vectors_8b.py"),
+        "hint must name the public regeneration command, got: {err}"
+    );
+}
+
+fn run_conformance_at(dir: &Path) -> Result<(), String> {
     vk::tables::verify_tables().expect("fx_tables fingerprint check fail-closed");
-    let (man, raw2d, gains_raw, freqs, sqrt_hd_bits) = load_raw_inputs(&dir)?;
+    let (man, raw2d, gains_raw, freqs, sqrt_hd_bits) = load_raw_inputs(dir)?;
 
     // ---- ids
     let ids_bytes = read(&dir.join("ids.i64.bin"))?;

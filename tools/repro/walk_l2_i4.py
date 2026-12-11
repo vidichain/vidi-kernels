@@ -1,6 +1,6 @@
 # Copyright 2026 The VIDI Project Authors
 # SPDX-License-Identifier: Apache-2.0
-"""walk_l2_i4.py -- 34zM1 §7-2b forensics: walk oracle layer 2 from the CUDA
+"""walk_l2_i4.py -- L2 forensics: walk oracle layer 2 from the CUDA
 dump's L1 output, saving every intermediate stage array + hash so the CUDA
 P2_TRACE stage hashes can be compared one op at a time.
 
@@ -20,7 +20,7 @@ import norma_fx as fx
 from oracle_w2kernel_v01 import Oracle, q16, GAIN, ACT_Q, I32MIN, I32MAX
 
 REPOK = os.path.dirname(REPO)
-# env-only (34zW24 E5 ruling): no host path is baked into the public repo
+# env-only policy: no host path is baked into the public repo
 MODEL = os.environ.get("VIDI_MODEL_14B") or ""
 if not MODEL:
     sys.exit("walk_l2_i4: set VIDI_MODEL_14B to the qwen3-14b-base model dir")

@@ -1,4 +1,6 @@
-# The reproducibility bundle is integrity-pinned by its own SHA256SUMS:
-# disable all EOL transformation so a fresh checkout is byte-identical to
-# what the sums were computed over, on every platform.
+# The reproducibility bundle and the generated vector packs are integrity-
+# pinned by their own SHA256SUMS: disable all EOL transformation so a fresh
+# checkout is byte-identical to what the sums were computed over, on every
+# platform (canonical bytes are LF; Windows working trees keep LF here too).
 tools/repro/** -text
+vectors/** -text

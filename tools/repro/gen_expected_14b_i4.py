@@ -1,13 +1,13 @@
 # Copyright 2026 The VIDI Project Authors
 # SPDX-License-Identifier: Apache-2.0
-"""gen_expected_14b_i4.py -- 34zM1 §7-2a: the int4-face reconciliation target
+"""gen_expected_14b_i4.py -- the int4-face reconciliation target
 =====================================================================
 Builds the EXPECTED forward results of the p14-i4 pack: constructs the
 oracle from the bf16 safetensors (normal gains face), OVERWRITES its WQ
 with the int4 pack face (nibble unpack -> int8 domain values + the pack's
 row scales — a pure integer bijection, no rounding), then runs the same
 388-token forward the miner runs. Output: expected/tape + logits for the
-GPU-side bit-exact reconciliation (34zM1 §7-2b).
+GPU-side bit-exact reconciliation.
 
 Honesty note: this is the ORACLE arithmetic (numpy int64 GEMM family) —
 the GPU kernel must match it bit for bit, not the other way around.
@@ -25,7 +25,7 @@ from oracle_w2kernel_v01 import Oracle, q16, xgemm64, GAIN, ACT_Q, I32MIN, I32MA
 
 VECTOR_ROOT = os.environ.get("VIDI_VECTOR_ROOT") or os.path.join(REPO, "vectors")
 PACK = os.path.join(VECTOR_ROOT, "p14-i4")
-# env-only (34zW24 E5 ruling): the env fallback used to name a host path
+# env-only policy: the env fallback must never name a host path
 MODEL = os.environ.get("VIDI_MODEL_14B") or ""
 if not MODEL:
     sys.exit("gen_expected_14b_i4: set VIDI_MODEL_14B to the qwen3-14b-base model dir")
@@ -161,11 +161,10 @@ def main():
                         "logits_top1_first16": [int(v) for v in logits_int[:-1].argmax(-1)[:16]]}
     with open(os.path.join(PACK, "manifest.expected-i4.json"), "w", encoding="utf-8") as f:
         json.dump(man2, f, indent=1, ensure_ascii=False)
-    # 34zM1 rider (调度裁定 2026-12-01 15:2x 三): SHA256SUMS carries the
-    # expected-i4 line — the expected side of the pack dir is gen_expected's
-    # responsibility, so refresh exactly that one line after rewriting the
-    # file; every other line is pack-side and stays verbatim. Line order
-    # follows the pack generator's sorted convention.
+    # SHA256SUMS carries the expected-i4 line: the expected side of the pack
+    # dir is this script's responsibility, so refresh exactly that one line
+    # after rewriting the file; every other line is pack-side and stays
+    # verbatim. Line order follows the pack generator's sorted convention.
     sums_path = os.path.join(PACK, "SHA256SUMS")
     new_entry = (hashlib.sha256(open(os.path.join(PACK, "manifest.expected-i4.json"),
                                      "rb").read()).hexdigest()

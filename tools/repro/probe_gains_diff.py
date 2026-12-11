@@ -1,6 +1,6 @@
 # Copyright 2026 The VIDI Project Authors
 # SPDX-License-Identifier: Apache-2.0
-"""probe_gains_diff.py -- 34zM1 §7-3 forensics: the L2 bisect diverged at the
+"""probe_gains_diff.py -- L2 forensics: the L2 bisect diverged at the
 very first boundary (s1_h_fx) with identical x and identical fx.rmsnorm_fx —
 so the two gains faces differ. Compare the pack's baked gains.i64.bin face
 against the oracle's ora.gain (bf16->int quantization face) tensor by tensor;
@@ -17,7 +17,7 @@ from oracle_w2kernel_v01 import Oracle
 from walk_l2_i4 import load_i4_face
 
 PACK = os.path.join(REPO, "vectors", "p14-i4")
-# env-only (34zW24 E5 ruling): no host path is baked into the public repo
+# env-only policy: no host path is baked into the public repo
 MODEL = os.environ.get("VIDI_MODEL_14B") or ""
 if not MODEL:
     sys.exit("probe_gains_diff: set VIDI_MODEL_14B to the qwen3-14b-base model dir")

@@ -1,6 +1,6 @@
 # Copyright 2026 The VIDI Project Authors
 # SPDX-License-Identifier: Apache-2.0
-"""bisect_oracle_l2.py -- 34zM1 §7-3 forensics: run the ORACLE's exact L2 body
+"""bisect_oracle_l2.py -- L2 forensics: run the ORACLE's exact L2 body
 (gen_expected_14b_i4.py lines 97-132, verbatim) from the CUDA L1 dump — the
 same start the walk used (hash 1e666ff1e274f3f9) — and hash every stage
 boundary with the walk's normalization (astype('<i8') sha256[:16]), then
@@ -22,7 +22,7 @@ from oracle_w2kernel_v01 import Oracle, q16, xgemm64, GAIN, ACT_Q, I32MIN, I32MA
 
 VECTOR_ROOT = os.environ.get("VIDI_VECTOR_ROOT") or os.path.join(REPO, "vectors")
 PACK = os.path.join(VECTOR_ROOT, "p14-i4")
-# env-only (34zW24 E5 ruling): the env fallback used to name a host path
+# env-only policy: the env fallback must never name a host path
 MODEL = os.environ.get("VIDI_MODEL_14B") or ""
 if not MODEL:
     sys.exit("bisect_oracle_l2: set VIDI_MODEL_14B to the qwen3-14b-base model dir")

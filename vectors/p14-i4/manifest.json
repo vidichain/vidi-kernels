@@ -301,7 +301,7 @@
   "inter": 17408
  },
  "ids": {
-  "file": "E:\\github_project\\第五个八项目\\vidi\\vidi-kernels\\vectors\\p0-06b\\ids.i64.bin",
+  "file": "vectors/p0-06b/ids.i64.bin",
   "sha16": "e7839044781427e8"
  },
  "weights": {

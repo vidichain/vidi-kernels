@@ -1,6 +1,6 @@
 # Copyright 2026 The VIDI Project Authors
 # SPDX-License-Identifier: Apache-2.0
-"""gen_pack_14b_i4.py -- 34zM1 §7-1: 14B int4 spike pack builder (2026-12-01)
+"""gen_pack_14b_i4.py -- 14B int4 pack builder (2026-12-01)
 =====================================================================
 Sibling of gen_vectors_14b.py (oracle vector set) — this one builds the
 MINING-SHAPE int4 pack the §2 paper specifies:
@@ -25,7 +25,7 @@ MINING-SHAPE int4 pack the §2 paper specifies:
     - `wq4` = the SAME byte-concat recipe the int8 face uses
       (sorted names: name utf8 + str(shape) + payload bytes + scale bytes),
       computed over the int4 payload and its scales — the Rust-side loader
-      (34zM1 §7-2 window) mirrors this recipe one branch deep; the format
+      (Rust-side loader) mirrors this recipe one branch deep; the format
       tag lives in the manifest (`"quant": "i4v1"`), NOT in the hash.
   integrity:
     - SHA256SUMS (sha256sum -c format) over every file incl. the manifest
@@ -200,8 +200,8 @@ def main():
     # rope constants + gains write-order: pinned explicitly (the cross-language
     # ordering lesson — consumers must never re-derive an order from container
     # defaults). The gains manifest order MUST equal the file's sorted write
-    # order above — the shard-major scramble (34zM1 §7-3: per-shard sorted
-    # insertion vs the globally sorted file silently reassigned every layer's
+    # order above — the shard-major scramble (per-shard sorted insertion vs
+    # the globally sorted file silently reassigned every layer's
     # gains from layer 2 on) is the reason this pin exists.
     # freqs/sqrt_hd are pure config constants for this model; the
     # p0-14b oracle manifest carries the oracle-computed values.
@@ -216,7 +216,7 @@ def main():
         "n_tokens": 384,
         # the payload/scales WRITE order, explicit: Rust serde_json maps sort
         # object keys alphabetically, so index iteration cannot recover this
-        # order on the consumer side (34zM1 §7-2b live-fire lesson)
+        # order on the consumer side (live-fire lesson)
         "order": list(index.keys()),
         "note": "n_tokens=384: the spike reconciliation unit (p0-06b ids). The miner's 388-row autoregressive face (384+4 sampled continuations) is a §7-2b window concern, not a pack field.",
         # compact config face — the SAME keys the oracle vector sets carry
