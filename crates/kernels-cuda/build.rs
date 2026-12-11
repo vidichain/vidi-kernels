@@ -107,6 +107,15 @@ fn find_vcvars() -> Option<PathBuf> {
     cands.into_iter().find(|p| p.exists())
 }
 
+/// KR-13 (6): parse a "major.minor[.patch]" version into its first two
+/// components. Used to gate the toolkit at build time.
+fn parse_mm(s: &str) -> Option<(u32, u32)> {
+    let mut it = s.trim().split('.');
+    let major = it.next()?.trim().parse::<u32>().ok()?;
+    let minor = it.next()?.trim().parse::<u32>().ok()?;
+    Some((major, minor))
+}
+
 fn find_nvcc() -> Option<PathBuf> {
     if let Ok(p) = env::var("NVCC") {
         let pb = PathBuf::from(p);
@@ -162,12 +171,23 @@ fn main() {
         PathBuf::new()
     };
 
+    // KR-13 (5): track the toolchain inputs, not just kernels.cu. A retoolkit /
+    // vcvars move / NVCC override must rebuild the cubins and refresh the
+    // provenance file, else the bytes on disk would describe a compiler that
+    // no longer runs.
+    println!("cargo:rerun-if-changed={}", src.display());
+    println!("cargo:rerun-if-env-changed=NVCC");
+    println!("cargo:rerun-if-changed={}", nvcc.display());
+    if cfg!(target_os = "windows") {
+        println!("cargo:rerun-if-changed={}", vcvars.display());
+    }
+
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let out86 = out_dir.join("kernels_sm86.cubin");
     let out89 = out_dir.join("kernels_sm89.cubin");
     let out120 = out_dir.join("kernels_sm120.cubin");
 
-    // 34z-43#1 (CUD-6): the ONE nvcc discovery lives in this file — capture the
+    // The ONE nvcc discovery lives in this file — capture the
     // toolchain banner next to the cubins so the release manifest can pin the
     // toolkit without a second discovery implementation (deploy_pkg only READS
     // this file). Defensive parse: an unexpected banner yields "unknown"
@@ -203,6 +223,41 @@ fn main() {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unknown".to_string());
+
+    // KR-13 (6): compile-time fail-closed toolkit gate. The arch table below
+    // emits sm_120, which requires CUDA >= 12.8; an older toolkit, or a banner
+    // whose release and V-version disagree, must stop the build instead of
+    // producing a cubin the target GPU cannot load. Provenance is still
+    // written below (the metadata is the record, the gate is the compile).
+    let required = (12u32, 8u32);
+    let toolkit_v = parse_mm(&toolkit);
+    let banner_v = parse_mm(vnum.trim_start_matches('V'));
+    match (toolkit_v, banner_v) {
+        (Some(t), Some(b)) => {
+            if t != b {
+                eprintln!(
+                    "fail-closed: nvcc banner version mismatch: release {} vs {}",
+                    toolkit, vnum
+                );
+                std::process::exit(1);
+            }
+            if t < required {
+                eprintln!(
+                    "fail-closed: CUDA toolkit {}.{} < required {}.{} (sm_120 needs >= 12.8)",
+                    t.0, t.1, required.0, required.1
+                );
+                std::process::exit(1);
+            }
+        }
+        _ => {
+            eprintln!(
+                "fail-closed: cannot parse CUDA toolkit version from the nvcc banner (release='{}', nvcc='{}')",
+                toolkit, vnum
+            );
+            std::process::exit(1);
+        }
+    }
+
     let arches = ["86", "89", "120"]
         .iter()
         .map(|a| format!("sm_{a}"))

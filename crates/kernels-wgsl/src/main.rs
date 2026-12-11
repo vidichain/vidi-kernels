@@ -926,9 +926,12 @@ fn softmax(@builtin(global_invocation_id) gid: vec3<u32>) {
 // Pathology: v1 serializes the whole row per thread (norm: 1024-element i64 mul/div chain / softmax: 384-step
 // exp2 chain + rne_div / q16amax: 1024 serial maxes) — a latency bottleneck, not bandwidth. v2 = one row per
 // workgroup (256-lane stride) + workgroup tree reduction; serial depth ÷~100.
-// Bit-exactness basis: max/atomicMax are order-independent under associativity (zero boundary); the i64 addition
-// tree order of ss/Σev does not wrap vs v1's serial order within real ranges (Σev≤2^38.3; spec §6 notes the ss
-// wrap semantics as "outside practical bounds") — a gemm2-class documented boundary; out-of-range wrap semantics follow the spec text (not hit).
+// Bit-exactness basis: max/atomicMax are order-independent under associativity (zero boundary).
+// CANONICAL (owner ruling 2026-12-14): the production default is the norm2 workgroup tree
+// order — that i64 add order IS the consensus face. The env-selected scalar norm path is a
+// comparison face, never a consensus path. The tree order does not wrap within the real
+// value range (Σev≤2^38.3); out-of-range wrap semantics stay as specified, with the
+// defense-in-depth guards living at the engine/ref layer.
 var<workgroup> n2red: array<i64, 256>;
 @compute @workgroup_size(256)
 fn norm2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
@@ -1169,6 +1172,9 @@ fn embed(@builtin(global_invocation_id) gid: vec3<u32>) {
     let tok = idx / H;
     let j = idx % H;
     let row = u32(eids[tok]);
+    // KR-3: an out-of-range token id must not index other memory; the host
+    // also validates ids and rejects (typed) before dispatch.
+    if (((row + 1u) * H) > arrayLength(&ew8)) { return; }
     let v = (f64(ew8[row * H + j]) * es[row]) * egain[0];
     ex[idx] = i64(rne_f64(v));
 }

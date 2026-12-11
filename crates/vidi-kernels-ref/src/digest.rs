@@ -26,6 +26,11 @@ pub const FX_DOMAIN: &[u8] = b"vidi/test/v0/fx/v1|";
 /// The WGSL/miner readback path hashes the raw GPU buffer directly — the SAME
 /// byte sequence — so it calls this with the readback bytes verbatim.
 pub fn logits_digest_from_bytes(lg_le_bytes: &[u8], n: usize, vocab: usize) -> String {
+    assert_eq!(
+        lg_le_bytes.len(),
+        n.saturating_mul(vocab).saturating_mul(8),
+        "logits bytes length != n*vocab*8 (fail-closed)"
+    );
     let mut h = Sha256::new();
     h.update(FX_DOMAIN);
     h.update(b"logits|int64|");
@@ -39,6 +44,11 @@ pub fn logits_digest_from_bytes(lg_le_bytes: &[u8], n: usize, vocab: usize) -> S
 /// each value as int64 LE, then the SAME byte-core. Byte-identical to hashing
 /// the raw readback buffer.
 pub fn logits_digest(lg: &[i64], n: usize, vocab: usize) -> String {
+    assert_eq!(
+        lg.len(),
+        n.saturating_mul(vocab),
+        "logits length != n*vocab (fail-closed)"
+    );
     let mut b = Vec::with_capacity(lg.len() * 8);
     for v in lg {
         b.extend_from_slice(&v.to_le_bytes());

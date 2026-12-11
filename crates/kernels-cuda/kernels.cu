@@ -20,6 +20,13 @@
 
 typedef long long i64;
 
+// KR-13: i64 domain bounds + a well-defined overflow-checked multiply. Every
+// guard below rejects (err flag) instead of wrapping/UB — the same fail-closed
+// family as the GEMM block-bound face. err codes: 1 = GEMM block bound,
+// 2 = mode-3 store range, 3 = norm i64 arithmetic, 4 = scores i64 dot.
+#define VIDI_I64_MAX 9223372036854775807LL
+#define VIDI_I64_MIN (-9223372036854775807LL - 1LL)
+
 // ------------------------------------------------------------- primitives
 
 __device__ __forceinline__ i64 fdiv_i64(i64 a, i64 b) {
@@ -58,6 +65,21 @@ __device__ __forceinline__ i64 isqrt_i64(i64 n) {
 }
 
 __device__ __forceinline__ i64 abs_i64(i64 x) { return x < 0 ? -x : x; }
+
+// Well-defined i64 multiply with overflow report (no signed-overflow UB):
+// magnitudes are carried in u64, so |INT64_MIN| = 2^63 is representable.
+__device__ __forceinline__ bool mul_ovf_i64(i64 a, i64 b, i64* out) {
+    unsigned long long ua =
+        a < 0 ? (unsigned long long)(-(a + 1)) + 1ull : (unsigned long long)a;
+    unsigned long long ub =
+        b < 0 ? (unsigned long long)(-(b + 1)) + 1ull : (unsigned long long)b;
+    bool neg = (a < 0) != (b < 0);
+    unsigned long long lim = neg ? 9223372036854775808ull : 9223372036854775807ull;
+    if (ua != 0ull && ub > lim / ua) return true;   // product escapes i64
+    unsigned long long up = ua * ub;                // proven in range
+    *out = neg ? (i64)(0ull - up) : (i64)up;
+    return false;
+}
 
 // 2^(-x) fixed point (Q30 out, x in Q30); chain of 30 values built on host
 __device__ __forceinline__ i64 exp2_neg(i64 xq, const i64* chain) {
@@ -127,23 +149,47 @@ __device__ __forceinline__ int round_clamp_i32(double v) {
 // norm: per-row RMSNorm (input i64 residual or i32 mid-state; gain shared
 // or per-head)
 extern "C" __global__ void k_norm(const int* in32, const i64* in64, const i64* gain, int* out,
-                                unsigned T, unsigned N, unsigned IN_I64, unsigned SHARED) {
+                                unsigned* err, unsigned T, unsigned N, unsigned IN_I64, unsigned SHARED) {
     unsigned row = blockIdx.x * blockDim.x + threadIdx.x;
     if (row >= T) return;
     const unsigned base = row * N;
     i64 ss = 0;
     for (unsigned j = 0; j < N; ++j) {
         i64 v = IN_I64 ? in64[base + j] : (i64)in32[base + j];
-        ss += v * v;
+        // KR-13 (1): i64 sum-of-squares guard. |v| > isqrt(INT64_MAX) makes the
+        // square overflow, and a would-overflow add trips the same flag: reject,
+        // never wrap (same family as the GEMM err face).
+        if (v > 3037000499LL || v < -3037000499LL) {
+            atomicExch(&err[0], 3u);
+        } else {
+            i64 prod = v * v;
+            if (ss > VIDI_I64_MAX - prod) {
+                atomicExch(&err[0], 3u);
+            } else {
+                ss += prod;
+            }
+        }
     }
     i64 mean = rne_div_i64(ss, (i64)N);
     i64 rms = isqrt_i64(mean > 1 ? mean : 1);
     if (rms < 1) rms = 1;
     for (unsigned j = 0; j < N; ++j) {
         i64 v = IN_I64 ? in64[base + j] : (i64)in32[base + j];
-        i64 t = rne_div_i64(v << 12, rms);
-        i64 g = SHARED ? gain[j] : gain[base + j];
-        i64 y = rne_shift_i64(t * g, 12);
+        i64 y = 0;
+        // KR-13 (1): v << 12 is only defined while the shifted value stays in
+        // i64 (|v| <= 2^51); the t*g product is checked by mul_ovf_i64.
+        if (v > 2251799813685247LL || v < -2251799813685248LL) {
+            atomicExch(&err[0], 3u);
+        } else {
+            i64 t = rne_div_i64(v << 12, rms);
+            i64 g = SHARED ? gain[j] : gain[base + j];
+            i64 tg = 0;
+            if (mul_ovf_i64(t, g, &tg)) {
+                atomicExch(&err[0], 3u);
+            } else {
+                y = rne_shift_i64(tg, 12);
+            }
+        }
         out[base + j] = clamp_i32_i64(y);
     }
 }
@@ -226,8 +272,17 @@ extern "C" __global__ void k_gemm(const int* a32, const i64* a64, const int* w8,
             }
             ((int*)out64)[idx] = (int)iv;
         } else {
+            // KR-13 (3): rint() then a direct double->i64 cast is UB once the
+            // value leaves the i64 domain. Bound it exactly like the out32mode
+            // arm's err=2 face: reject, never emit a wrapped store.
             double v = ((double)total * s[r]) / gainf;
-            out64[idx] = (i64)rint(v);
+            double rv = rint(v);
+            if (rv >= 9223372036854775808.0 || rv < -9223372036854775808.0) {
+                atomicExch(&err[0], 2u);
+                out64[idx] = 0;
+            } else {
+                out64[idx] = (i64)rv;
+            }
         }
     }
 }
@@ -351,8 +406,17 @@ k_gemm_i8(const int* __restrict__ a32, const i64* __restrict__ a64,
             }
             ((int*)out64)[idx] = (int)iv;
         } else {
+            // KR-13 (3): rint() then a direct double->i64 cast is UB once the
+            // value leaves the i64 domain. Bound it exactly like the out32mode
+            // arm's err=2 face: reject, never emit a wrapped store.
             double v = ((double)total * s[r]) / gainf;
-            out64[idx] = (i64)rint(v);
+            double rv = rint(v);
+            if (rv >= 9223372036854775808.0 || rv < -9223372036854775808.0) {
+                atomicExch(&err[0], 2u);
+                out64[idx] = 0;
+            } else {
+                out64[idx] = (i64)rv;
+            }
         }
     }
 }
@@ -450,7 +514,15 @@ k_gemm_i8_tiled(const int* __restrict__ a32, const i64* __restrict__ a64,
             }
             ((int*)out64)[idx] = (int)iv;
         } else {
-            out64[idx] = (i64)rint(((double)total[j] * s[r]) / gainf);
+            // KR-13 (3): same i64-domain bound on the tiled arm (err=2).
+            double v = ((double)total[j] * s[r]) / gainf;
+            double rv = rint(v);
+            if (rv >= 9223372036854775808.0 || rv < -9223372036854775808.0) {
+                atomicExch(&err[0], 2u);
+                out64[idx] = 0;
+            } else {
+                out64[idx] = (i64)rv;
+            }
         }
     }
 }
@@ -486,7 +558,7 @@ extern "C" __global__ void k_rope(const int* src, int* out, const i64* freqs, co
 // scores: per-head exact int64 dot -> f64 formula -> mask -> sc32
 extern "C" __global__ void k_scores(const int* qa, const int* ka, const double* qs, const double* ks,
                                   int* sc, double sqrt_hd, double gainf,
-                                  unsigned T, unsigned NH, unsigned HD) {
+                                  unsigned T, unsigned NH, unsigned HD, unsigned* err) {
     unsigned NE = T * NH * T;
     unsigned griddim = gridDim.x * blockDim.x;
     for (unsigned idx = blockIdx.x * blockDim.x + threadIdx.x; idx < NE; idx += griddim) {
@@ -495,9 +567,32 @@ extern "C" __global__ void k_scores(const int* qa, const int* ka, const double* 
         unsigned hh = rem / T;
         unsigned ki = rem % T;
         i64 acc = 0;
+        bool ovf = false;
         unsigned qbase = (qi * NH + hh) * HD;
         unsigned kbase = (ki * NH + hh) * HD;
-        for (unsigned d = 0; d < HD; ++d) acc += (i64)qa[qbase + d] * (i64)ka[kbase + d];
+        for (unsigned d = 0; d < HD; ++d) {
+            i64 a = (i64)qa[qbase + d];
+            i64 bb = (i64)ka[kbase + d];
+            // KR-13 (2): keep the i64 dot inside the domain. |operand| >
+            // isqrt(INT64_MAX) would overflow the product; the add is checked
+            // before it is applied. Reject on either, never wrap.
+            if (a > 3037000499LL || a < -3037000499LL || bb > 3037000499LL
+                || bb < -3037000499LL) {
+                ovf = true;
+                break;
+            }
+            i64 prod = a * bb;
+            if ((prod > 0 && acc > VIDI_I64_MAX - prod)
+                || (prod < 0 && acc < VIDI_I64_MIN - prod)) {
+                ovf = true;
+                break;
+            }
+            acc += prod;
+        }
+        if (ovf) {
+            atomicExch(&err[0], 4u);
+            acc = 0;
+        }
         double v = ((((double)acc * qs[0]) * ks[0]) / 16777216.0) / sqrt_hd;
         if (ki > qi) v = -1e30;
         sc[idx] = round_clamp_i32(v * gainf);
@@ -563,13 +658,16 @@ extern "C" __global__ void k_silumul(const int* g, const int* u, i64* act, const
 // embed: round((w8*s)*GAIN) -> i64; SCALAR=1 uses s[0] (untied per-tensor),
 // otherwise s[row]
 extern "C" __global__ void k_embed(const int* w8, const double* s, const int* ids, i64* x,
-                                 double gainf, unsigned H, unsigned N, unsigned SCALAR) {
+                                 double gainf, unsigned H, unsigned N, unsigned SCALAR,
+                                 unsigned VOCAB, unsigned* err) {
     unsigned NE = N * H;
     unsigned griddim = gridDim.x * blockDim.x;
     for (unsigned idx = blockIdx.x * blockDim.x + threadIdx.x; idx < NE; idx += griddim) {
         unsigned tok = idx / H;
         unsigned j = idx % H;
         unsigned row = (unsigned)ids[tok];
+        // KR-3: token id must index the embed table; out-of-range rejects.
+        if (row >= VOCAB) { atomicExch(&err[0], 5u); continue; }
         double sc = SCALAR ? s[0] : s[row];
         double v = ((double)w8[row * H + j] * sc) * gainf;
         x[idx] = (i64)rint(v);
@@ -580,13 +678,16 @@ extern "C" __global__ void k_embed(const int* w8, const double* s, const int* id
 // Int8-resident twin of k_embed (see k_gemm_i8): the embedding table is the
 // other multi-hundred-MiB resident tensor, so it stays packed as bytes too.
 extern "C" __global__ void k_embed_i8(const signed char* w8, const double* s, const int* ids, i64* x,
-                                 double gainf, unsigned H, unsigned N, unsigned SCALAR) {
+                                 double gainf, unsigned H, unsigned N, unsigned SCALAR,
+                                 unsigned VOCAB, unsigned* err) {
     unsigned NE = N * H;
     unsigned griddim = gridDim.x * blockDim.x;
     for (unsigned idx = blockIdx.x * blockDim.x + threadIdx.x; idx < NE; idx += griddim) {
         unsigned tok = idx / H;
         unsigned j = idx % H;
         unsigned row = (unsigned)ids[tok];
+        // KR-3: token id must index the embed table; out-of-range rejects.
+        if (row >= VOCAB) { atomicExch(&err[0], 5u); continue; }
         double sc = SCALAR ? s[0] : s[row];
         double v = ((double)w8[row * H + j] * sc) * gainf;
         x[idx] = (i64)rint(v);
@@ -658,8 +759,17 @@ extern "C" __global__ void k_gemm_i4(const int* a32, const i64* a64, const unsig
             }
             ((int*)out64)[idx] = (int)iv;
         } else {
+            // KR-13 (3): rint() then a direct double->i64 cast is UB once the
+            // value leaves the i64 domain. Bound it exactly like the out32mode
+            // arm's err=2 face: reject, never emit a wrapped store.
             double v = ((double)total * s[r]) / gainf;
-            out64[idx] = (i64)rint(v);
+            double rv = rint(v);
+            if (rv >= 9223372036854775808.0 || rv < -9223372036854775808.0) {
+                atomicExch(&err[0], 2u);
+                out64[idx] = 0;
+            } else {
+                out64[idx] = (i64)rv;
+            }
         }
     }
 }

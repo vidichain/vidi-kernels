@@ -930,9 +930,12 @@ fn softmax(@builtin(global_invocation_id) gid: vec3<u32>) {
 // Pathology: v1 walks the entire row serially per thread (norm: 1024-element i64 mul/div chain; softmax: 384-step exp2 chain + rne_div;
 // q16amax: 1024 serial max steps) — a latency bottleneck, not bandwidth. v2 = one row per workgroup (256-lane stride) +
 // workgroup tree reduction; serial depth ÷~100.
-// Bit-exactness basis: max/atomicMax are associative and order-independent (zero boundary); the i64 add tree order for ss/Σev vs the v1 serial order
-// does not wrap within the real value range (Σev≤2^38.3; spec §6 notes the wrap semantics as "untouched in practice") — the same
-// documented class of boundary as gemm2; out-of-range wrap semantics follow the spec verbatim (untouched).
+// Bit-exactness basis: max/atomicMax are associative and order-independent (zero boundary).
+// CANONICAL (owner ruling 2026-12-14): the production default is the norm2 workgroup tree
+// order — that i64 add order IS the consensus face. The env-selected scalar norm path is a
+// comparison face, never a consensus path. The tree order does not wrap within the real
+// value range (Σev≤2^38.3); out-of-range wrap semantics stay as specified, with the
+// defense-in-depth guards living at the engine/ref layer.
 var<workgroup> n2red: array<i64, 256>;
 @compute @workgroup_size(256)
 fn norm2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
@@ -1173,6 +1176,9 @@ fn embed(@builtin(global_invocation_id) gid: vec3<u32>) {
     let tok = idx / H;
     let j = idx % H;
     let row = u32(eids[tok]);
+    // KR-3: an out-of-range token id must not index other memory; the host
+    // also validates ids and rejects (typed) before dispatch.
+    if (((row + 1u) * H) > arrayLength(&ew8)) { return; }
     let v = (f64(ew8[row * H + j]) * es[row]) * egain[0];
     ex[idx] = i64(rne_f64(v));
 }
@@ -2198,6 +2204,10 @@ fn main() {
         out.clear();
         // p0-14b embed = per-tensor quantization: s.bin is a single scalar; 0.6B per-row would be a per-row table
         for &sid in seq_ids.iter() {
+            if sid < 0 || (sid as usize) >= w8_i8.len() / h_dim {
+                eprintln!("mine_14b: token id {sid} out of embed range (rows {})", w8_i8.len() / h_dim);
+                std::process::exit(1);
+            }
             let row = sid as usize;
             let s_row = if s_emb.len() == 1 {
                 s_emb[0]
@@ -2335,6 +2345,7 @@ fn main() {
         wgpu::BufferUsages::empty(),
     );
     let err_b = empty_buf(&device, 4, wgpu::BufferUsages::empty());
+    queue.write_buffer(&err_b, 0, &[0u8; 4]); // KR-1: explicit zero
     let dummy_b = empty_buf(&device, 8, wgpu::BufferUsages::empty());
     let gdbg_b = empty_buf(&device, 64, wgpu::BufferUsages::empty());
     let qdbg_b = empty_buf(&device, 16, wgpu::BufferUsages::empty());
@@ -2576,6 +2587,7 @@ fn main() {
         let u_t0 = std::time::Instant::now();
         for step in 0..(n_new + 1) {
             let n = seq.len(); // n_run shadowing (384..388); layer loop verbatim applies unchanged
+        queue.write_buffer(&err_b, 0, &[0u8; 4]); // KR-1: clear the C5 overflow flag before this forward
             let anchor_step = anchor && step == 0;
             let trace = trace && anchor_step;
             embed_x0(&seq, &mut x0_bytes);
@@ -3204,6 +3216,13 @@ fn main() {
                     &h_b, &h_b, n, h_dim, vocab, 3, 0, lm_wname, &dummy_b, &logits_b, &zero_f_b,
                     &gain_f_b, &zero_f_b,
                 );
+            {
+                let eb = readback(&device, &queue, &err_b, 4);
+                if eb.iter().any(|&x| x != 0) {
+                    eprintln!("mine_14b: C5 overflow flag set by a WGSL kernel — reject (fail-closed)");
+                    std::process::exit(1);
+                }
+            }
             }
             // ---- end-of-step readback: generation step = last row (consumed by sampler); tail/anchor steps = full (digest/G3) (pre-registered readout thresholds §1)
             let need_full = step == n_new || anchor_step;

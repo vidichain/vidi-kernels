@@ -675,6 +675,14 @@ impl Forward {
     /// unparsable manifest field or dimension mismatch (including `n_tokens`
     /// vs the manifest and the id count) is an Err — never a silent default.
     pub fn load(pack_dir: &Path, n_tokens: usize) -> Result<Forward, String> {
+        // KR-13 (7): entry-face double insurance. The nonlinear constants are
+        // burned into the device side; before anything is uploaded or a kernel
+        // is launched, fingerprint the host twin and refuse to start on a
+        // mismatch (fail-closed, same contract as the kat bin's pre-dispatch
+        // check). This is the loader entry every caller (miner, bins, tests)
+        // shares.
+        vidi_kernels_ref::tables::verify_tables()
+            .map_err(|e| format!("fx_tables fingerprint check fail-closed: {e}"))?;
         let mut man: serde_json::Value = serde_json::from_str(
             &String::from_utf8(try_read(&pack_dir.join("manifest.json"))?)
                 .map_err(|e| format!("manifest.json: {e}"))?,
@@ -1152,6 +1160,11 @@ impl Forward {
         let u_rawb = Buf::alloc(n * inter * 4, "u_rawb");
         let d_outb = Buf::alloc(n * h_dim * 8, "d_outb");
         let err_b = Buf::alloc(4, "err_b");
+        // KR-13 (4): cudaMalloc does not promise zeroed bytes — an uninitialized
+        // err_b could look like a tripped guard. Clear it explicitly at
+        // allocation; run() clears it again per pass so the flag always
+        // describes the CURRENT forward.
+        err_b.zero();
         // G19.5 Option A: i32 logits storage halves the largest workspace
         // buffer (450 MiB -> 225 MiB at n=388) when VRAM_LOGITS_I32=1.
         let logits_i32 = std::env::var("VRAM_LOGITS_I32").is_ok();
@@ -1541,6 +1554,8 @@ impl Forward {
                 A::P(in64.ptr),
                 A::P(gain.ptr),
                 A::P(out.ptr),
+                // KR-13 (1): the norm i64 overflow guard reports here.
+                A::P(self.err_b.ptr),
                 A::U32(t as u32),
                 A::U32(nn as u32),
                 A::U32(in_i64),
@@ -1641,6 +1656,9 @@ impl Forward {
     pub fn run(&mut self, mut tape: Option<&mut Vec<String>>) -> Result<(), String> {
         let rec = tape.is_some();
         let n = self.cur_n;
+        // KR-13 (4): start every pass from a clean err flag — a stale value from
+        // a prior pass must never mask (or fake) a guard trip in this one.
+        self.err_b.zero();
         // Buf is a plain handle: local copies, so the x/x2 swap works under &self
         let mut x_b = self.x_b;
         let mut x2_b = self.x2_b;
@@ -1662,6 +1680,8 @@ impl Forward {
                     A::U32(self.h_dim as u32),
                     A::U32(n as u32),
                     A::U32(if self.tied { 0 } else { 1 }),
+                    A::U32(self.vocab as u32),
+                    A::P(self.err_b.ptr),
                 ],
             );
         }
@@ -1980,6 +2000,8 @@ impl Forward {
                     A::U32(n as u32),
                     A::U32(self.nh as u32),
                     A::U32(self.hd as u32),
+                    // KR-13 (2): the scores i64 dot overflow guard reports here.
+                    A::P(self.err_b.ptr),
                 ],
             );
             // 8. softmax
@@ -2256,11 +2278,9 @@ impl Forward {
         self.run(Some(&mut tape))?;
         let err = u32::from_le_bytes(self.err_b.download().try_into().unwrap());
         ck(unsafe { cuCtxSynchronize() }, "logits sync");
-        if err != 0 {
+        if let Some(msg) = guard_failure(err) {
             // 34zV1 (V9): typed error, never a panic inside the GPU process.
-            return Err(format!(
-                "fail-closed: gemm block-bound guard tripped (int32 chunk out of bounds), err={err}"
-            ));
+            return Err(msg);
         }
         let raw = self.logits_b.download();
         // Option A: i32 device rows widen back to the i64 Vec — the returned
@@ -2292,10 +2312,52 @@ impl Forward {
                 self.n
             ));
         }
+        for (i, &v) in seq.iter().enumerate() {
+            if v < 0 || v as usize >= self.vocab {
+                return Err(format!(
+                    "set_ids: token id {} at index {} outside vocab 0..{} (fail-closed)",
+                    v, i, self.vocab
+                ));
+            }
+        }
         let ids_i32: Vec<u8> = seq.iter().flat_map(|v| (*v as i32).to_le_bytes()).collect();
         self.idsb.upload(&ids_i32);
         self.cur_n = seq.len();
         Ok(())
+    }
+}
+
+/// KR-13: map a kernel err-flag code to its typed fail-closed failure class.
+/// `None` means the pass was clean; every non-zero value is a rejection — the
+/// flag is the refusal, never a silently wrapped result. The codes match the
+/// `kernels.cu` guard sites:
+///   1 = GEMM int32 block-bound, 2 = mode-3 store out of the i32/i64 range,
+///   3 = norm i64 arithmetic (sum-of-squares / v<<12 / t*g),
+///   4 = scores i64 dot.
+pub fn guard_failure(err: u32) -> Option<String> {
+    match err {
+        0 => None,
+        1 => Some(
+            "fail-closed: gemm block-bound guard tripped (int32 chunk out of bounds), err=1"
+                .to_string(),
+        ),
+        2 => Some(
+            "fail-closed: mode-3 store guard tripped (value outside the i32/i64 store range), err=2"
+                .to_string(),
+        ),
+        3 => Some(
+            "fail-closed: norm overflow guard tripped (i64 sum-of-squares / v<<12 / t*g out of range), err=3"
+                .to_string(),
+        ),
+        4 => Some(
+            "fail-closed: scores i64 dot overflow guard tripped, err=4".to_string(),
+        ),
+        5 => Some(
+            "fail-closed: embed token id outside vocab (fail-closed), err=5".to_string(),
+        ),
+        n => Some(format!(
+            "fail-closed: kernel err flag {n} (unknown guard class)"
+        )),
     }
 }
 
@@ -2448,10 +2510,9 @@ pub fn run_prototype() {
     // block-bound guard and async errors
     let err = u32::from_le_bytes(fwd.err_b.download().try_into().unwrap());
     ck(unsafe { cuCtxSynchronize() }, "cuCtxSynchronize");
-    assert_eq!(
-        err, 0,
-        "fail-closed: gemm block-bound guard tripped (int32 chunk out of bounds)"
-    );
+    if let Some(msg) = guard_failure(err) {
+        panic!("{msg}");
+    }
 
     println!("elapsed {secs:.2}s");
     let tape_ok = tape == exp_tape;
@@ -2541,10 +2602,9 @@ pub fn run_prototype() {
         ck(unsafe { cuCtxSynchronize() }, "bench final sync");
         let dt = tb.elapsed().as_secs_f64();
         let err2 = u32::from_le_bytes(fwd.err_b.download().try_into().unwrap());
-        assert_eq!(
-            err2, 0,
-            "fail-closed: block-bound guard tripped during the bench run"
-        );
+        if let Some(msg) = guard_failure(err2) {
+            panic!("{msg} (bench run)");
+        }
         println!(
             "P3 bench ({}): {bench_reps} passes x {} tok prefill | {:.1} ms/pass | {:.0} tok/s",
             fwd.dev_name,
@@ -3245,5 +3305,130 @@ mod v3_kat_gate_tests {
             }
         }
         Ok(())
+    }
+}
+
+/// KR-13 guard regression — CPU-only. The guarded arithmetic lives in
+/// `kernels.cu` device code and must NOT be executed on this host (the
+/// production miner owns the GPU / nvlddmkm 153 discipline). The device guard
+/// expressions are therefore pinned three ways without a kernel launch:
+///   1. boundary unit tests on host mirrors of the exact predicates,
+///   2. a static source test that the guard sites + constants are present in
+///      kernels.cu (the file is compile-time `include_str!` data),
+///   3. unit tests of the host err-flag -> typed `Err` mapping.
+/// The build itself runs nvcc over the guarded source (compile-time proof).
+#[cfg(test)]
+mod kr13_guard_tests {
+    use super::guard_failure;
+
+    const I64_MAX: i64 = i64::MAX;
+    const I64_MIN: i64 = i64::MIN;
+    // isqrt(i64::MAX): the largest |operand| whose square still fits i64.
+    const SQRT_MAX: i64 = 3_037_000_499;
+    // i64::MAX >> 12 and i64::MIN >> 12: the v<<12 boundary (see k_norm).
+    const SHIFT_MAX: i64 = 2_251_799_813_685_247;
+    const SHIFT_MIN: i64 = -2_251_799_813_685_248;
+
+    // ---- mirrors of the exact kernels.cu KR-13 predicates ----
+    fn norm_sq_overflows(v: i64, ss: i64) -> bool {
+        if v > SQRT_MAX || v < -SQRT_MAX {
+            return true;
+        }
+        let prod = v * v;
+        ss > I64_MAX - prod
+    }
+
+    fn norm_shift_overflows(v: i64) -> bool {
+        v > SHIFT_MAX || v < SHIFT_MIN
+    }
+
+    fn scores_dot_overflows(acc: i64, a: i64, b: i64) -> bool {
+        if a > SQRT_MAX || a < -SQRT_MAX || b > SQRT_MAX || b < -SQRT_MAX {
+            return true;
+        }
+        let prod = a * b;
+        (prod > 0 && acc > I64_MAX - prod) || (prod < 0 && acc < I64_MIN - prod)
+    }
+
+    fn mode3_out_of_range(rv: f64) -> bool {
+        rv >= 9_223_372_036_854_775_808.0 || rv < -9_223_372_036_854_775_808.0
+    }
+
+    /// KR-13 (1a): k_norm sum-of-squares — operand square and add both guarded.
+    #[test]
+    fn norm_square_overflow_case() {
+        assert!(!norm_sq_overflows(SQRT_MAX, 0), "boundary square is legal");
+        assert!(norm_sq_overflows(SQRT_MAX + 1, 0), "one past the square bound");
+        assert!(!norm_sq_overflows(-SQRT_MAX, 0));
+        assert!(norm_sq_overflows(-SQRT_MAX - 1, 0));
+        // add overflow: prod=4, legal only while ss <= MAX-4
+        assert!(!norm_sq_overflows(2, I64_MAX - 4));
+        assert!(norm_sq_overflows(2, I64_MAX - 3));
+    }
+
+    /// KR-13 (1b): k_norm `v << 12` — shift escapes i64 one past the bound.
+    #[test]
+    fn norm_shift_overflow_case() {
+        assert!(!norm_shift_overflows(SHIFT_MAX));
+        assert!(norm_shift_overflows(SHIFT_MAX + 1));
+        assert!(!norm_shift_overflows(SHIFT_MIN));
+        assert!(norm_shift_overflows(SHIFT_MIN - 1));
+    }
+
+    /// KR-13 (2): k_scores i64 dot — operand product and running add guarded.
+    #[test]
+    fn scores_dot_overflow_case() {
+        assert!(!scores_dot_overflows(0, 2, 3));
+        assert!(scores_dot_overflows(0, SQRT_MAX + 1, 1), "operand past square bound");
+        assert!(scores_dot_overflows(0, 1, -SQRT_MAX - 1));
+        assert!(!scores_dot_overflows(I64_MAX - 4, 2, 2), "add boundary legal");
+        assert!(scores_dot_overflows(I64_MAX - 3, 2, 2), "positive add overflow");
+        assert!(scores_dot_overflows(I64_MIN, -2, 2), "negative add overflow");
+    }
+
+    /// KR-13 (3): mode-3 i64 rint — reject outside the i64 store range, while
+    /// i64::MIN itself (-2^63 exactly) stays legal.
+    #[test]
+    fn mode3_rint_range_case() {
+        assert!(!mode3_out_of_range(0.0));
+        assert!(!mode3_out_of_range(-9_223_372_036_854_775_808.0));
+        assert!(mode3_out_of_range(9_223_372_036_854_775_808.0));
+        assert!(mode3_out_of_range(9.3e18));
+        assert!(mode3_out_of_range(-9.3e18));
+    }
+
+    /// The host consumer turns every err code into a typed `Err`, never a
+    /// silently degraded value; err=0 is the only clean outcome.
+    #[test]
+    fn err_flag_maps_to_typed_failure() {
+        assert!(guard_failure(0).is_none(), "clean flag -> no error");
+        for code in 1u32..=4 {
+            let msg = guard_failure(code).expect("guard code must be a typed failure");
+            assert!(msg.contains("fail-closed"), "code {code}: {msg}");
+            assert!(msg.contains(&format!("err={code}")), "code {code}: {msg}");
+        }
+        let unknown = guard_failure(7).expect("unknown non-zero code is still a rejection");
+        assert!(unknown.contains('7'), "{unknown}");
+    }
+
+    /// Static pin: the guard sites and boundary constants must be present in
+    /// the device source (compiled by nvcc as part of every build).
+    #[test]
+    fn device_guards_present_in_source() {
+        let cu = include_str!("../kernels.cu");
+        // k_norm now carries the err pointer and its 4 rejection sites.
+        assert!(cu.contains("unsigned* err, unsigned T, unsigned N, unsigned IN_I64, unsigned SHARED"));
+        assert!(cu.matches("atomicExch(&err[0], 3u)").count() >= 4, "norm guards");
+        assert!(cu.matches("atomicExch(&err[0], 4u)").count() >= 1, "scores guard");
+        assert!(cu.contains("mul_ovf_i64"), "overflow-checked multiply present");
+        assert!(cu.contains("VIDI_I64_MAX") && cu.contains("VIDI_I64_MIN"));
+        // boundary constants used by the predicates above
+        assert!(cu.contains("3037000499LL"), "square bound");
+        assert!(cu.contains("2251799813685247LL") && cu.contains("-2251799813685248LL"), "shift bound");
+        // 4 GEMM mode-3 arms, 2 (>=,<) 2^63 bounds each.
+        assert!(
+            cu.matches("9223372036854775808.0").count() >= 8,
+            "mode-3 i64 bounds on every GEMM arm"
+        );
     }
 }

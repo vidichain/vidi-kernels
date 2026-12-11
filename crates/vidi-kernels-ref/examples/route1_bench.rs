@@ -197,7 +197,7 @@ fn main() {
 
     // ---- full forward + layer-boundary snapshots (correctness baseline)
     let t0 = Instant::now();
-    let (tape, logits, xs) = engine.forward_snapshots(&ids);
+    let (tape, logits, xs) = engine.forward_snapshots(&ids).expect("engine forward_snapshots");
     let full = t0.elapsed().as_secs_f64();
     let exp_tape0 = man["expected"]["tape"][0].as_str().unwrap_or_else(|| {
         eprintln!("manifest expected.tape[0] missing or not a string");
@@ -215,6 +215,7 @@ fn main() {
     // ---- tail replay curve: k=0 runs head only (from=L); k>=1 replays L-k..L from xs[L-k-1]
     println!("k_replay  from  seconds  %_of_full  tok/s  (tail tape+logits bit-exact cross-check)");
     for &k in &[0usize, 1, 2, 4, 7, 14, 21] {
+        assert!(k <= dims.l, "k={k} exceeds layer count {}", dims.l);
         let from = dims.l - k;
         let x_init: &[i64] = if k == 0 {
             &xs[dims.l - 1]
@@ -222,7 +223,7 @@ fn main() {
             &xs[from - 1]
         };
         let t1 = Instant::now();
-        let (t_tail, lg_tail) = engine.replay_tail(x_init, from);
+        let (t_tail, lg_tail) = engine.replay_tail(x_init, from).expect("engine replay_tail");
         let dt = t1.elapsed().as_secs_f64();
         assert_eq!(&t_tail, &tape[from..], "tail tape diverged at k={k}");
         assert_eq!(lg_tail, logits, "tail logits diverged at k={k}");

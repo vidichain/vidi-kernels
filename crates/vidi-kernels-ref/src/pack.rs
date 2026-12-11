@@ -18,6 +18,7 @@ pub enum ScaleKind {
     Scalar,
 }
 
+#[derive(Debug)]
 pub struct TensorQ {
     pub rows: usize, // number of output rows (weight (rows, cols))
     pub cols: usize, // input dimension K
@@ -26,6 +27,7 @@ pub struct TensorQ {
     pub s: Vec<f64>, // Row: one per row; Scalar: exactly 1
 }
 
+#[derive(Debug)]
 pub struct Pack {
     pub tensors: BTreeMap<String, TensorQ>,
     pub gains: BTreeMap<String, Vec<i64>>,
@@ -82,6 +84,14 @@ impl Pack {
                     r.data.len()
                 ));
             }
+            // KR-7 (fail-closed): non-finite weights can never quantize; a NaN
+            // would silently yield amax 0 and a zero tensor.
+            if let Some(pos) = r.data.iter().position(|v| !v.is_finite()) {
+                return Err(format!(
+                    "{}: non-finite weight value at index {}",
+                    r.name, pos
+                ));
+            }
             // row-granular branch: every *proj / *mlp / lm_head; other 2-D tensors (untied embed) = per-tensor
             let is_row = r.name.contains("proj") || r.name.contains("mlp") || r.name == lm_key;
             let (w8, s, kind) = if is_row {
@@ -96,10 +106,22 @@ impl Pack {
                             am = a;
                         }
                     }
+                    if am == 0.0 {
+                        return Err(format!(
+                            "{}: row {} has zero scale (all-zero row)",
+                            r.name, row
+                        ));
+                    }
                     if src_f32 {
                         // f32 source (NEP 50): s = f32(am)/127f32; w8 = rne32(v32/s32)
                         let am32 = am as f32;
                         let sc32 = am32 / 127.0f32;
+                        if !sc32.is_normal() {
+                            return Err(format!(
+                                "{}: row {} scale is not normal (am={am32:e}); refusing silent destruction",
+                                r.name, row
+                            ));
+                        }
                         *srow = sc32 as f64;
                         for (j, v) in r.data[off..off + r.cols].iter().enumerate() {
                             let q =
@@ -109,6 +131,12 @@ impl Pack {
                     } else {
                         // f64 source (14B chain): s = am/127.0 (f64); w8 = rne64(v/s)
                         let sc = am / 127.0;
+                        if !sc.is_normal() {
+                            return Err(format!(
+                                "{}: row {} scale is not normal; refusing silent destruction",
+                                r.name, row
+                            ));
+                        }
                         *srow = sc;
                         for (j, v) in r.data[off..off + r.cols].iter().enumerate() {
                             let q = round_half_even_f64(v / sc).clamp(-127.0, 127.0) as i64;
@@ -128,14 +156,31 @@ impl Pack {
                     }
                 }
                 let mut w8 = vec![0i8; r.data.len()];
+                if am == 0.0 {
+                    return Err(format!("{}: per-tensor zero scale (all-zero tensor)", r.name));
+                }
                 if src_f32 {
                     let am32 = am as f32;
+                    let sc32 = am32 / 127.0f32;
+                    if !sc32.is_normal() {
+                        return Err(format!(
+                            "{}: per-tensor f32 scale is not normal; refusing silent destruction",
+                            r.name
+                        ));
+                    }
                     for (j, v) in r.data.iter().enumerate() {
                         let q = round_half_even_f32((*v as f32) / am32 * 127.0f32)
                             .clamp(-127.0, 127.0) as i64;
                         w8[j] = q as i8;
                     }
                 } else {
+                    let sc = am / 127.0;
+                    if !sc.is_normal() {
+                        return Err(format!(
+                            "{}: per-tensor f64 scale is not normal; refusing silent destruction",
+                            r.name
+                        ));
+                    }
                     for (j, v) in r.data.iter().enumerate() {
                         let q = round_half_even_f64(v / am * 127.0).clamp(-127.0, 127.0) as i64;
                         w8[j] = q as i8;
@@ -157,6 +202,14 @@ impl Pack {
 
         let mut gains = BTreeMap::new();
         for (name, data) in gains_raw {
+            for (i, &v) in data.iter().enumerate() {
+                if !v.is_finite() || !(v * crate::GAIN as f64).is_finite() {
+                    return Err(format!(
+                        "{}: non-finite gain at index {} (fail-closed)",
+                        name, i
+                    ));
+                }
+            }
             let g: Vec<i64> = data
                 .iter()
                 .map(|&v| round_half_even_f64(v * crate::GAIN as f64) as i64)
@@ -441,5 +494,42 @@ mod wq_tests {
             fhex(&gains)
         );
         assert_ne!(sums(&flipped_manifest_line), manifest);
+    }
+}
+
+#[cfg(test)]
+mod kr7_tests {
+    use super::*;
+
+    fn raw(name: &str, data: Vec<f64>) -> RawTensor {
+        RawTensor {
+            name: name.to_string(),
+            rows: 1,
+            cols: data.len(),
+            data,
+        }
+    }
+
+    #[test]
+    fn non_finite_weight_rejects() {
+        let r = vec![raw("model.embed_tokens.weight", vec![f64::NAN, 1.0])];
+        let err = Pack::build(&r, &[], true, &[0], 0, false).expect_err("NaN must reject");
+        assert!(err.contains("non-finite"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn zero_row_scale_rejects() {
+        let r = vec![raw("model.embed_tokens.weight", vec![1.0, 1.0]),
+                      raw("x.proj.weight", vec![0.0, 0.0])];
+        let err = Pack::build(&r, &[], true, &[0], 0, false).expect_err("zero row must reject");
+        assert!(err.contains("zero scale"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn non_finite_gain_rejects() {
+        let r = vec![raw("model.embed_tokens.weight", vec![1.0, 1.0])];
+        let gains = vec![("model.norm.weight".to_string(), vec![f64::INFINITY])];
+        let err = Pack::build(&r, &gains, true, &[0], 0, false).expect_err("inf gain must reject");
+        assert!(err.contains("non-finite gain"), "unexpected error: {err}");
     }
 }

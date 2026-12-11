@@ -41,6 +41,22 @@ fn widen32(v: &[i32]) -> Vec<i64> {
     v.iter().map(|&x| x as i64).collect()
 }
 
+// KR-6 (owner ruling, 2026-12-14): every consensus accumulation face in the
+// engine is checked and rejects with a typed Err on overflow. The fx.rs
+// primitives keep wrapping internally — after these guards their inputs are
+// bounded, so the internal wrap is unreachable on the consensus path.
+fn overflow(site: &str) -> String {
+    format!("consensus arithmetic overflow at {site}")
+}
+
+fn ck_add(acc: i64, b: i64, site: &str) -> Result<i64, String> {
+    acc.checked_add(b).ok_or_else(|| overflow(site))
+}
+
+fn ck_mul(a: i64, b: i64, site: &str) -> Result<i64, String> {
+    a.checked_mul(b).ok_or_else(|| overflow(site))
+}
+
 /// np.repeat_interleave(heads, rep): repeated head h ← original head h/rep
 fn repeat_heads(src: &[i32], t: usize, heads: usize, hd: usize, rep: usize) -> Vec<i32> {
     let mut out = vec![0i32; t * heads * rep * hd];
@@ -64,6 +80,67 @@ pub struct Engine<'p> {
 
 impl<'p> Engine<'p> {
     pub fn new(pack: &'p Pack, dims: Dims) -> Engine<'p> {
+        // KR-15: table fingerprint verification at the constructor, not at a
+        // caller's discretion (fail-closed before any consensus arithmetic).
+        crate::tables::verify_tables()
+            .unwrap_or_else(|e| panic!("tables verification failed: {e}"));
+        // KR-5/KR-15: constructor-time table/dim verification (fail-closed).
+        assert!(
+            dims.h > 0
+                && dims.l > 0
+                && dims.nh > 0
+                && dims.kvh > 0
+                && dims.hd > 0
+                && dims.rep > 0
+                && dims.vocab > 0
+                && dims.inter > 0,
+            "Dims contains a zero component: {dims:?}"
+        );
+        assert_eq!(dims.hd % 2, 0, "hd must be even (rope half): {}", dims.hd);
+        // Architecture invariant, NOT head_dim==hidden/nh: Qwen3-0.6B has
+        // h=1024, nh=16, hd=128 (attention width 2048). The real invariants are
+        // the GQA group relation and the table shapes below.
+        assert_eq!(
+            dims.kvh * dims.rep,
+            dims.nh,
+            "GQA group relation kvh*rep != nh ({}*{} != {})",
+            dims.kvh,
+            dims.rep,
+            dims.nh
+        );
+        assert_eq!(
+            pack.freqs_q.len(),
+            dims.hd / 2,
+            "freqs_q len {} != hd/2 {}",
+            pack.freqs_q.len(),
+            dims.hd / 2
+        );
+        let lm = pack
+            .tensors
+            .get(pack.lm_key.as_str())
+            .unwrap_or_else(|| panic!("missing lm tensor {}", pack.lm_key));
+        assert_eq!(lm.rows, dims.vocab, "lm rows != vocab");
+        assert_eq!(lm.kind, ScaleKind::Row, "lm tensor must be row-quantized");
+        assert_eq!(lm.s.len(), dims.vocab, "lm scale rows != vocab");
+        let emb = pack
+            .tensors
+            .get("model.embed_tokens.weight")
+            .expect("missing embed tensor");
+        assert!(
+            emb.rows >= dims.vocab,
+            "embed rows {} < vocab {}",
+            emb.rows,
+            dims.vocab
+        );
+        match emb.kind {
+            ScaleKind::Row => assert_eq!(emb.s.len(), emb.rows, "embed scale rows"),
+            ScaleKind::Scalar => assert_eq!(emb.s.len(), 1, "embed scalar scale"),
+        }
+        assert_eq!(
+            pack.gains.get("model.norm.weight").map(|g| g.len()),
+            Some(dims.h),
+            "final-norm gain length"
+        );
         let mut wt = HashMap::new();
         for (name, t) in &pack.tensors {
             let mut tv = vec![0i8; t.cols * t.rows];
@@ -84,15 +161,21 @@ impl<'p> Engine<'p> {
 
     /// Exact integer matmul core: src [T,k_in] × w8^T [k_in,rows] → [T,rows], exact full-K i64.
     /// Skipping zeros = additive identity for integer adds, bit-neutral. Per-site product/partial-sum bounds in the spec §4.2 table (<2^63).
-    fn gemm_acc(&self, src: &[i64], t_rows: usize, k_in: usize, name: &str) -> Vec<i64> {
+    fn gemm_acc(&self, src: &[i64], t_rows: usize, k_in: usize, name: &str) -> Result<Vec<i64>, String> {
         let tq = self
             .pack
             .tensors
             .get(name)
-            .unwrap_or_else(|| panic!("missing tensor {name}"));
-        assert_eq!(tq.cols, k_in, "{name}: K mismatch");
-        assert_eq!(tq.kind, ScaleKind::Row, "{name}: expect row-quantized");
-        assert_eq!(src.len(), t_rows * k_in, "{name}: src size");
+            .ok_or_else(|| format!("missing tensor {name}"))?;
+        if tq.cols != k_in {
+            return Err(format!("{name}: K mismatch"));
+        }
+        if tq.kind != ScaleKind::Row {
+            return Err(format!("{name}: expect row-quantized"));
+        }
+        if src.len() != t_rows * k_in {
+            return Err(format!("{name}: src size"));
+        }
         let w = self.wt.get(name).expect("transpose missing");
         let rows = tq.rows;
         let mut acc = vec![0i64; t_rows * rows];
@@ -105,21 +188,22 @@ impl<'p> Engine<'p> {
                 }
                 let wrow = &w[kk * rows..(kk + 1) * rows];
                 for (j, &wj) in wrow.iter().enumerate() {
-                    arow[j] += av * (wj as i64);
+                    let prod = ck_mul(av, wj as i64, name)?;
+                    arow[j] = ck_add(arow[j], prod, name)?;
                 }
             }
         }
-        acc
+        Ok(acc)
     }
 
     /// q/k/v/gate/up site (spec §4.2): q16(trap #1) → acc → round((S·step)·s) → clamp32
-    fn gemm(&self, src_fx32: &[i32], t_rows: usize, k_in: usize, name: &str) -> Vec<i32> {
+    fn gemm(&self, src_fx32: &[i32], t_rows: usize, k_in: usize, name: &str) -> Result<Vec<i32>, String> {
         let src = widen32(src_fx32);
         let (a, step) = q16(&src);
         let ai: Vec<i64> = a.iter().map(|&v| v as i64).collect();
-        let acc = self.gemm_acc(&ai, t_rows, k_in, name);
-        let tq = self.pack.tensors.get(name).expect("missing tensor");
-        gemm_out(&acc, step, &tq.s, tq.rows)
+        let acc = self.gemm_acc(&ai, t_rows, k_in, name)?;
+        let tq = self.pack.tensors.get(name).ok_or_else(|| format!("missing tensor {name}"))?;
+        Ok(gemm_out(&acc, step, &tq.s, tq.rows))
     }
 
     /// (t, heads, hd) i32 → per-head RMSNorm(gain[heads,hd]) → RoPE(Q30, rotate_half)
@@ -132,11 +216,25 @@ impl<'p> Engine<'p> {
         g: &[i64],
         repeat: bool,
         pos: &[i64],
-    ) -> Vec<i32> {
+    ) -> Result<Vec<i32>, String> {
         let d = self.dims;
         let hd = d.hd;
         let half = hd / 2;
         let n_heads_out = if repeat { heads * d.rep } else { heads };
+        assert!(
+            g.len() == hd || g.len() == heads * hd,
+            "gain len {} is neither hd {} nor heads*hd {}",
+            g.len(),
+            hd,
+            heads * hd
+        );
+        assert!(
+            src.len() >= t * heads * hd,
+            "norm input short: {} < {}",
+            src.len(),
+            t * heads * hd
+        );
+        assert!(pos.len() >= t, "pos short: {} < {}", pos.len(), t);
         let mut out = vec![0i32; t * n_heads_out * hd];
         // keep the indexed loop: pos.len() < t must panic loudly (fail-closed
         // bound), and an enumerate rewrite would silently iterate short
@@ -154,51 +252,59 @@ impl<'p> Engine<'p> {
                 let xr: Vec<i64> = src[base..base + hd].iter().map(|&v| v as i64).collect();
                 let y = fx::rmsnorm_fx(&xr, gslice, ACT_Q);
                 for j in 0..half {
-                    let ang = pos[i] * self.pack.freqs_q[j];
+                    let ang = ck_mul(pos[i], self.pack.freqs_q[j], "rope_angle")?;
                     let (s_, c) = fx::cordic_sincos(ang);
                     let a = y[j] as i64;
                     let b = y[half + j] as i64;
-                    let o0 =
-                        fx::rne_shift(a * c - b * s_, FXQ as u32).clamp(I32_MIN, I32_MAX) as i32;
-                    let o1 =
-                        fx::rne_shift(b * c + a * s_, FXQ as u32).clamp(I32_MIN, I32_MAX) as i32;
+                    let ac = ck_mul(a, c, "rope_o0")?;
+                    let bs = ck_mul(b, s_, "rope_o0")?;
+                    let o0v = ac.checked_sub(bs).ok_or_else(|| overflow("rope_o0"))?;
+                    let o0 = fx::rne_shift(o0v, FXQ as u32).clamp(I32_MIN, I32_MAX) as i32;
+                    let bc = ck_mul(b, c, "rope_o1")?;
+                    let as_ = ck_mul(a, s_, "rope_o1")?;
+                    let o1v = ck_add(bc, as_, "rope_o1")?;
+                    let o1 = fx::rne_shift(o1v, FXQ as u32).clamp(I32_MIN, I32_MAX) as i32;
                     out[base + j] = o0;
                     out[base + half + j] = o1;
                 }
             }
         }
         if repeat {
-            repeat_heads(&out, t, heads, hd, d.rep)
+            Ok(repeat_heads(&out, t, heads, hd, d.rep))
         } else {
-            out
+            Ok(out)
         }
     }
 
     /// Forward: returns (per-layer tape — chain of sha256(x_i int64 LE)[:16], int64 logits).
     /// Spec §8: mining consumes int64 logits (hashable); real-valued logits are for reconciliation only and never leave this interface.
-    pub fn forward(&self, ids: &[i64]) -> (Vec<String>, Vec<i64>) {
+    pub fn forward(&self, ids: &[i64]) -> Result<(Vec<String>, Vec<i64>), String> {
         let d = self.dims;
         let t = ids.len();
-        assert_eq!(
-            self.pack.tensors[self.pack.lm_key.as_str()].rows,
-            d.vocab,
-            "lm rows != vocab"
-        );
-        let x = self.embed(ids, t);
+        if self.pack.tensors[self.pack.lm_key.as_str()].rows != d.vocab {
+            return Err("lm rows != vocab".to_string());
+        }
+        let x = self.embed(ids, t)?;
         self.run_layers_head(x, t, 0)
     }
 
     /// embed table lookup: round((w8·s)·GAIN) → i64 (spec §4.2, operation order verbatim)
-    fn embed(&self, ids: &[i64], t: usize) -> Vec<i64> {
+    fn embed(&self, ids: &[i64], t: usize) -> Result<Vec<i64>, String> {
         let d = self.dims;
         let gain_f = GAIN as f64;
         let emb = self
             .pack
             .tensors
             .get("model.embed_tokens.weight")
-            .expect("embed");
+            .ok_or_else(|| "missing embed".to_string())?;
         let mut x = vec![0i64; t * d.h];
         for (i, &id) in ids.iter().enumerate() {
+            if id < 0 || id as usize >= emb.rows {
+                return Err(format!(
+                    "token id {id} out of embed range (rows {})",
+                    emb.rows
+                ));
+            }
             let off = id as usize * d.h;
             for j in 0..d.h {
                 let v = match emb.kind {
@@ -208,52 +314,67 @@ impl<'p> Engine<'p> {
                 x[i * d.h + j] = round_half_even_f64(v) as i64;
             }
         }
-        x
+        Ok(x)
     }
 
     /// Layer loop from..L + final norm + lm_head. Shared by forward / replay_tail, zero semantic divergence.
-    fn run_layers_head(&self, mut x: Vec<i64>, t: usize, from: usize) -> (Vec<String>, Vec<i64>) {
+    fn run_layers_head(
+        &self,
+        mut x: Vec<i64>,
+        t: usize,
+        from: usize,
+    ) -> Result<(Vec<String>, Vec<i64>), String> {
         let d = self.dims;
-        assert_eq!(x.len(), t * d.h, "x size");
+        if x.len() != t * d.h {
+            return Err("x size".to_string());
+        }
+        if self.pack.tensors[self.pack.lm_key.as_str()].rows != d.vocab {
+            return Err("lm rows != vocab".to_string());
+        }
         let pos: Vec<i64> = (0..t as i64).collect();
         let mut tape = Vec::with_capacity(d.l);
         let mut g_buf = vec![0i32; t * d.h];
         for li in from..d.l {
-            tape.push(self.layer(li, &pos, &mut x, &mut g_buf));
+            tape.push(self.layer(li, &pos, &mut x, &mut g_buf)?);
         }
-        let logits = self.head(&x, t);
-        (tape, logits)
+        let logits = self.head(&x, t)?;
+        Ok((tape, logits))
     }
 
     /// Layer-boundary snapshot replay (route 1 spot-check bench entry): x_init = the layer-boundary
     /// snapshot after layer from-1 (forward_snapshots' xs[from-1]); replays layers from..L + head; from = L
     /// runs head only (exact lm_head recomputation cost). Same layer implementation verbatim as forward, zero semantic divergence.
-    pub fn replay_tail(&self, x_init: &[i64], from: usize) -> (Vec<String>, Vec<i64>) {
-        assert!(from >= 1 && from <= self.dims.l, "from ∈ [1, L]");
-        assert_eq!(x_init.len() % self.dims.h, 0, "x_init size");
+    pub fn replay_tail(&self, x_init: &[i64], from: usize) -> Result<(Vec<String>, Vec<i64>), String> {
+        if !(1..=self.dims.l).contains(&from) {
+            return Err(format!("from {from} not in [1, L={}]", self.dims.l));
+        }
+        if x_init.len() % self.dims.h != 0 {
+            return Err("x_init size not a multiple of h".to_string());
+        }
         self.run_layers_head(x_init.to_vec(), x_init.len() / self.dims.h, from)
     }
 
     /// Forward snapshot variant: additionally returns layer-boundary snapshots xs[j] = x after layer j (i64).
-    pub fn forward_snapshots(&self, ids: &[i64]) -> (Vec<String>, Vec<i64>, Vec<Vec<i64>>) {
+    pub fn forward_snapshots(
+        &self,
+        ids: &[i64],
+    ) -> Result<(Vec<String>, Vec<i64>, Vec<Vec<i64>>), String> {
         let d = self.dims;
         let t = ids.len();
-        assert_eq!(
-            self.pack.tensors[self.pack.lm_key.as_str()].rows,
-            d.vocab,
-            "lm rows != vocab"
-        );
-        let mut x = self.embed(ids, t);
+        if self.pack.tensors[self.pack.lm_key.as_str()].rows != d.vocab {
+            return Err("lm rows != vocab".to_string());
+        }
+        let mut x = self.embed(ids, t)?;
         let pos: Vec<i64> = (0..t as i64).collect();
         let mut tape = Vec::with_capacity(d.l);
         let mut xs = Vec::with_capacity(d.l);
         let mut g_buf = vec![0i32; t * d.h];
         for li in 0..d.l {
-            tape.push(self.layer(li, &pos, &mut x, &mut g_buf));
+            tape.push(self.layer(li, &pos, &mut x, &mut g_buf)?);
             xs.push(x.clone());
         }
-        let logits = self.head(&x, t);
-        (tape, logits, xs)
+        let logits = self.head(&x, t)?;
+        Ok((tape, logits, xs))
     }
 
     /// Single-layer forward (layer li), returns that layer's tape hash. Shared by the forward family;
@@ -261,7 +382,13 @@ impl<'p> Engine<'p> {
     // &mut Vec stays: the forward family clones the buffer mid-flight (x_attn/x_mlp),
     // and the signature is the oracle face — leave the shape, allow the nag.
     #[allow(clippy::ptr_arg)]
-    fn layer(&self, li: usize, pos: &[i64], x: &mut Vec<i64>, g_buf: &mut Vec<i32>) -> String {
+    fn layer(
+        &self,
+        li: usize,
+        pos: &[i64],
+        x: &mut Vec<i64>,
+        g_buf: &mut Vec<i32>,
+    ) -> Result<String, String> {
         let d = self.dims;
         let t = x.len() / d.h;
         let p = format!("model.layers.{li}.");
@@ -293,16 +420,16 @@ impl<'p> Engine<'p> {
                 self.pack
                     .gains
                     .get(&(p.clone() + "input_layernorm.weight"))
-                    .expect("gain"),
+                    .ok_or_else(|| format!("{p}input_layernorm gain missing"))?,
                 ACT_Q,
             );
             g_buf[i * d.h..(i + 1) * d.h].copy_from_slice(&out);
         }
 
         // q/k/v proj
-        let q_raw = self.gemm(g_buf, t, d.h, &(p.clone() + "self_attn.q_proj.weight"));
-        let k_raw = self.gemm(g_buf, t, d.h, &(p.clone() + "self_attn.k_proj.weight"));
-        let v_fx = self.gemm(g_buf, t, d.h, &(p.clone() + "self_attn.v_proj.weight"));
+        let q_raw = self.gemm(g_buf, t, d.h, &(p.clone() + "self_attn.q_proj.weight"))?;
+        let k_raw = self.gemm(g_buf, t, d.h, &(p.clone() + "self_attn.k_proj.weight"))?;
+        let v_fx = self.gemm(g_buf, t, d.h, &(p.clone() + "self_attn.v_proj.weight"))?;
         if trace && li == 0 {
             eprintln!("L0 h_fx {}", dig32(g_buf));
             eprintln!("L0 q_raw {}", dig32(&q_raw));
@@ -318,10 +445,10 @@ impl<'p> Engine<'p> {
             self.pack
                 .gains
                 .get(&(p.clone() + "self_attn.q_norm.weight"))
-                .expect("gain"),
+                .ok_or_else(|| format!("{p}q_norm gain missing"))?,
             false,
             pos,
-        );
+        )?;
         let k_fx_rep = self.norm_rope_repeat(
             &k_raw,
             t,
@@ -329,10 +456,10 @@ impl<'p> Engine<'p> {
             self.pack
                 .gains
                 .get(&(p.clone() + "self_attn.k_norm.weight"))
-                .expect("gain"),
+                .ok_or_else(|| format!("{p}k_norm gain missing"))?,
             true,
             pos,
-        );
+        )?;
         let v_rep = repeat_heads(&v_fx, t, d.kvh, d.hd, d.rep);
         if trace && li == 0 {
             eprintln!("L0 q_fx {}", dig32(&q_fx));
@@ -359,7 +486,8 @@ impl<'p> Engine<'p> {
                     let kbase = (ki * d.nh + hh) * d.hd;
                     let mut acc = 0i64;
                     for dd in 0..d.hd {
-                        acc += q16i[qbase + dd] * k16i[kbase + dd];
+                        let prod = ck_mul(q16i[qbase + dd], k16i[kbase + dd], "attn_score")?;
+                        acc = ck_add(acc, prod, "attn_score")?;
                     }
                     let mut sc = ((acc as f64) * qs) * ks / two24 / self.sqrt_hd;
                     if ki > qi {
@@ -395,7 +523,8 @@ impl<'p> Engine<'p> {
                     for ki in 0..t {
                         let pv = probs[ki];
                         if pv != 0 {
-                            acc += pv * v16i[(ki * d.nh + hh) * d.hd + dd];
+                            let prod = ck_mul(pv, v16i[(ki * d.nh + hh) * d.hd + dd], "attn_v")?;
+                            acc = ck_add(acc, prod, "attn_v")?;
                         }
                     }
                     attn_t[(qi * d.nh + hh) * d.hd + dd] = acc;
@@ -445,7 +574,7 @@ impl<'p> Engine<'p> {
             t,
             d.qdim(),
             &(p.clone() + "self_attn.o_proj.weight"),
-        );
+        )?;
         let o_s = &self
             .pack
             .tensors
@@ -456,8 +585,11 @@ impl<'p> Engine<'p> {
         for i in 0..t {
             for r in 0..d.h {
                 let fxv = round_half_even_f64(((o_acc[i * d.h + r] as f64) * vs) * o_s[r] / gain_f);
-                x_attn[i * d.h + r] =
-                    x[i * d.h + r] + fxv.clamp(I32_MIN as f64, I32_MAX as f64) as i64;
+                x_attn[i * d.h + r] = ck_add(
+                    x[i * d.h + r],
+                    fxv.clamp(I32_MIN as f64, I32_MAX as f64) as i64,
+                    "residual_attn",
+                )?;
             }
         }
         *x = x_attn;
@@ -473,22 +605,24 @@ impl<'p> Engine<'p> {
                 self.pack
                     .gains
                     .get(&(p.clone() + "post_attention_layernorm.weight"))
-                    .expect("gain"),
+                    .ok_or_else(|| format!("{p}post_attention_layernorm gain missing"))?,
                 ACT_Q,
             );
             g_buf[i * d.h..(i + 1) * d.h].copy_from_slice(&out);
         }
-        let g_raw = self.gemm(g_buf, t, d.h, &(p.clone() + "mlp.gate_proj.weight"));
-        let u_raw = self.gemm(g_buf, t, d.h, &(p.clone() + "mlp.up_proj.weight"));
+        let g_raw = self.gemm(g_buf, t, d.h, &(p.clone() + "mlp.gate_proj.weight"))?;
+        let u_raw = self.gemm(g_buf, t, d.h, &(p.clone() + "mlp.up_proj.weight"))?;
         let mut act = vec![0i64; t * d.inter];
         for idx in 0..act.len() {
-            let v = fx::rne_shift(
-                fx::silu_fx(g_raw[idx] as i64, ACT_Q).wrapping_mul(u_raw[idx] as i64),
-                ACT_Q,
-            );
+            let prod = ck_mul(
+                fx::silu_fx(g_raw[idx] as i64, ACT_Q),
+                u_raw[idx] as i64,
+                "silu_up",
+            )?;
+            let v = fx::rne_shift(prod, ACT_Q);
             act[idx] = v.clamp(I32_MIN, I32_MAX);
         }
-        let d_acc = self.gemm_acc(&act, t, d.inter, &(p.clone() + "mlp.down_proj.weight"));
+        let d_acc = self.gemm_acc(&act, t, d.inter, &(p.clone() + "mlp.down_proj.weight"))?;
         let d_s = &self
             .pack
             .tensors
@@ -499,8 +633,11 @@ impl<'p> Engine<'p> {
         for i in 0..t {
             for r in 0..d.h {
                 let fxv = round_half_even_f64((d_acc[i * d.h + r] as f64) * d_s[r]);
-                x_mlp[i * d.h + r] =
-                    x[i * d.h + r] + fxv.clamp(I32_MIN as f64, I32_MAX as f64) as i64;
+                x_mlp[i * d.h + r] = ck_add(
+                    x[i * d.h + r],
+                    fxv.clamp(I32_MIN as f64, I32_MAX as f64) as i64,
+                    "residual_mlp",
+                )?;
             }
         }
         *x = x_mlp;
@@ -518,24 +655,27 @@ impl<'p> Engine<'p> {
             hasher.update(v.to_le_bytes());
         }
         let hex = format!("{:x}", hasher.finalize());
-        hex[..16].to_string()
+        Ok(hex[..16].to_string())
     }
 
     /// final norm + lm_head: round(S_lm·lm_s/GAIN) → int64 (spec §4.2/§8)
-    fn head(&self, x: &[i64], t: usize) -> Vec<i64> {
+    fn head(&self, x: &[i64], t: usize) -> Result<Vec<i64>, String> {
         let d = self.dims;
         let gain_f = GAIN as f64;
         let mut g_buf = vec![0i32; t * d.h];
         for i in 0..t {
             let out = fx::rmsnorm_fx(
                 &x[i * d.h..(i + 1) * d.h],
-                self.pack.gains.get("model.norm.weight").expect("gain"),
+                self.pack
+                    .gains
+                    .get("model.norm.weight")
+                    .ok_or_else(|| "final-norm gain missing".to_string())?,
                 ACT_Q,
             );
             g_buf[i * d.h..(i + 1) * d.h].copy_from_slice(&out);
         }
         let h_fx = widen32(&g_buf);
-        let lm_acc = self.gemm_acc(&h_fx, t, d.h, self.pack.lm_key.as_str());
+        let lm_acc = self.gemm_acc(&h_fx, t, d.h, self.pack.lm_key.as_str())?;
         let lm = self
             .pack
             .tensors
@@ -548,6 +688,96 @@ impl<'p> Engine<'p> {
                 logits[i * d.vocab + r] = fxv as i64;
             }
         }
-        logits
+        Ok(logits)
+    }
+}
+
+#[cfg(test)]
+mod kr6_tests {
+    use super::*;
+    use crate::pack::{Pack, ScaleKind, TensorQ};
+    use std::collections::BTreeMap;
+
+    fn tiny_pack() -> Pack {
+        let mut tensors = BTreeMap::new();
+        tensors.insert(
+            "model.embed_tokens.weight".to_string(),
+            TensorQ {
+                rows: 1,
+                cols: 2,
+                kind: ScaleKind::Scalar,
+                w8: vec![0, 0],
+                s: vec![1.0],
+            },
+        );
+        tensors.insert(
+            "lm".to_string(),
+            TensorQ {
+                rows: 1,
+                cols: 2,
+                kind: ScaleKind::Row,
+                w8: vec![0, 0],
+                s: vec![1.0],
+            },
+        );
+        tensors.insert(
+            "t".to_string(),
+            TensorQ {
+                rows: 1,
+                cols: 2,
+                kind: ScaleKind::Row,
+                w8: vec![1, 1],
+                s: vec![1.0],
+            },
+        );
+        let mut gains = BTreeMap::new();
+        gains.insert("model.norm.weight".to_string(), vec![1i64, 1]);
+        Pack {
+            tensors,
+            gains,
+            freqs_q: vec![0],
+            sqrt_hd_bits: 0,
+            lm_key: "lm".to_string(),
+            tied: false,
+        }
+    }
+
+    fn tiny_dims() -> Dims {
+        Dims {
+            h: 2,
+            l: 1,
+            nh: 1,
+            kvh: 1,
+            hd: 2,
+            rep: 1,
+            vocab: 1,
+            inter: 1,
+        }
+    }
+
+    #[test]
+    fn accumulation_overflow_is_typed_err() {
+        let pack = tiny_pack();
+        let eng = Engine::new(&pack, tiny_dims());
+        let err = eng
+            .gemm_acc(&[i64::MAX, 1], 1, 2, "t")
+            .expect_err("overflow must be rejected");
+        assert!(err.contains("overflow"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn replay_tail_bad_from_is_typed_err() {
+        let pack = tiny_pack();
+        let eng = Engine::new(&pack, tiny_dims());
+        let err = eng.replay_tail(&[0, 0], 0).expect_err("from=0 rejected");
+        assert!(err.contains("from"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn token_id_out_of_table_is_typed_err() {
+        let pack = tiny_pack();
+        let eng = Engine::new(&pack, tiny_dims());
+        let err = eng.forward(&[1]).expect_err("id 1 out of rows 1");
+        assert!(err.contains("out of embed range"), "unexpected error: {err}");
     }
 }

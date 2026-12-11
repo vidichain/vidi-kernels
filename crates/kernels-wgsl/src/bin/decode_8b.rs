@@ -1170,6 +1170,9 @@ fn embed(@builtin(global_invocation_id) gid: vec3<u32>) {
     let tok = idx / H;
     let j = idx % H;
     let row = u32(eids[tok]);
+    // KR-3: an out-of-range token id must not index other memory; the host
+    // also validates ids and rejects (typed) before dispatch.
+    if (((row + 1u) * H) > arrayLength(&ew8)) { return; }
     let v = (f64(ew8[row * H + j]) * es[row]) * egain[0];
     ex[idx] = i64(rne_f64(v));
 }
@@ -1738,6 +1741,10 @@ fn main() {
     // p0-8b embed = per-tensor quantization: s.bin is a single scalar; the 0.6B per-row case uses a per-row table
     #[allow(clippy::needless_range_loop)]
     for t in 0..n {
+        if ids[t] < 0 || (ids[t] as usize) >= w8_i8.len() / h_dim {
+            eprintln!("decode_8b: token id {} out of embed range (rows {})", ids[t], w8_i8.len() / h_dim);
+            std::process::exit(1);
+        }
         let row = ids[t] as usize;
         let s_row = if s_emb.len() == 1 {
             s_emb[0]
@@ -1794,6 +1801,7 @@ fn main() {
     let u_rawb = empty_buf(&device, (n * inter * 4) as u64, wgpu::BufferUsages::empty());
     let d_outb = empty_buf(&device, (n * h_dim * 8) as u64, wgpu::BufferUsages::empty());
     let err_b = empty_buf(&device, 4, wgpu::BufferUsages::empty());
+    queue.write_buffer(&err_b, 0, &[0u8; 4]); // KR-1: explicit zero
     let dummy_b = empty_buf(&device, 8, wgpu::BufferUsages::empty());
     let gdbg_b = empty_buf(&device, 64, wgpu::BufferUsages::empty());
     let qdbg_b = empty_buf(&device, 16, wgpu::BufferUsages::empty());
@@ -2607,6 +2615,13 @@ fn main() {
             &zero_f_b,
         );
     }
+            {
+                let eb = readback(&device, &queue, &err_b, 4);
+                if eb.iter().any(|&x| x != 0) {
+                    eprintln!("decode_8b: C5 overflow flag set by a WGSL kernel — reject (fail-closed)");
+                    std::process::exit(1);
+                }
+            }
     let lg = readback(&device, &queue, &logits_b, (n * vocab * 8) as u64);
     let exp_full = read(&dir.join("expected/logits.bin"));
     let exp_logits = exp_full[..(n * vocab * 8)].to_vec();

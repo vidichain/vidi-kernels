@@ -49,7 +49,7 @@ pub fn round_half_even_f32(x: f32) -> f32 {
 ///   a = clip(round_half_even_f32(f32(t) / f32(step)), ±32767)  ← fp32 trap #1
 /// Returns (integer values carried in f64, step).
 pub fn q16(t: &[i64]) -> (Vec<f64>, f64) {
-    let amax = t.iter().map(|v| v.abs()).max().unwrap_or(0);
+    let amax = t.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0);
     let step = f64::max(amax as f64 / 32767.0, 1e-12);
     let step32 = step as f32; // f64→f32: IEEE round-to-nearest-even (same as numpy np.float32(step))
     let mut a = Vec::with_capacity(t.len());

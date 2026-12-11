@@ -273,7 +273,7 @@ fn main() {
 
     // ---- full forward + snapshots (correctness gate)
     let t0 = Instant::now();
-    let (tape, logits, xs) = engine.forward_snapshots(&ids);
+    let (tape, logits, xs) = engine.forward_snapshots(&ids).expect("engine forward_snapshots");
     let full = t0.elapsed().as_secs_f64();
     let exp_tape: Vec<String> = man["expected"]["tape"]
         .as_array()
@@ -319,6 +319,7 @@ fn main() {
     // ---- tail replay curve
     println!("k_replay  from  seconds  %_of_full  tok/s  (tail tape+logits bit-exact cross-check)");
     for &k in &[0usize, 1, 2, 4, 7, 14, 21, 28] {
+        assert!(k <= dims.l, "k={k} exceeds layer count {}", dims.l);
         let from = dims.l - k;
         let x_init: &[i64] = if k == 0 {
             &xs[dims.l - 1]
@@ -326,7 +327,7 @@ fn main() {
             &xs[from - 1]
         };
         let t1 = Instant::now();
-        let (t_tail, lg_tail) = engine.replay_tail(x_init, from);
+        let (t_tail, lg_tail) = engine.replay_tail(x_init, from).expect("engine replay_tail");
         let dt = t1.elapsed().as_secs_f64();
         assert_eq!(&t_tail, &tape[from..], "tail tape diverged at k={k}");
         let tl: Vec<u8> = lg_tail.iter().flat_map(|v| v.to_le_bytes()).collect();
