@@ -2,10 +2,11 @@
 //! =========================================================================
 //! Object under reconciliation = production kernel bytes: the COMMON/SHADERS literals are extracted
 //! from src/main.rs at runtime (anchors `const COMMON: &str = r#"` / `const SHADERS: &str = r#"`,
-//! terminator `"#;`), and the sha256 fingerprint must equal `34a664a257aecaac` to proceed — if main.rs
+//! terminator `"#;`), and the sha256 fingerprint must equal the `PINNED_SHADER_FP` const below to
+//! proceed — if main.rs
 //! is modified (e.g. GPU small items) this fails closed; consciously update the fingerprint and re-run.
 //!
-//! Vector set: internal engineering archive attn_vectors_s2w/ (generator side PASS on vidi-dc; manifest carries
+//! Vector set: archived vector set attn_vectors_s2w/ (generator-side PASS; manifest carries
 //! contract formulas and per-file sha16; this side is read-only, using it after per-file fingerprint verification).
 //! Coverage: REAL 28 layers / PROXY14 4 layers (NH=40/KVH=8/REP=5, kh=h/5 mapping, not_14b_measured)
 //! / BOUND t=70/64/1 causal prefixes (non-whole-tile boundaries).

@@ -1,7 +1,7 @@
 //! Volume-2 gemm full-suite reconciliation side (REAL/PROXY14/BOUND + q16 accounting + gate pairs)
 //! =========================================================================
 //! Object under reconciliation = production kernel bytes (COMMON/SHADERS extracted from main.rs at runtime, dual-fingerprint assertions).
-//! Vector set: internal engineering archive gemm_vectors_14bshape/ (vidi-dc volume 2, 553 files; row-granularity
+//! Vector set: archived vector set gemm_vectors_14bshape/ (volume 2, 553 files; row-granularity
 //! int8 weight packs are k-major packed on this side, same scheme as main.rs). Scalar canon = per-directory .f64.bin.
 //! Weight sources: REAL = p0-06b pack; PROXY14 = p0-14b pack (read-only, first GPU exercise at 14B scale);
 //! BOUND = the suite's own w8.i8.bin.
@@ -76,7 +76,7 @@ fn main() {
         .unwrap_or_else(|_| crate_dir.join("..").join("..").join("vectors").join("p0-06b"));
     if !pack06.join("manifest.json").is_file() {
         eprintln!(
-            "recon_gemm: p0-06b vector set absent at {} — set VIDI_P0_06B_DIR to the internal archive copy; REAL rows cannot run (missing material, not a failure)",
+            "recon_gemm: p0-06b vector set absent at {} — set VIDI_P0_06B_DIR to a local archived copy; REAL rows cannot run (missing material, not a failure)",
             pack06.display()
         );
         std::process::exit(2);
@@ -951,7 +951,7 @@ fn main() {
                     b
                 }));
                 println!("proxy14/lm first difference: byte {nd} got={gv} exp={ev}");
-                println!("proxy14/lm python cross-proof: S[0,0]=56202499 s[0]=5.6902e-4 → rne(S*s/4096)=8 = this side's GPU output; the oracle file=1 contradicts the declared input×weight math = generator-side anomaly (second occurrence), pending vidi-dc review and regeneration");
+                println!("proxy14/lm python cross-proof: S[0,0]=56202499 s[0]=5.6902e-4 → rne(S*s/4096)=8 = this side's GPU output; the oracle file=1 contradicts the declared input×weight math = generator-side anomaly (second occurrence), pending review and regeneration");
             }
             let _ = errv;
             all_ok &= ok;

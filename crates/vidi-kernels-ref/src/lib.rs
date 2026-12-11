@@ -1,7 +1,8 @@
 //! vidi-kernels-ref — Rust CPU reference implementation (P0) of the W2 kernel semantic spec
 //! =========================================================================
-//! Sole semantic source: "W2 Kernel Semantic Spec v0.1.1" (spec document ships with the internal ops archive)
-//! Cross-check target: oracle (internal engineering archive w2_kernel/oracle_w2kernel_v01.py) (a413eb14ae7e6a51)
+//! Sole semantic source: "W2 Kernel Semantic Spec v0.1.1" (the spec document itself is not published;
+//! the semantics are pinned in-repo by the shipped oracle, the tables fingerprint and the vector manifests)
+//! Cross-check target: the frozen Python oracle shipped at tools/repro/oracle_w2kernel_v01.py (a413eb14ae7e6a51)
 //! Pass line: bit-identical against the oracle-generated vector set (tests/conformance.rs).
 //!
 //! Modules:

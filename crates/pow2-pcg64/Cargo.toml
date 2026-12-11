@@ -11,7 +11,7 @@ categories = ["algorithms", "science"]
 
 # pow2 = bit-exact Rust port of numpy's PCG64 + SeedSequence (testnet charter G1 gate; POW2 exercised early)
 # Algorithm authority = the numpy 2.4.6 sources (bit_generator.pyx / pcg64.h / pcg64.c / distributions.c) +
-# the KAT vectors/pow2-pcg64/kat.txt produced by official numpy (generator verify_pow2_gen_trace.py, internal engineering archive).
+# the KAT vectors/pow2-pcg64/kat.txt produced by official numpy (the generator script is not part of this repository).
 # Run the KAT: cargo run -p pow2-pcg64 --bin kat
 [dependencies]
 sha2 = "0.10"

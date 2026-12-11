@@ -6,7 +6,7 @@ NORMA mining form (simulated) -- seed -> prompt -> draws -> forward -> digest
 
 This corresponds to the "mining" column of the mining/service dual form in
 the W1 checklist section 8. The archived spike harness (run_spike.py H10 and
-tools/mining_sim.py in the internal engineering archive) shares this module,
+tools/mining_sim.py, neither part of this repository) shares this module,
 which is what guarantees both sides computed the same digest.
 """
 from __future__ import annotations

@@ -1,4 +1,4 @@
-//! [mine_8b — U4 mining-shape 100-nonce GPU measured harness · 8B recalibration (Qwen3-8B-Base genesis model); base = exact clone of mine_14b.rs with zero semantic changes, 2026-11-15 D12 §6 #5 remainder; 8B readout thresholds pre-registered (readout doc in internal ops archive)]
+//! [mine_8b — U4 mining-shape 100-nonce GPU measured harness · 8B recalibration (Qwen3-8B-Base genesis model); base = exact clone of mine_14b.rs with zero semantic changes, 2026-11-15; 8B readout thresholds pre-registered]
 //! Cloned from mine_14b.rs; WGSL shader constants preserved byte-for-byte, mine_14b.rs/decode_14b.rs themselves untouched.
 //! Changed surface = harness orchestration layer: MAX_N=388 buffers / n_run parameterized per forward / tape only for anchor unit F step 0 /
 //! last-row + full logits readback / sampler (SMP1 port) + draws (DRAW1 port) + digest (DIG1 convention) + verdict chain.
@@ -1484,7 +1484,7 @@ fn main() {
         .collect();
     let exp_logits_full = read(&dir.join("expected/logits.bin"));
 
-    // ---- U4 mining fixtures (pre-registered readout thresholds §1, in internal ops archive)
+    // ---- U4 mining fixtures (pre-registered readout thresholds §1)
     let u4dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/u4-mining");
     let mfix: serde_json::Value =
         serde_json::from_str(&String::from_utf8(read(&u4dir.join("fixtures.json"))).unwrap_or_else(|e| { eprintln!("mine_8b: input read: {e}"); std::process::exit(1); }))

@@ -1,9 +1,10 @@
 //! gemm full-suite reconciliation side, 8B volume (PROXY8 + q16 accounting + KAT) — isomorphic to recon_gemm.rs (2026-11-15)
 //! =========================================================================
-//! D12 amendment §6 #4. Object under reconciliation = production kernel bytes (COMMON/SHADERS extracted
-//! from main.rs at runtime, dual-fingerprint assertions = `00fa130e307ffdef` / `34a664a257aecaac`, the same
+//! Object under reconciliation = production kernel bytes (COMMON/SHADERS extracted
+//! from main.rs at runtime, dual-fingerprint assertions = the `PINNED_MAINRS_FP` / `PINNED_SHADER_FP`
+//! consts below, the same
 //! pin as the 14B recon — direct evidence the **kernel stack is untouched**; any kernel change fails closed on both sides).
-//! Vector set: internal engineering archive gemm_vectors_8bshape/ (vidi-dc 8B volume PROXY8, 2026-11-15).
+//! Vector set: archived vector set gemm_vectors_8bshape/ (8B volume PROXY8, 2026-11-15).
 //! Weight source: in-volume proxy8/pack/ (generator-side oracle WQ same-source row-wise quantization,
 //! per-file sha16 chain of custody; k-major packed on this side, main.rs scheme; 29 tensors incl. lm_head 151,936 rows).
 //! Suites: proxy8 4 sampled layers {0,12,24,35} × 7 calls (covering q/k/v ROWS=4096|1024 /

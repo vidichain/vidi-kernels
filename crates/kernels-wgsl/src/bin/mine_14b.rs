@@ -3,7 +3,7 @@
 // Licensed under the Apache License, Version 2.0 — see the LICENSE file
 // shipped alongside this crate. You may not use this file except in
 // compliance with the License.
-//! [mine_14b — U4 mining-shape 100-nonce GPU measured harness; readout thresholds pre-registered (in internal ops archive)]
+//! [mine_14b — U4 mining-shape 100-nonce GPU measured harness; readout thresholds pre-registered]
 //! Cloned from decode_14b v2 (5619f56313b657d1); WGSL shader constants preserved byte-for-byte, decode_14b.rs itself untouched.
 //! Changed surface = harness orchestration layer: MAX_N=388 buffers / n_run parameterized per forward / tape only for anchor unit F step 0 /
 //! last-row + full logits readback / sampler (SMP1 port) + draws (DRAW1 port) + digest (DIG1 convention) + verdict chain.
@@ -1587,7 +1587,7 @@ fn main() {
         ),
     };
 
-    // ---- U4 mining fixtures (pre-registered readout thresholds §1, in internal ops archive)
+    // ---- U4 mining fixtures (pre-registered readout thresholds §1)
     let u4dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/u4-mining");
     let mfix: serde_json::Value =
         serde_json::from_str(&String::from_utf8(read(&u4dir.join("fixtures.json"))).unwrap_or_else(|e| { eprintln!("mine_14b: input read: {e}"); std::process::exit(1); }))

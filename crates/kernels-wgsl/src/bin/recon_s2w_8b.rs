@@ -1,11 +1,11 @@
 //! S2W vector-set reconciliation side, 8B volume (scores2 + wsum) — verbatim-isomorphic to recon_s2w.rs (2026-11-15)
 //! =========================================================================
-//! D12 amendment §6 #4. Object under reconciliation = production kernel bytes: the COMMON/SHADERS literals
-//! are extracted from src/main.rs at runtime and the sha256 fingerprints must equal `6a78da2ad0de2d7c` (shader)
-//! / `88ec0002074ac810` (main.rs) to proceed — direct evidence that the **kernel stack is untouched**: this bin
+//! Object under reconciliation = production kernel bytes: the COMMON/SHADERS literals
+//! are extracted from src/main.rs at runtime and the sha256 fingerprints must equal the `PINNED_SHADER_FP`
+//! / `PINNED_MAINRS_FP` consts below to proceed — direct evidence that the **kernel stack is untouched**: this bin
 //! asserts the same pin as the 14B recon, so any kernel change fails closed on both sides at once.
 //!
-//! Vector set: internal engineering archive attn_vectors_s2w_8bshape/ (vidi-dc 8B volume PROXY8, 2026-11-15,
+//! Vector set: archived vector set attn_vectors_s2w_8bshape/ (8B volume PROXY8, 2026-11-15,
 //! manifest fe9a8d4b070ac42c). **NH=32/KVH=8/HD=128/REP=4** — a third GQA expansion mode exercised by neither
 //! 0.6B (REP=2) nor the 14B proxy (REP=5); the real parameter surface of the 8B genesis model.
 //! Reconciliation = scores2 output sc32 and wsum output attn i64 must be **byte-identical** to the expected files

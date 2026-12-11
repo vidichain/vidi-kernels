@@ -1,6 +1,6 @@
 //! Integer fixed-point primitives — verbatim port of the frozen norma_fx (all-integer, identical on every platform)
 //! =========================================================================
-//! Reference: internal engineering archive spike/kernels/norma_fx.py (frozen) + V24.t_* (torch port, bit-equivalent to it,
+//! Reference: tools/repro/kernels/norma_fx.py (frozen public export) + V24.t_* (torch port, bit-equivalent to it,
 //! proven by oracle [U]). Every overflow point uses wrapping ops to mirror numpy int64 silent-wraparound semantics.
 
 // Copyright 2026 The VIDI Project Authors

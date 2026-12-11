@@ -45,7 +45,7 @@ fn main() {
         .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/p0-06b"));
     if !dir.join("manifest.json").is_file() {
         eprintln!(
-            "route1_bench: p0-06b vector set absent at {} — set VIDI_P0_06B_DIR to the internal archive copy; skipping (missing material is not a failure)",
+            "route1_bench: p0-06b vector set absent at {} — set VIDI_P0_06B_DIR to a local archived copy; skipping (missing material is not a failure)",
             dir.display()
         );
         return;

@@ -1,7 +1,7 @@
 //! fx_tables constants + runtime fingerprint check (fail-closed)
 //! =========================================================================
-//! Sole source: internal engineering archive spike/kernels/fx_tables.py (table payload fingerprint c4ca085b62e6de28).
-//! Anyone can re-run spike/tools/gen_tables.py and compare the fingerprint; a mismatch = someone altered the tables = refuse to start.
+//! Sole source: tools/repro/kernels/fx_tables.py (table payload fingerprint c4ca085b62e6de28).
+//! Anyone can re-run tools/repro/gen_tables.py and compare the fingerprint; a mismatch = someone altered the tables = refuse to start.
 
 // Copyright 2026 The VIDI Project Authors
 // SPDX-License-Identifier: Apache-2.0

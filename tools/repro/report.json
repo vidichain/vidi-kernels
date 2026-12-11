@@ -193,7 +193,7 @@
     "verdict": "both machines all-green: harness gates G1/G2/G3 smoke+full double-pass; verifier G4 official fx.digest recompute 106/106; G5 structure (pow_digest all-unique, f_i != u_i, 8-bit hits 0/100 vs binomial 0.39 recorded honestly); G6 double-run bitwise (F+u0..u9 common=11)",
     "unit_wall_clock_median_u0_u99": {"4090_s": 5.645, "5070_12g_s": 9.890},
     "band": "8B preregistered: <5.6 exceeds / 5.6-10 expected / 10-17 partial / >17 not delivered -> both machines 'expected' (master 0.045s from the exceed line)",
-    "gpu_cpu_verification_ratio": {"4090": "120x", "5070_12g": "68.8x", "denominator": "D12 CPU derivation 680s (not measured, honestly labeled, never mixed)"},
+    "gpu_cpu_verification_ratio": {"4090": "120x", "5070_12g": "68.8x", "denominator": "CPU reference derivation 680s (not measured, honestly labeled, never mixed)"},
     "cross_machine_semantic_determinism": "106 units x (toks, logits_digest, pow_digest) master<->lab zero divergence (Win11/4090 vs Ubuntu/5070) -- the full mining chain is cross-machine bit-determinate"
   },
   "addendum_testnet_two_machine_v0_2026_11_16": {
