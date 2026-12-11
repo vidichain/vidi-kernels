@@ -1,8 +1,8 @@
 //! S2W vector-set reconciliation side, 8B volume (scores2 + wsum) — verbatim-isomorphic to recon_s2w.rs (2026-11-15)
 //! =========================================================================
 //! D12 amendment §6 #4. Object under reconciliation = production kernel bytes: the COMMON/SHADERS literals
-//! are extracted from src/main.rs at runtime and the sha256 fingerprints must equal `34a664a257aecaac` (shader)
-//! / `00fa130e307ffdef` (main.rs) to proceed — direct evidence that the **kernel stack is untouched**: this bin
+//! are extracted from src/main.rs at runtime and the sha256 fingerprints must equal `6a78da2ad0de2d7c` (shader)
+//! / `88ec0002074ac810` (main.rs) to proceed — direct evidence that the **kernel stack is untouched**: this bin
 //! asserts the same pin as the 14B recon, so any kernel change fails closed on both sides at once.
 //!
 //! Vector set: internal engineering archive attn_vectors_s2w_8bshape/ (vidi-dc 8B volume PROXY8, 2026-11-15,
@@ -24,8 +24,8 @@
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-const PINNED_SHADER_FP: &str = "6a78da2ad0de2d7c";
-const PINNED_MAINRS_FP: &str = "88ec0002074ac810"; // main.rs baseline re-pinned after the C5 overflow-flag readback + embed bounds pass
+const PINNED_SHADER_FP: &str = "f08ead5d5c24dfd0";
+const PINNED_MAINRS_FP: &str = "85593eb6640237db"; // main.rs baseline re-pinned after the C5 overflow-flag readback + embed bounds pass
 
 /// Resolve the vector-set root: CLI argument > VIDI_VECTOR_ROOT > this repo's vectors/.
 fn vector_root(crate_dir: &Path) -> PathBuf {

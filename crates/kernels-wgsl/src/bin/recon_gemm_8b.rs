@@ -24,8 +24,8 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-const PINNED_SHADER_FP: &str = "6a78da2ad0de2d7c";
-const PINNED_MAINRS_FP: &str = "88ec0002074ac810"; // main.rs baseline re-pinned after the C5 overflow-flag readback + embed bounds pass
+const PINNED_SHADER_FP: &str = "f08ead5d5c24dfd0";
+const PINNED_MAINRS_FP: &str = "85593eb6640237db"; // main.rs baseline re-pinned after the C5 overflow-flag readback + embed bounds pass
 
 /// Resolve the vector-set root: CLI argument > VIDI_VECTOR_ROOT > this repo's vectors/.
 fn vector_root(crate_dir: &Path) -> PathBuf {
@@ -681,10 +681,9 @@ fn main() {
             .as_chunks::<4>().0.iter()
             .map(|c| i32::from_le_bytes(*c))
             .collect();
-        let amax = hfx_i32
-            .iter()
-            .fold(0.0f64, |a, &v| a.max((v as f64).abs()))
-            .to_bits() as u32;
+        // KR-14: magnitude in the u32 domain (the K-2 rule): |INT32_MIN| is
+        // 2^31, which an f64->u32 bit truncation cannot express.
+        let amax = hfx_i32.iter().fold(0u32, |a, &v| a.max(v.unsigned_abs()));
         let t_n = p["T"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm_8b: json: T: missing or wrong type"); std::process::exit(1); }) as usize;
         let rows_n = p["ROWS"].as_u64().unwrap_or_else(|| { eprintln!("recon_gemm_8b: json: ROWS: missing or wrong type"); std::process::exit(1); }) as usize;
         println!(

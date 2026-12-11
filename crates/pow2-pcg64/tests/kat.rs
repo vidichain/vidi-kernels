@@ -5,7 +5,7 @@
 
 #[test]
 fn pow2_kat_g1_under_cargo_test() {
-    let exe = env!("CARGO_BIN_EXE_kat");
+    let exe = env!("CARGO_BIN_EXE_pow2-kat");
     let out = std::process::Command::new(exe)
         .output()
         .expect("failed to spawn the pow2 kat binary");

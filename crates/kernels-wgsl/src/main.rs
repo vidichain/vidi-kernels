@@ -424,7 +424,9 @@ fn gemm2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) li
     // i32-path switch: IN_I64==0 and (mode 0 always true = contract domain; mode 3 consults the amax gate)
     let use32 = (IN_I64 == 0u) && ((MODE != 3u) || (h_amax[0] <= GATE));
     // m0 4-t batching: host flag h_prm[10] (P1_M0T4=0 falls back to the old path) + contract domain + full-block window + T%4==0
-    let fast4t = (IN_I64 == 0u) && (MODE == 0u) && (WIN == 512u) && ((T & 3u) == 0u) && (h_prm[10] == 1u);
+    // KR-14 tail-row guard: the 4-wide store block assumes ROWS is a multiple
+    // of 4; a non-aligned ROWS falls back to the old path (default-off flag).
+    let fast4t = (IN_I64 == 0u) && (MODE == 0u) && (WIN == 512u) && ((T & 3u) == 0u) && ((ROWS & 3u) == 0u) && (h_prm[10] == 1u);
     var tile = wid.x;
     loop {
         if (tile >= ntile) { break; }
