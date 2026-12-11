@@ -579,7 +579,7 @@ impl<'p> Engine<'p> {
             .pack
             .tensors
             .get(&(p.clone() + "self_attn.o_proj.weight"))
-            .expect("o_proj")
+            .ok_or_else(|| format!("{p}o_proj tensor missing"))?
             .s;
         let mut x_attn = x.clone();
         for i in 0..t {
@@ -627,7 +627,7 @@ impl<'p> Engine<'p> {
             .pack
             .tensors
             .get(&(p.clone() + "mlp.down_proj.weight"))
-            .expect("down")
+            .ok_or_else(|| format!("{p}down_proj tensor missing"))?
             .s;
         let mut x_mlp = x.clone();
         for i in 0..t {
@@ -680,7 +680,7 @@ impl<'p> Engine<'p> {
             .pack
             .tensors
             .get(self.pack.lm_key.as_str())
-            .expect("lm");
+            .ok_or_else(|| format!("lm tensor {} missing", self.pack.lm_key))?;
         let mut logits = vec![0i64; t * d.vocab];
         for i in 0..t {
             for r in 0..d.vocab {
