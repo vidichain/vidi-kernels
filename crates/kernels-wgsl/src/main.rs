@@ -303,6 +303,8 @@ fn q16quant(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (idx == 0u) { qstep[0] = step; }
     let step32 = cvt_f64_f32(step);   // builtin f64→f32 truncates; must use the correctly-rounded conversion (trap-1 fix)
     let q32 = div_f32(f32(qqin[idx]), step32);   // IEEE-exact division (trap 1 + Vulkan FDiv tolerance, both)
+    // diagnostic tap (idx 3446), non-consensus: writes a fixed element to the
+    // debug buffer only; no consensus output depends on it.
     if (idx == 3446u) { qdbg[0] = bitcast<u32>(q32); qdbg[1] = bitcast<u32>(rne_f32(q32)); qdbg[2] = bitcast<u32>(step32); qdbg[3] = bitcast<u32>(f32(qqin[idx])); }
     let a32 = clamp(rne_f32(q32), f32(-32767.0), f32(32767.0));
     qout[idx] = i32(a32);
