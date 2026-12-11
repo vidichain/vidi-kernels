@@ -274,7 +274,7 @@ fn q16amax(@builtin(global_invocation_id) gid: vec3<u32>) {
     let base = row * K;
     var amax: u32 = 0u;
     for (var j: u32 = 0u; j < K; j++) {
-        // 34zA2 K-2: magnitude in the u32 domain. abs(i32) returns the
+        // K-2: magnitude in the u32 domain. abs(i32) returns the
         // negative at INT_MIN and the compare then skips it; the unsigned
         // two's-complement negation keeps |INT_MIN| = 2^31 exactly.
         let x = qin[base + j];
@@ -297,7 +297,7 @@ fn q16quant(@builtin(global_invocation_id) gid: vec3<u32>) {
     let idx = gid.x;
     let NE = qprm2[0];
     if (idx >= NE) { return; }
-    // 34zA2 K-2: qamax2 carries the u32 magnitude now; sign-extension via
+    // K-2: qamax2 carries the u32 magnitude now; sign-extension via
     // bitcast<i32> would turn |INT_MIN| into a negative step.
     let step: f64 = max(f64(qamax2[0]) / 32767.0, f64(1e-12));
     if (idx == 0u) { qstep[0] = step; }
@@ -1035,7 +1035,7 @@ fn q16amax2(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id)
     let base = row * K;
     var amax: u32 = 0u;
     for (var j = lid.x; j < K; j += 256u) {
-        // 34zA2 K-2: same u32 sign-magnitude rule as q16amax — see there.
+        // K-2: same u32 sign-magnitude rule as q16amax — see there.
         let x = qin[base + j];
         let ux = bitcast<u32>(x);
         let m = select(ux, 0u - ux, x < 0);
@@ -1307,7 +1307,7 @@ fn main() {
         .collect();
 
     // ---- Constants
-    // 34zA2 K-1: fingerprint the table constants at startup, fail-closed.
+    // K-1: fingerprint the table constants at startup, fail-closed.
     if let Err(e) = vidi_kernels_ref::tables::verify_tables() {
         eprintln!("kernels-wgsl: fx_tables: {e}");
         std::process::exit(1);
@@ -1321,7 +1321,7 @@ fn main() {
         .map(|v| v.as_i64().unwrap_or_else(|| { eprintln!("kernels-wgsl: json: freqs_q: missing or wrong type"); std::process::exit(1); }))
         .collect();
     let chain = sqrt_chain_host();
-    // 34zA2 K-1: constants from the ONE table source (vidi-kernels-ref).
+    // K-1: constants from the ONE table source (vidi-kernels-ref).
     let atan: [i32; 32] =
         std::array::from_fn(|i| vidi_kernels_ref::tables::CORDIC_ATAN[i] as i32);
     let pi: i64 = vidi_kernels_ref::tables::PI;
@@ -1342,18 +1342,18 @@ fn main() {
     ));
 
     // ---- Device
-    // 34zP16 (wgpu 30): headless InstanceDescriptor (Default removed at v28)
+    // (wgpu 30): headless InstanceDescriptor (Default removed at v28)
     // and the DX12 shader compiler pinned to Fxc - same shader codegen as
     // the 0.20 era; Auto would introduce a DXC/FXC fallback face (dispatch
     // ruling 2026-12-03: bit-exactness variable held fixed).
     let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
     instance_desc.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
-    let instance = wgpu::Instance::new(instance_desc); // 34zP16: wgpu 30 takes InstanceDescriptor by value
+    let instance = wgpu::Instance::new(instance_desc); // wgpu 30 takes InstanceDescriptor by value
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: None,
         force_fallback_adapter: false,
-        apply_limit_buckets: false, // 34zP16: real adapter limits (0.20 behavior), no bucketing
+        apply_limit_buckets: false, // real adapter limits (0.20 behavior), no bucketing
     }))
     .unwrap_or_else(|e| {
             eprintln!("kernels-wgsl: no adapter: {e}"); std::process::exit(1);
@@ -1383,7 +1383,7 @@ fn main() {
                 },
             required_limits: limits,
         
-            ..Default::default() // 34zP16: experimental_features/memory_hints/trace at wgpu 30 defaults
+            ..Default::default() // experimental_features/memory_hints/trace at wgpu 30 defaults
         }
     ))
     .unwrap_or_else(|e| {
@@ -1399,9 +1399,9 @@ fn main() {
             label: Some(entry),
             layout: None,
             module,
-            entry_point: Some(entry), // 34zP16: Option<&str> at wgpu 23+
+            entry_point: Some(entry), // Option<&str> at wgpu 23+
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            cache: None, // 34zP16: wgpu 22+ pipeline cache field
+            cache: None, // wgpu 22+ pipeline cache field
         })
     };
     let mut pipelines = HashMap::new();
@@ -1438,7 +1438,7 @@ fn main() {
             mapped_at_creation: true,
         });
         if !bytes.is_empty() {
-            b.slice(0..bytes.len() as u64).get_mapped_range_mut().expect("buffer map").copy_from_slice(bytes); // 34zP16: wgpu 29+ write views are WriteOnly - map the sub-range instead
+            b.slice(0..bytes.len() as u64).get_mapped_range_mut().expect("buffer map").copy_from_slice(bytes); // wgpu 29+ write views are WriteOnly - map the sub-range instead
         }
         b.unmap();
         b

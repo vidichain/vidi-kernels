@@ -13,7 +13,7 @@
 //! Run: cargo run --release -p kernels-cuda --bin kat
 
 fn main() {
-    // 34zA2 K-1: fingerprint the non-linear table constants before any
+    // K-1: fingerprint the non-linear table constants before any
     // dispatch — a mismatch refuses to run instead of accepting a KAT whose
     // host reference would be built on altered tables.
     if let Err(e) = vidi_kernels_ref::tables::verify_tables() {
@@ -38,7 +38,7 @@ fn main() {
             std::process::exit(1);
         }
     }
-    // 34zA2 K-2: q16 with INT32_MIN — the u32 sign-magnitude amax path,
+    // K-2: q16 with INT32_MIN — the u32 sign-magnitude amax path,
     // compared bit-exactly against the production CPU oracle.
     match kernels_cuda::kat_q16_intmin() {
         Ok(detail) => {

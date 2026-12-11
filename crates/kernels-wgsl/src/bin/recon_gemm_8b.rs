@@ -24,8 +24,8 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-const PINNED_SHADER_FP: &str = "5d0c044d491e295a";
-const PINNED_MAINRS_FP: &str = "daaa86810765edd7"; // main.rs baseline re-pinned after the C5 overflow-flag readback + embed bounds pass
+const PINNED_SHADER_FP: &str = "fc9696216f6697cc";
+const PINNED_MAINRS_FP: &str = "a7c4ae9cfde4a826"; // main.rs baseline re-pinned after the C5 overflow-flag readback + embed bounds pass
 
 /// Resolve the vector-set root: CLI argument > VIDI_VECTOR_ROOT > this repo's vectors/.
 fn vector_root(crate_dir: &Path) -> PathBuf {
@@ -121,18 +121,18 @@ fn main() {
     );
 
     // ---- Device ----
-    // 34zP16 (wgpu 30): headless InstanceDescriptor (Default removed at v28)
+    // (wgpu 30): headless InstanceDescriptor (Default removed at v28)
     // and the DX12 shader compiler pinned to Fxc - same shader codegen as
     // the 0.20 era; Auto would introduce a DXC/FXC fallback face (dispatch
     // ruling 2026-12-03: bit-exactness variable held fixed).
     let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
     instance_desc.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
-    let instance = wgpu::Instance::new(instance_desc); // 34zP16: wgpu 30 takes InstanceDescriptor by value
+    let instance = wgpu::Instance::new(instance_desc); // wgpu 30 takes InstanceDescriptor by value
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: None,
         force_fallback_adapter: false,
-        apply_limit_buckets: false, // 34zP16: real adapter limits (0.20 behavior), no bucketing
+        apply_limit_buckets: false, // real adapter limits (0.20 behavior), no bucketing
     }))
     .unwrap_or_else(|e| {
             eprintln!("recon_gemm_8b: no adapter: {e}"); std::process::exit(1);
@@ -160,7 +160,7 @@ fn main() {
                 ..Default::default()
             },
         
-            ..Default::default() // 34zP16: experimental_features/memory_hints/trace at wgpu 30 defaults
+            ..Default::default() // experimental_features/memory_hints/trace at wgpu 30 defaults
         }
     ))
     .unwrap_or_else(|e| {
@@ -174,33 +174,33 @@ fn main() {
         label: Some("gemm2"),
         layout: None,
         module: &module,
-        entry_point: Some("gemm2"), // 34zP16: Option<&str> at wgpu 23+
+        entry_point: Some("gemm2"), // Option<&str> at wgpu 23+
         compilation_options: wgpu::PipelineCompilationOptions::default(),
-        cache: None, // 34zP16: wgpu 22+ pipeline cache field
+        cache: None, // wgpu 22+ pipeline cache field
     });
     let pipe_gemm2i = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("gemm2i"),
         layout: None,
         module: &module,
-        entry_point: Some("gemm2i"), // 34zP16: Option<&str> at wgpu 23+
+        entry_point: Some("gemm2i"), // Option<&str> at wgpu 23+
         compilation_options: wgpu::PipelineCompilationOptions::default(),
-        cache: None, // 34zP16: wgpu 22+ pipeline cache field
+        cache: None, // wgpu 22+ pipeline cache field
     });
     let pipe_q16amax2 = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("q16amax2"),
         layout: None,
         module: &module,
-        entry_point: Some("q16amax2"), // 34zP16: Option<&str> at wgpu 23+
+        entry_point: Some("q16amax2"), // Option<&str> at wgpu 23+
         compilation_options: wgpu::PipelineCompilationOptions::default(),
-        cache: None, // 34zP16: wgpu 22+ pipeline cache field
+        cache: None, // wgpu 22+ pipeline cache field
     });
     let pipe_q16quant = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("q16quant"),
         layout: None,
         module: &module,
-        entry_point: Some("q16quant"), // 34zP16: Option<&str> at wgpu 23+
+        entry_point: Some("q16quant"), // Option<&str> at wgpu 23+
         compilation_options: wgpu::PipelineCompilationOptions::default(),
-        cache: None, // 34zP16: wgpu 22+ pipeline cache field
+        cache: None, // wgpu 22+ pipeline cache field
     });
 
     fn storage_buf(device: &wgpu::Device, bytes: &[u8]) -> wgpu::Buffer {
@@ -213,7 +213,7 @@ fn main() {
             mapped_at_creation: true,
         });
         if !bytes.is_empty() {
-            b.slice(0..bytes.len() as u64).get_mapped_range_mut().expect("buffer map").copy_from_slice(bytes); // 34zP16: wgpu 29+ write views are WriteOnly - map the sub-range instead
+            b.slice(0..bytes.len() as u64).get_mapped_range_mut().expect("buffer map").copy_from_slice(bytes); // wgpu 29+ write views are WriteOnly - map the sub-range instead
         }
         b.unmap();
         b

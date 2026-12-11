@@ -31,11 +31,11 @@ fn shader_fp(path: &str) -> String {
 fn shader_sources_are_pinned() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
     let cases = [
-        (format!("{root}/main.rs"), "5d0c044d491e295a"),
-        (format!("{root}/bin/mine_8b.rs"), "9877f5a3697759c2"),
-        (format!("{root}/bin/mine_14b.rs"), "9877f5a3697759c2"),
-        (format!("{root}/bin/decode_8b.rs"), "b30758206a12c071"),
-        (format!("{root}/bin/decode_14b.rs"), "b30758206a12c071"),
+        (format!("{root}/main.rs"), "fc9696216f6697cc"),
+        (format!("{root}/bin/mine_8b.rs"), "361d59584e6581ab"),
+        (format!("{root}/bin/mine_14b.rs"), "361d59584e6581ab"),
+        (format!("{root}/bin/decode_8b.rs"), "8a5a71cb5d47d34e"),
+        (format!("{root}/bin/decode_14b.rs"), "8a5a71cb5d47d34e"),
     ];
     for (path, want) in cases {
         assert_eq!(

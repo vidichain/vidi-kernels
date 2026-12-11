@@ -75,7 +75,7 @@ extern "system" {
         stream: *mut c_void,
     ) -> CUresult;
     fn cuMemHostAlloc(p: *mut *mut c_void, size: usize, flags: u32) -> CUresult;
-    #[allow(dead_code)] // binding kept for the pinned-host teardown face, 34zP96
+    #[allow(dead_code)] // binding kept for the pinned-host teardown face, 
     fn cuMemFreeHost(p: *mut c_void) -> CUresult;
     fn cuMemFree_v2(ptr: u64) -> CUresult;
 }
@@ -94,7 +94,7 @@ fn ck(code: CUresult, what: &str) {
     }
 }
 
-/// Runtime-path twin of [`ck`] for error-PROPAGATION sites (34zV1 V9): same
+/// Runtime-path twin of [`ck`] for error-PROPAGATION sites (V9): same
 /// message shape, but returns Err instead of panicking, so a GPU-process
 /// failure reaches the miner as a typed error and the process exits
 /// gracefully (no force-kill, no panic inside the GPU process).
@@ -224,7 +224,7 @@ impl Buf {
     /// G19 Phase 2: stream-ordered H2D from PINNED host memory. `data` must
     /// stay valid until the copy completes (the caller gates reuse via the
     /// upload_done event recorded on the same stream after this call).
-    /// 34zV1 (V9): returns Err instead of panicking — an upload failure is a
+    /// (V9): returns Err instead of panicking — an upload failure is a
     /// typed error the miner can exit on gracefully.
     fn upload_async(&self, data: &[u8], stream: *mut c_void) -> Result<(), String> {
         if data.len() > self.bytes {
@@ -645,7 +645,7 @@ pub struct Forward {
     // is inert while `streaming` is false — the non-streaming behavior is
     // byte-for-byte the pre-Phase-2 behavior).
     streaming: bool,
-    /// 34zM1 §7-3: tensors resident as packed int4 nibbles (k_gemm_i4); the
+    /// §7-3: tensors resident as packed int4 nibbles (k_gemm_i4); the
     /// set names the i4r tensors — embed (i8t) rides the byte paths as usual.
     i4_fmts: std::collections::HashSet<String>,
     /// true = read layer tensors from the pack files at upload time (low-RAM
@@ -688,7 +688,7 @@ impl Forward {
                 .map_err(|e| format!("manifest.json: {e}"))?,
         )
         .map_err(|e| format!("manifest.json: {e}"))?;
-        // 34zM1: i4 packs carry their expected face in a side manifest — merge
+        // i4 packs carry their expected face in a side manifest — merge
         // it so the startup reconciliation sees a uniform shape.
         let i4 = man.get("quant").and_then(|v| v.as_str()) == Some("i4v1");
         if i4 {
@@ -764,7 +764,7 @@ impl Forward {
             .to_string();
         let i4 = quant == "i4v1";
         if i4 {
-            // p14-i4 (34zM1): gains.i64.bin is one concatenated file; the
+            // p14-i4 (): gains.i64.bin is one concatenated file; the
             // manifest's gains_order + gains.counts carry the write order and
             // the per-face element counts explicitly (cross-language ordering
             // lesson — never re-derive an order from container defaults).
@@ -819,7 +819,7 @@ impl Forward {
                 ids_bytes.len()
             ));
         }
-        #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 34zP96
+        #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 
         let ids: Vec<i64> = ids_bytes
             .chunks_exact(8)
             .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
@@ -844,7 +844,7 @@ impl Forward {
             })
             .collect::<Result<Vec<i64>, String>>()?;
         let chain = sqrt_chain_host();
-        // 34zA2 K-1: constants from the ONE table source (vidi-kernels-ref);
+        // K-1: constants from the ONE table source (vidi-kernels-ref);
         // the kat binary fingerprints them at startup before any dispatch.
         let atan: [i32; 32] =
             std::array::from_fn(|i| vidi_kernels_ref::tables::CORDIC_ATAN[i] as i32);
@@ -895,7 +895,7 @@ impl Forward {
         let mut tb_s: HashMap<String, Buf> = HashMap::new();
         let mut tcount = 0;
         let mut wbytes: usize = 0;
-        // 34zV2 (V3): pack fingerprint hasher — the shared byte recipe over
+        // (V3): pack fingerprint hasher — the shared byte recipe over
         // the EXACT loaded face (tensors in manifest order, then gains).
         let mut wqh = sha2::Sha256::new();
         // G19 Phase 2: in streaming mode the layer projection tensors skip
@@ -915,7 +915,7 @@ impl Forward {
             let is_layer_proj = name.starts_with("model.layers.");
             let sani = name.replace('/', "__");
             let (wb, sb) = if i4 {
-                // p14-i4 (34zM1 §7-3): the tensor stays resident as PACKED
+                // p14-i4 (§7-3): the tensor stays resident as PACKED
                 // nibbles — no host expansion (that is the entire VRAM point).
                 // Spans come from the manifest index; scale rows from the
                 // explicit order array (embed i8t occupies one slot).
@@ -1004,7 +1004,7 @@ impl Forward {
                     try_read(&pack_dir.join(format!("expected/pack/{sani}.s.bin")))?,
                 )
             };
-            // 34zV2 (V3): feed the pack fingerprint — the shared byte recipe
+            // (V3): feed the pack fingerprint — the shared byte recipe
             // (vidi-kernels-ref/pack.rs) over the loaded bytes.
             let (rows, cols) = tensor_shape(index, name)?;
             vidi_kernels_ref::pack::wq_update_tensor_bytes(&mut wqh, name, rows, cols, &wb, &sb);
@@ -1047,7 +1047,7 @@ impl Forward {
             b.upload(bytes);
             gains.insert(name.clone(), b);
         }
-        // 34zV2 (V3): gains face + the manifest pin comparison — the loaded
+        // (V3): gains face + the manifest pin comparison — the loaded
         // byte face must reproduce manifest.pack.wq exactly (fail-closed:
         // a swapped/truncated/edited tensor cannot load).
         let mut gnames: Vec<&String> = gains_host.keys().collect();
@@ -1271,7 +1271,7 @@ impl Forward {
         if streaming {
             fwd.streaming_setup()?;
         }
-        // 34zV2 (V3): the end-to-end startup KAT — ONE taped prefill over the
+        // (V3): the end-to-end startup KAT — ONE taped prefill over the
         // pack's pinned ids, compared against manifest.expected (per-layer
         // tape sha16 anchors + the logits sha16). Fail-closed: a pack whose
         // compute face does not reproduce its own golden anchors refuses to
@@ -1281,7 +1281,7 @@ impl Forward {
         Ok(fwd)
     }
 
-    /// 34zV2 (V3): the end-to-end startup KAT — one taped prefill over the
+    /// (V3): the end-to-end startup KAT — one taped prefill over the
     /// pack's pinned ids, compared against manifest.expected: every tape
     /// anchor (sha16, order-pinned) and the logits digest. This is the face
     /// the GEMM-level KAT cannot cover: it pins the WHOLE forward path
@@ -1308,7 +1308,7 @@ impl Forward {
             .and_then(|v| v.as_str())
             .ok_or_else(|| "manifest field 'expected.logits.sha16' missing".to_string())?
             .to_string();
-        #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 34zP96
+        #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 
         let ids: Vec<i64> = try_read(&self.pack_dir_buf.join("ids.i64.bin"))?
             .chunks_exact(8)
             .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
@@ -1363,7 +1363,7 @@ impl Forward {
             // immediately: the pre-slot state is "compute done".
             ck(unsafe { cuEventRecord(self.compute_done[i], self.gpu.s0) }, "compute_done seed");
         }
-        // per-layer staging bytes (34zV2: exact per-tensor sum). q/k/v/o/gate/
+        // per-layer staging bytes (exact per-tensor sum). q/k/v/o/gate/
         // up/down rows are qd, kvd, kvd, h, it, it, h against cols h, h, h, qd,
         // h, h, it — so w8 = h*(2*qd + 2*kvd + 3*it) and scales = 8*(qd + 2*kvd
         // + 2*h + 2*it). The old formula wrote the o_proj term as h*h, exact
@@ -1533,7 +1533,7 @@ impl Forward {
     }
 
     // norm wrapper
-    #[allow(clippy::too_many_arguments)] // kernel-launcher signature, 34zP96
+    #[allow(clippy::too_many_arguments)] // kernel-launcher signature, 
     fn norm(
         &self,
         in32: &Buf,
@@ -1574,7 +1574,7 @@ impl Forward {
     }
 
     // gemm wrapper
-    #[allow(clippy::too_many_arguments)] // kernel-launcher signature, 34zP96
+    #[allow(clippy::too_many_arguments)] // kernel-launcher signature, 
     fn gemm(
         &self,
         in32: &Buf,
@@ -1609,7 +1609,7 @@ impl Forward {
         let s = self.tb_s.get(wname).unwrap();
         // [a] G16 round 2: the tiled twin needs whole 16-token x 64-row tiles;
         // every other shape keeps the round-1 per-output kernel (same math).
-        // 34zM1 §7-3: int4-resident tensors run the nibble-unpack twin (v1
+        // §7-3: int4-resident tensors run the nibble-unpack twin (v1
         // for every shape — no tiled i4 twin in the spike).
         let (kname, threads) = if self.i4_fmts.contains(wname) {
             ("gemm_i4", trows * rows)
@@ -1651,7 +1651,7 @@ impl Forward {
     /// tape=Some records the tape + prints/asserts anchors (correctness run);
     /// None is pure compute with zero downloads (bench/miner path — P2_TRACE
     /// still prints, exactly as the former closure did). Returns Err (never
-    /// panics) on a streaming layer-upload failure — 34zV1 (V9): the miner
+    /// panics) on a streaming layer-upload failure — (V9): the miner
     /// turns it into a graceful exit.
     pub fn run(&mut self, mut tape: Option<&mut Vec<String>>) -> Result<(), String> {
         let rec = tape.is_some();
@@ -1697,7 +1697,7 @@ impl Forward {
             *self.x_in_bytes.borrow_mut() = Some(xb);
             println!("L0 x_in {x_in_hash}");
             if self.trace {
-                // 34zM1: the constant is the p0-14b INT8-face oracle x_in. An
+                // the constant is the p0-14b INT8-face oracle x_in. An
                 // int4 pack carries a different face, so this literal only
                 // guards the int8 reference path; the i4 face's authoritative
                 // check is the tape/logits reconciliation below.
@@ -1750,7 +1750,7 @@ impl Forward {
                         }
                     }
                     if let Err(e) = self.kick_layer_upload(li, slot) {
-                        // 34zV1 (V9): typed error out of the GPU process, never
+                        // (V9): typed error out of the GPU process, never
                         // a panic — the miner exits gracefully.
                         return Err(format!("streaming resync upload failed: {e}"));
                     }
@@ -1797,7 +1797,7 @@ impl Forward {
                             "s1 wait compute_done",
                         );
                         if let Err(e) = self.kick_layer_upload(li + 1, ns) {
-                            // 34zV1 (V9): typed error out of the GPU process,
+                            // (V9): typed error out of the GPU process,
                             // never a panic — the miner exits gracefully.
                             return Err(format!("streaming upload failed: {e}"));
                         }
@@ -2198,7 +2198,7 @@ impl Forward {
                 if li == 0 {
                     *self.tape0_bytes.borrow_mut() = Some(xb.clone());
                 }
-                // 34zM1 spike: VIDI_TAPE_DUMP=<dir> writes the raw per-layer x
+                // spike: VIDI_TAPE_DUMP=<dir> writes the raw per-layer x
                 // (i64 LE, T×H) so the oracle side can walk the same layer with
                 // element-level forensics.
                 if let Ok(d) = std::env::var("VIDI_TAPE_DUMP") {
@@ -2263,7 +2263,7 @@ impl Forward {
     /// little-endian on the wire only through this Vec). The block-bound
     /// overflow guard is checked fail-closed before anything is returned —
     /// a tripped guard is a hard Err, never silently degraded logits; a
-    /// streaming upload failure is likewise an Err (34zV1 V9).
+    /// streaming upload failure is likewise an Err (V9).
     pub fn logits(&mut self) -> Result<Vec<i64>, String> {
         Ok(self.logits_with_tape()?.0)
     }
@@ -2279,14 +2279,14 @@ impl Forward {
         let err = u32::from_le_bytes(self.err_b.download().try_into().unwrap());
         ck(unsafe { cuCtxSynchronize() }, "logits sync");
         if let Some(msg) = guard_failure(err) {
-            // 34zV1 (V9): typed error, never a panic inside the GPU process.
+            // (V9): typed error, never a panic inside the GPU process.
             return Err(msg);
         }
         let raw = self.logits_b.download();
         // Option A: i32 device rows widen back to the i64 Vec — the returned
         // VALUES (and therefore the digest input bytes) are identical to the
         // i64 face, so the caller signatures and the digest contract hold.
-        #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defenses below, 34zP96
+        #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defenses below, 
         let lg: Vec<i64> = if self.logits_i32 {
             raw.chunks_exact(4)
                 .map(|c| i64::from(i32::from_le_bytes(c.try_into().unwrap())))
@@ -2361,7 +2361,7 @@ pub fn guard_failure(err: u32) -> Option<String> {
     }
 }
 
-/// 34zV2 (V3): the [rows, cols] a manifest weights.index entry carries —
+/// (V3): the [rows, cols] a manifest weights.index entry carries —
 /// the wq recipe hashes "(rows, cols)" per tensor.
 fn tensor_shape(
     index: &serde_json::Map<String, serde_json::Value>,
@@ -2386,7 +2386,7 @@ fn tensor_shape(
     Ok((r, c))
 }
 
-/// 34zV2: per-layer streaming staging bytes (w8, scales) from the manifest
+/// per-layer streaming staging bytes (w8, scales) from the manifest
 /// dims — the exact per-tensor sum (see `streaming_setup`); extracted pure so
 /// the formula stays unit-pinned for both pack shapes.
 pub fn staging_bytes_for(h: usize, qd: usize, kvd: usize, it: usize) -> (usize, usize) {
@@ -2409,7 +2409,7 @@ pub fn check_set_ids(pack_dir: &Path) -> Result<(), String> {
     let n = jusize(&man, "n_tokens")?;
     let mut fwd = Forward::load(pack_dir, n)?;
     let ids_bytes = try_read(&pack_dir.join("ids.i64.bin"))?;
-    #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 34zP96
+    #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 
     let ids: Vec<i64> = ids_bytes
         .chunks_exact(8)
         .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
@@ -2417,7 +2417,7 @@ pub fn check_set_ids(pack_dir: &Path) -> Result<(), String> {
     fwd.set_ids(&ids)?;
     let lg = fwd.logits()?;
     let exp_bytes = try_read(&pack_dir.join("expected/logits.bin"))?;
-    #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 34zP96
+    #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 
     let exp: Vec<i64> = exp_bytes
         .chunks_exact(8)
         .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
@@ -2496,7 +2496,7 @@ pub fn run_prototype() {
     let secs = t0.elapsed().as_secs_f64();
     // Option A: widen i32 device rows back to the i64 byte face so the
     // comparison below stays byte-for-byte against expected/logits.bin.
-    #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 34zP96
+    #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 
     let lg = if fwd.logits_i32 {
         let raw = fwd.logits_b.download();
         raw.chunks_exact(4)
@@ -2546,7 +2546,7 @@ pub fn run_prototype() {
         for i in 0..4 {
             let row = &lg[i * vocab * 8..(i + 1) * vocab * 8];
             let mut best = (i64::MIN, 0usize);
-            #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 34zP96
+            #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 
             for (j, c) in row.chunks_exact(8).enumerate() {
                 let x = i64::from_le_bytes(c.try_into().unwrap());
                 if x > best.0 {
@@ -2686,7 +2686,7 @@ fn kat_check_arm(what: &str, got: &[u8], expect: &[i32]) -> Result<(), String> {
 ///
 /// Returns the digest of the device output on success; the caller must exit
 /// non-zero on `Err` (fail-closed, no silent fallback).
-/// 34z-46 (CUD-3): the overflow injection probe — the device-side half of the
+/// (CUD-3): the overflow injection probe — the device-side half of the
 /// C5 fail-closed story. [`kat_gemm`] proves the guard SILENCE on legal
 /// extremes; this probe proves the guard FIRES on injected overflow. Raw
 /// int32 activations beyond the production int16 quantization ceiling
@@ -2702,8 +2702,8 @@ fn kat_check_arm(what: &str, got: &[u8], expect: &[i32]) -> Result<(), String> {
 ///   injected-upper: 512×100000×127 = 6,502,400,000 > 2^31-1 → err = 1;
 ///   injected-lower: 512×100000×(−128) = −6,553,600,000 < −2^31 → err = 1.
 /// All three kernel arms run every case (the kat dual-arm discipline, the
-/// int4 twin added at 34zM1). 34zP21 correction: the int4 arm's weight
-/// domain is ±7 (the pack face), which the 34zM1 note missed — the int8
+/// int4 twin added at ). correction: the int4 arm's weight
+/// domain is ±7 (the pack face), which the note missed — the int8
 /// activations do NOT carry the injected cases across ±2^31 there
 /// (512×100000×7 = 358,400,000, comfortably inside the bound, so the
 /// guard is CORRECTLY silent and the old expectation was stale red). The
@@ -2735,9 +2735,9 @@ pub fn overflow_probe() -> Result<String, String> {
     for (label, av, wv, want) in cases {
         let w32: Vec<u8> = (0..ROWS * K).flat_map(|_| wv.to_le_bytes()).collect();
         let w8b: Vec<u8> = (0..ROWS * K).map(|_| wv as i8 as u8).collect();
-        // 34zM1: the int4 arm — weights clamped to the pack face's ±7 domain;
+        // the int4 arm — weights clamped to the pack face's ±7 domain;
         // K is even here, so the constant-nibble packing needs no pad nibble.
-        // 34zP21: the guard expectations do NOT carry over by themselves —
+        // the guard expectations do NOT carry over by themselves —
         // the ±7 domain attenuates the injected accumulation 18.14x below
         // the int8 arm's, so the i4 arm runs the injected cases at its own
         // activation scale (see the function doc); the legal case keeps the
@@ -2766,7 +2766,7 @@ pub fn overflow_probe() -> Result<String, String> {
             ("gemm_i8", &buf_w8),
             ("gemm_i4", &buf_w4),
         ] {
-            // 34zP21: per-arm activation scale — the i4 arm's ±7 weights need
+            // per-arm activation scale — the i4 arm's ±7 weights need
             // av=640000 to cross the block bound (512×640000×7 =
             // 2,293,760,000 > 2^31-1; the ±128 mirror lands the same side),
             // while the int8 arms keep the shared av.
@@ -2959,7 +2959,7 @@ pub fn kat_gemm() -> Result<String, String> {
     }
     kat_check_arm("k_gemm_i8", &out8_b, &expect)?;
 
-    // 34zM1 §7-3: the int4 arm — the same activations against the int4-clamped
+    // §7-3: the int4 arm — the same activations against the int4-clamped
     // weights (the pack face's ±7 domain). The nibble pack/unpack is a
     // bijection, so matching its own clamped-domain host reference bit for
     // bit is the twin proof at int4 width.
@@ -3106,7 +3106,7 @@ pub fn kat_gemm_tiled() -> Result<String, String> {
     Ok(sha16(&tiled))
 }
 
-/// CUD-4 startup self-test extension (34zA2 K-2): q16 with INT32_MIN in the
+/// CUD-4 startup self-test extension (K-2): q16 with INT32_MIN in the
 /// tensor. The u32 sign-magnitude amax keeps |INT_MIN| = 2^31; the old
 /// negate/abs forms skipped it and produced a different step and q16. The
 /// host side is the production CPU oracle (vidi-kernels-ref quant::q16), so
@@ -3199,7 +3199,7 @@ pub fn kat_q16_intmin() -> Result<String, String> {
 mod kat_gate_tests {
     use super::{kat_check_arm, KAT_FAIL_MARKER};
 
-    /// 34zV2 first item: the streaming staging formula must equal the exact
+    /// first item: the streaming staging formula must equal the exact
     /// per-tensor byte sum for BOTH shipping pack shapes. The old formula
     /// wrote o_proj as h*h — byte-exact only when qd==h (Qwen3-8B); the
     /// 0.6B pack (qd=2h) under-allocated its pinned slot by 1,040,384 B and
@@ -3244,7 +3244,7 @@ mod kat_gate_tests {
 mod v3_kat_gate_tests {
     use super::*;
 
-    /// 34zV2 (V3): a pack whose loaded byte face does not reproduce
+    /// (V3): a pack whose loaded byte face does not reproduce
     /// manifest.pack.wq must fail CLOSED at load (the wq pin is the
     /// swapped/truncated-tensor gate), and a pack whose expected tape
     /// anchors do not match must fail the startup KAT.

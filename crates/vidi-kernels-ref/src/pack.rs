@@ -229,7 +229,7 @@ impl Pack {
 
     /// Full-width wq fingerprint (64 hex) over the shared recipe below.
     ///
-    /// 34z-37: the public pack report uses this full-width value — the
+    /// the public pack report uses this full-width value — the
     /// historical 16-hex (64-bit) truncation has a birthday bound of 2^32,
     /// too weak for a public claim. [`Self::wq_digest`] stays as the
     /// truncated historical form (bit-identical to it).
@@ -415,7 +415,7 @@ mod wq_tests {
         assert_ne!(wq_finish_hex(ht1), wq_finish_hex(ht2));
     }
 
-    /// 34z-37 nail ①: the pack fingerprint has TWO layers and they are NOT
+    /// nail ①: the pack fingerprint has TWO layers and they are NOT
     /// interchangeable. `wq_digest_*` is the TENSOR-level face (decoded
     /// tensor name+shape+bytes in the recipe's canonical order); the models
     /// distribution' manifest digest is the FILE-set face — sha256 over the

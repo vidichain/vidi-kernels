@@ -69,7 +69,7 @@ fn main() {
                 eprintln!("ids file: {e}");
                 std::process::exit(1);
             });
-            #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 34zP96
+            #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 
             let mut v: Vec<i64> = ids_bytes
                 .chunks_exact(8)
                 .map(|c| i64::from_le_bytes(c.try_into().unwrap()))

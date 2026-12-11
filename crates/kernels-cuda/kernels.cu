@@ -195,7 +195,7 @@ extern "C" __global__ void k_norm(const int* in32, const i64* in64, const i64* g
 }
 
 // q16 phase 1: whole-tensor amax (atomicMax on u32; u32 sign-magnitude, so
-// |INT_MIN| = 2^31 is carried exactly — 34zA2 K-2)
+// |INT_MIN| = 2^31 is carried exactly — K-2)
 extern "C" __global__ void k_q16amax(const int* in, unsigned* amax, unsigned T, unsigned K) {
     unsigned griddim = gridDim.x * blockDim.x;
     for (unsigned row = blockIdx.x * blockDim.x + threadIdx.x; row < T; row += griddim) {
@@ -701,7 +701,7 @@ extern "C" __global__ void k_addres(const i64* x, const i64* d, i64* out, unsign
     }
 }
 
-// ---------------- 34zM1 §7-3: int4-resident twins ----------------
+// ---------------- §7-3: int4-resident twins ----------------
 // The int4 pack (p14-i4, quant i4v1) stores proj/mlp/lm_head weights as
 // two's-complement low nibbles — low nibble first, row-major, with a
 // (K+1)/2-byte row stride and one f64 scale per row. The unpack (nibble ->

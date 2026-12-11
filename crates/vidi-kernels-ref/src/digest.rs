@@ -3,7 +3,7 @@
 // Licensed under the Apache License, Version 2.0 — see the LICENSE file
 // shipped alongside this crate. You may not use this file except in
 // compliance with the License.
-//! 34z-70 (Q1b): THE ONE logits-digest implementation.
+//! (Q1b): THE ONE logits-digest implementation.
 //!
 //! `logits_digest` is the digest the chain commits for a model's logits. It has
 //! historically been built inline in the miner (the CUDA path over a `Vec<i64>`,

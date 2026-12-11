@@ -4,7 +4,7 @@
 // shipped alongside this crate. You may not use this file except in
 // compliance with the License.
 //! `overflow_probe` — the CUD-3 overflow injection test as a standalone
-//! binary (34z-46).
+//! binary ().
 //!
 //! Injects raw int32 activations beyond the production quantization ceiling
 //! into the SAME production GEMM kernels (launched by name through the same

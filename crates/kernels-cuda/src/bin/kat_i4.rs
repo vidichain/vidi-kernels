@@ -3,7 +3,7 @@
 // Licensed under the Apache License, Version 2.0 — see the LICENSE file
 // shipped alongside this crate. You may not use this file except in
 // compliance with the License.
-//! `kat_i4` — 34zM1 §7-2b/§7-3 driver: loads the p14-i4 pack into the CUDA
+//! `kat_i4` — §7-2b/§7-3 driver: loads the p14-i4 pack into the CUDA
 //! Forward (the int4-resident face, k_gemm_i4), which runs the startup
 //! reconciliation against the oracle int4-face expectations (expected-i4
 //! tape/logits, bit for bit) and prints the VRAM budget reports that are

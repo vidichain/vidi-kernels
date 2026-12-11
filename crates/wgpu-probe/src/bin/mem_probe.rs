@@ -8,18 +8,18 @@
 use pollster::block_on;
 
 fn main() {
-    // 34zP16 (wgpu 30): headless InstanceDescriptor (Default removed at v28)
+    // (wgpu 30): headless InstanceDescriptor (Default removed at v28)
     // and the DX12 shader compiler pinned to Fxc - same shader codegen as
     // the 0.20 era; Auto would introduce a DXC/FXC fallback face (dispatch
     // ruling 2026-12-03: bit-exactness variable held fixed).
     let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
     instance_desc.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
-    let instance = wgpu::Instance::new(instance_desc); // 34zP16: wgpu 30 takes InstanceDescriptor by value
+    let instance = wgpu::Instance::new(instance_desc); // wgpu 30 takes InstanceDescriptor by value
     let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: None,
         force_fallback_adapter: false,
-        apply_limit_buckets: false, // 34zP16: real adapter limits (0.20 behavior), no bucketing
+        apply_limit_buckets: false, // real adapter limits (0.20 behavior), no bucketing
     }))
     .unwrap_or_else(|e| {
         eprintln!("no adapter: {e}");
@@ -38,7 +38,7 @@ fn main() {
             required_features: wgpu::Features::SHADER_F64 | wgpu::Features::SHADER_INT64,
             required_limits: limits,
         
-            ..Default::default() // 34zP16: experimental_features/memory_hints/trace at wgpu 30 defaults
+            ..Default::default() // experimental_features/memory_hints/trace at wgpu 30 defaults
         }
     ))
     .unwrap_or_else(|e| {
