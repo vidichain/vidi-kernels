@@ -44,3 +44,20 @@ vectors/u4-mining/*
 # VIDI_P0_IDS default; 384 tokens, 3 KB) so the 8B/14B/n388 packs are
 # "public weights + one command" from a fresh clone.
 !vectors/p0-06b/ids.i64.bin
+
+# Standalone-clone self-containment: when this directory ships as its own
+# repository, the monorepo-root ignore rules do not travel with it — the
+# classes below restate them so a fresh clone stays clean.
+# Rust build trees.
+/target/
+/target-*/
+/.target-*/
+# Measurement-run evidence dirs (logs and device samples stay local).
+*_runs/
+# Local HuggingFace weight cache (models/README.md documents the download;
+# the weights themselves never enter git).
+models/*
+!models/README.md
+# Machine-local operator wrappers (host-specific GPU/event-log discipline;
+# the public repro entry points are tools/repro/*).
+/*.ps1
