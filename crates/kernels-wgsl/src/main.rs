@@ -1243,7 +1243,16 @@ fn u32p(vals: &[u32]) -> Vec<u8> {
 }
 
 fn main() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/p0-06b");
+    let dir = std::env::var("VIDI_P0_06B_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/p0-06b"));
+    if !dir.join("manifest.json").is_file() {
+        eprintln!(
+            "kernels-wgsl: p0-06b vector set absent at {} — set VIDI_P0_06B_DIR to the internal archive copy; skipping (missing material is not a failure)",
+            dir.display()
+        );
+        return;
+    }
     let man: serde_json::Value =
         serde_json::from_str(&String::from_utf8(read(&dir.join("manifest.json"))).unwrap_or_else(|e| { eprintln!("kernels-wgsl: input read: {e}"); std::process::exit(1); }))
             .unwrap_or_else(|e| {

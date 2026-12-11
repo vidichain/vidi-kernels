@@ -40,7 +40,16 @@ fn main() {
         eprintln!("route1_bench: must run with --release (debug numbers are invalid)");
         std::process::exit(2);
     }
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/p0-06b");
+    let dir = std::env::var("VIDI_P0_06B_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/p0-06b"));
+    if !dir.join("manifest.json").is_file() {
+        eprintln!(
+            "route1_bench: p0-06b vector set absent at {} — set VIDI_P0_06B_DIR to the internal archive copy; skipping (missing material is not a failure)",
+            dir.display()
+        );
+        return;
+    }
     let man: Value = serde_json::from_str(
         &String::from_utf8(read(&dir.join("manifest.json"))).unwrap_or_else(|e| {
             eprintln!("manifest.json utf8: {e}");

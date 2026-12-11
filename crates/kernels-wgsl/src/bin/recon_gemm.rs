@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const PINNED_SHADER_FP: &str = "5d0c044d491e295a";
-const PINNED_MAINRS_FP: &str = "984763ab7dd936f4"; // main.rs baseline re-pinned after the C5 overflow-flag readback + embed bounds pass
+const PINNED_MAINRS_FP: &str = "daaa86810765edd7"; // main.rs baseline re-pinned after the C5 overflow-flag readback + embed bounds pass
 
 /// Resolve the vector-set root: CLI argument > VIDI_VECTOR_ROOT > this repo's vectors/.
 fn vector_root(crate_dir: &Path) -> PathBuf {
@@ -71,11 +71,16 @@ fn main() {
     let mainrs = crate_dir.join("src").join("main.rs");
     let tdir = vector_root(&crate_dir);
     let vset = tdir.join("gemm_vectors_14bshape");
-    let pack06 = crate_dir
-        .join("..")
-        .join("..")
-        .join("vectors")
-        .join("p0-06b");
+    let pack06 = std::env::var("VIDI_P0_06B_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| crate_dir.join("..").join("..").join("vectors").join("p0-06b"));
+    if !pack06.join("manifest.json").is_file() {
+        eprintln!(
+            "recon_gemm: p0-06b vector set absent at {} — set VIDI_P0_06B_DIR to the internal archive copy; REAL rows cannot run (missing material, not a failure)",
+            pack06.display()
+        );
+        std::process::exit(2);
+    }
     let pack14 = crate_dir
         .join("..")
         .join("..")
