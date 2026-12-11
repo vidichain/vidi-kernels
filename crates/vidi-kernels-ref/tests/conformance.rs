@@ -147,9 +147,21 @@ fn conformance_public_8b() {
         return;
     }
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(VECTOR_DIR);
+    // Wholly absent material (no pack directory at all) is an operational
+    // state: skip with the regeneration hint. PARTIAL presence — the
+    // directory exists but any file is missing or truncated, the exact state
+    // an interrupted regeneration or half-copied tree produces — must fail
+    // loudly here: a SKIP on a partial pack is a false green on the gate
+    // that pins the bit-exact red lines.
+    if !dir.exists() {
+        if let Err(e) = run_conformance_at(&dir) {
+            eprintln!("conformance: SKIP — vector material unavailable\n{e}");
+            return;
+        }
+        panic!("pack directory absent but conformance run unexpectedly succeeded");
+    }
     if let Err(e) = run_conformance_at(&dir) {
-        eprintln!("conformance: SKIP — vector material unavailable\n{e}");
-        return;
+        panic!("conformance FAILED (partial or unreadable pack is never a skip): {e}");
     }
 }
 

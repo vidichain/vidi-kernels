@@ -281,6 +281,13 @@ impl<'p> Engine<'p> {
     pub fn forward(&self, ids: &[i64]) -> Result<(Vec<String>, Vec<i64>), String> {
         let d = self.dims;
         let t = ids.len();
+        if t == 0 {
+            // An empty prompt would skip every layer and return a
+            // valid-looking (tape, logits) pair — a degenerate no-work claim
+            // passing fail-open. Every other malformed input is a typed Err;
+            // this is that same gate.
+            return Err("forward: empty id sequence".to_string());
+        }
         if self.pack.tensors[self.pack.lm_key.as_str()].rows != d.vocab {
             return Err("lm rows != vocab".to_string());
         }
