@@ -5,7 +5,7 @@
 
 `vidi-kernels` odpovedá na presne jednu otázku a odpovedá na ňu pre všetkých rovnako: **čo jedna ťažobná jednotka VIDI naozaj počíta?** Všetko ostatné v ekosystéme — miner, verifikátor uzla, nezávislý audítor — sa odvodzuje z definície, ktorá žije v tomto repozitári.
 
-## 1. Myšlienka v jednoduchých slovách
+## 1. Základný koncept
 
 VIDI je fair-launch coin, ktorého proof-of-work je **skutočná AI inferencia**: ťažobná jednotka spúšťa reálny int8 forward priechod jazykovým modelom na GPU a zásah je forward priechod, ktorého digest padne pod cieľ obtiažnosti siete.
 
@@ -109,7 +109,7 @@ cargo run --release -p kernels-cuda --bin b2c_tape     -- vectors/p0-8b-n388   #
    `verify_tables` znova odvodí odtlačok tabuľky pri každej vstupnej ploche a pri nesúlade odmietne štart.
 3. **Štrukturálne pretečenie = odmietnutie; saturácia rozsahu hodnôt = pritlačenie** (počítané a hlásené).
    Pretečenie nikdy nespadne potichu.
-4. **Bit-exact alebo smrť.** Každý backend, ktorý odchýli od oracla o jeden bit, je pokazený, akokoľvek rýchly.
+4. **Bit-exactnosť nie je predmetom vyjednávania.** Každý backend, ktorý odchýli od oracla o jeden bit, je pokazený, akokoľvek rýchly.
 
 ## 8. Merané výsledky
 

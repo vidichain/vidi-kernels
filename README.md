@@ -7,7 +7,7 @@ same way: **what does one unit of VIDI mining actually compute?** Everything
 else in the ecosystem — the miner, the node's verifier, the independent
 auditor — derives from the definition that lives in this repository.
 
-## 1. The idea in plain words
+## 1. Core concept
 
 VIDI is a fair-launch coin whose proof-of-work is **real AI inference**: a
 mining unit runs an actual int8 language-model forward pass on a GPU, and a
@@ -162,8 +162,8 @@ device time.
    entry face and refuses to start on mismatch.
 3. **Structural overflow = reject; value-range saturation = clamp** (counted
    and reported). Overflow never silently degrades.
-4. **Bit-exact or die.** Any backend that diverges from the oracle by one bit
-   is broken, whatever its speed.
+4. **Bit-exactness is non-negotiable.** A backend that diverges from the
+   oracle by one bit is broken, whatever its speed.
 
 ## 8. Measured results
 

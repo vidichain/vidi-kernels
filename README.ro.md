@@ -5,7 +5,7 @@
 
 `vidi-kernels` răspunde la exact o întrebare — și îi răspunde pentru toți în același fel: **ce calculează de fapt o unitate de minerit VIDI?** Tot ce există în ecosistem — minerul, verificatorul nodului, auditorul independent — se derivează din definiția care trăiește în acest depozit.
 
-## 1. Ideea în cuvinte simple
+## 1. Conceptul de bază
 
 VIDI este o monedă cu lansare corectă al cărei proof-of-work este **inferență AI reală**: o unitate de minerit rulează un forward pass int8 real al unui model lingvistic pe un GPU, iar o „lovire" este un forward pass al cărui digest cade sub ținta de dificultate a rețelei.
 
@@ -98,7 +98,7 @@ cargo run --release -p kernels-cuda --bin b2c_tape     -- vectors/p0-8b-n388   #
 1. **Calcul de consens doar cu întregi.** fp/f64 apare doar la granițele documentate de cuantificare și rescale, în oglindă de oracol și fixate prin ancore — niciodată în interiorul aritmeticii straturilor.
 2. **Tabele arse + amprentă fail-closed.** Operatorii neliniari citesc tabele întregi; `verify_tables` re-derivează amprenta tabelelor la fiecare față de intrare și refuză pornirea la nepotrivire.
 3. **Depășire structurală = reject; saturația intervalului de valori = clamp** (numărată și raportată). Depășirea nu se degradează niciodată silențios.
-4. **Identic bit cu bit sau moarte.** Orice backend care diverge de oracol cu un singur bit este stricat, indiferent de viteza lui.
+4. **Exactitatea bit cu bit nu este negociabilă.** Orice backend care diverge de oracol cu un singur bit este stricat, indiferent de viteza lui.
 
 ## 8. Rezultate măsurate
 

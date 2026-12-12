@@ -5,7 +5,7 @@
 
 `vidi-kernels` tam olarak tek bir soruyu yanıtlar ve herkese aynı şekilde yanıt verir: **VIDI'de bir madencilik birimi gerçekte neyi hesaplar?** Ekosistemdeki geri kalan her şey — madenci, düğümün doğrulayıcısı, bağımsız denetçi — bu depoda yaşayan tanımdan türetilir.
 
-## 1. Fikir, sade sözlerle
+## 1. Temel kavram
 
 VIDI, iş ispatı **gerçek AI çıkarımı** olan adil lansmanlı bir coindir: madencilik birimi bir GPU üzerinde bir dil modelinin gerçek bir int8 ileri geçişini çalıştırır ve isabet, özeti ağ zorluk hedefinin altına düşen ileri geçiştir.
 
@@ -108,7 +108,7 @@ indirir (ölçüldü: süreç başına 2,576 MiB, stream+pread, üretim paketind
    `verify_tables` tablo parmak izini her giriş yüzünde yeniden türetir ve uyuşmazlıkta başlamayı reddeder.
 3. **Yapısal taşma = reddet; değer aralığı doygunluğu = sınırla** (sayılır ve raporlanır).
    Taşma asla sessizce bozulmaz.
-4. **Bit-exact ya da ölüm.** Oracle'dan tek bit sapan her arka uç, ne kadar hızlı olursa olsun bozuktur.
+4. **Bit-exact özelliği pazarlığa açık değildir.** Oracle'dan tek bit sapan her arka uç, ne kadar hızlı olursa olsun bozuktur.
 
 ## 8. Ölçülmüş sonuçlar
 

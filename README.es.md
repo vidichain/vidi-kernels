@@ -8,7 +8,7 @@ igual: **¿qué calcula en realidad una unidad de minería VIDI?** Todo lo demá
 ecosistema — el minero, el verificador del nodo, el auditor independiente — se
 deriva de la definición que vive en este repositorio.
 
-## 1. La idea en palabras sencillas
+## 1. Concepto central
 
 VIDI es una moneda de lanzamiento justo cuya prueba de trabajo es **inferencia de
 IA real**: una unidad de minería ejecuta un pase hacia adelante int8 de un modelo
@@ -164,7 +164,7 @@ dispositivo por kernel.
    de entrada y se niega a arrancar ante una discrepancia.
 3. **Desbordamiento estructural = rechazo; saturación de rango de valores =
    clamp** (contada y reportada). El desbordamiento nunca se degrada en silencio.
-4. **Bit-exact o muere.** Cualquier backend que diverja del oráculo en un solo
+4. **La exactitud bit-exact no es negociable.** Cualquier backend que diverja del oráculo en un solo
    bit está roto, sea cual sea su velocidad.
 
 ## 8. Resultados medidos

@@ -5,7 +5,7 @@
 
 `vidi-kernels` responde a exatamente uma pergunta, e a responde para todos da mesma maneira: **o que uma unidade de mineração VIDI realmente calcula?** Todo o resto do ecossistema — o miner, o verificador do node, o auditor independente — deriva da definição que vive neste repositório.
 
-## 1. A ideia em palavras simples
+## 1. Conceito central
 
 VIDI é uma moeda de lançamento justo cuja prova de trabalho é **inferência de IA real**: uma unidade de mineração executa um forward pass int8 real de um modelo de linguagem em uma GPU, e um acerto é um forward pass cujo digest cai abaixo do alvo de dificuldade da rede.
 
@@ -98,7 +98,7 @@ O próprio `Forward::load` executa um KAT de inicialização (âncoras da tape +
 1. **Cálculo de consenso apenas inteiros.** fp/f64 aparece só nas fronteiras documentadas de quantização e rescale, espelhado pelo oráculo e cravado por âncoras — nunca dentro da aritmética dos layers.
 2. **Tabelas assadas + impressão digital fail-closed.** Os operadores não lineares leem tabelas de inteiros; `verify_tables` rederiva a impressão digital da tabela em cada face de entrada e se recusa a iniciar em caso de divergência.
 3. **Overflow estrutural = rejeitar; saturação de faixa de valores = clamp** (contado e reportado). Overflow nunca se degrada em silêncio.
-4. **Bit a bit ou morte.** Qualquer backend que diverge do oráculo em um único bit está quebrado, não importa a velocidade.
+4. **A exatidão bit a bit não é negociável.** Qualquer backend que diverge do oráculo em um único bit está quebrado, não importa a velocidade.
 
 ## 8. Resultados medidos
 

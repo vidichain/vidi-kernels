@@ -8,7 +8,7 @@ sama untuk semua orang: **apa yang sebenarnya dihitung oleh satu unit penambanga
 VIDI?** Segala hal lain di ekosistem — miner, verifikator node, auditor independen
 — diturunkan dari definisi yang hidup di repositori ini.
 
-## 1. Ide dalam kata-kata sederhana
+## 1. Konsep inti
 
 VIDI adalah koin fair launch yang bukti kerjanya adalah **inferensi AI
 sungguhan**: satu unit penambangan menjalankan satu forward pass int8 model
@@ -158,7 +158,7 @@ perangkat per-kernel.
    muka masuk dan menolak berjalan saat tidak cocok.
 3. **Overflow struktural = tolak; saturasi rentang nilai = clamp** (dihitung dan
    dilaporkan). Overflow tidak pernah terdegradasi diam-diam.
-4. **Bit-exact atau mati.** Backend mana pun yang menyimpang dari oracle satu
+4. **Bit-exactness tidak dapat ditawar.** Backend mana pun yang menyimpang dari oracle satu
    bit pun rusak, seberapa pun cepatnya.
 
 ## 8. Hasil terukur

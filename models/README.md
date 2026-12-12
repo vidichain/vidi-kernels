@@ -51,3 +51,31 @@ weights; in distribution, the weight blobs are canonical under `p0-8b` and the
 
 The Qwen3 base models are distributed by their publisher under their own
 terms; consult the model card. Nothing in this repository redistributes them.
+
+## Long-term availability (the insurance archive)
+
+HuggingFace can retire, gate or re-roll a model at any time; the vector
+regeneration path must not depend on it staying up. The insurance is a
+GitHub release on this repository (tag `model-archive-v1`) carrying both
+source models, split into ≤2 GB volumes (GitHub's per-asset cap):
+
+- `Qwen3-8B-Base/` — the snapshot revision used for pack generation: every
+  original file split as `<file>.part-NN`, plus a single `SHA256SUMS` over
+  the restored files and a `REVISION.txt` recording the HuggingFace commit
+  sha the snapshot was taken at;
+- `Qwen3-14B-Base/` — the same shape.
+
+Restore is plain concatenation and verification:
+
+```sh
+cat model-00001-of-00005.safetensors.part-* > model-00001-of-00005.safetensors
+sha256sum -c SHA256SUMS
+```
+
+Each snapshot's per-file hashes are taken from the HuggingFace API itself
+(`/api/models/<repo-id>/tree/main`, which publishes the LFS sha256 of every
+file) and cross-checked on capture, so the archive cannot silently drift
+from what the packs were generated against. The derived packs under
+`vectors/` carry their own `SHA256SUMS` — the Rust conformance gate never
+depends on HuggingFace at all; the archive only insures the from-scratch
+oracle-side regeneration.

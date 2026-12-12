@@ -5,7 +5,7 @@
 
 `vidi-kernels` odgovara na točno jedno pitanje i odgovara na njega svima na isti način: **što jedna jedinica rudarenja VIDI-ja zapravo računa?** Sve ostalo u ekosustavu — rudar, provjeritelj čvora, neovisni revizor — izvodi se iz definicije koja živi u ovom repozitoriju.
 
-## 1. Ideja u jednostavnim riječima
+## 1. Osnovni koncept
 
 VIDI je coin s poštenim lansiranjem čiji je proof-of-work **stvarna AI inferencija**: rudarska jedinica izvodi stvarni int8 prolaz naprijed jezičnog modela na GPU-u, i pogodak je prolaz naprijed čiji digest padne ispod cilja težine mreže.
 
@@ -107,7 +107,7 @@ cargo run --release -p kernels-cuda --bin b2c_tape     -- vectors/p0-8b-n388   #
    `verify_tables` ponovno izvodi otisak tablice na svakoj ulaznoj površini i odbija pokretanje pri nepodudaranju.
 3. **Strukturalni preljev = odbijanje; saturacija raspona vrijednosti = stiskanje** (broji se i prijavljuje).
    Preljev nikad ne degradira u tišini.
-4. **Bit-exact ili propast.** Svaka pozadina koja odstupa od oracla za jedan bit je slomljena, koliko god bila brza.
+4. **Bit-exactnost nije predmet pregovora.** Svaka pozadina koja odstupa od oracla za jedan bit je slomljena, koliko god bila brza.
 
 ## 8. Izmjerene rezultati
 

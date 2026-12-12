@@ -5,7 +5,7 @@
 
 `vidi-kernels` risponde a esattamente una domanda, e la risponde per tutti allo stesso modo: **cosa calcola davvero una unità di mining VIDI?** Tutto il resto dell'ecosistema — il miner, il verificatore del node, l'auditor indipendente — discende dalla definizione che vive in questo repository.
 
-## 1. L'idea a parole semplici
+## 1. Concetto centrale
 
 VIDI è una coin a lancio equo la cui proof of work è **vera inferenza di IA**: una unità di mining esegue un vero forward pass int8 di un modello di linguaggio su una GPU, e un hit è un forward pass il cui digest cade sotto l'obiettivo di difficoltà della rete.
 
@@ -98,7 +98,7 @@ cargo run --release -p kernels-cuda --bin b2c_tape     -- vectors/p0-8b-n388   #
 1. **Calcolo di consenso solo interi.** fp/f64 appare solo ai confini documentati di quantizzazione e rescale, rispecchiato dall'oracle e fissato dalle ancore — mai dentro l'aritmetica dei layer.
 2. **Tabelle cotte + impronta fail-closed.** Gli operatori non lineari leggono tabelle intere; `verify_tables` ricalcola l'impronta della tabella a ogni faccia di ingresso e si rifiuta di partire in caso di discrepanza.
 3. **Overflow strutturale = rifiuto; saturazione dell'intervallo di valori = clamp** (contato e riportato). L'overflow non si degrada mai in silenzio.
-4. **Bit-exact o morte.** Qualsiasi backend che diverge dall'oracle di un solo bit è rotto, quale che sia la sua velocità.
+4. **Il bit-exact non è negoziabile.** Qualsiasi backend che diverge dall'oracle di un solo bit è rotto, quale che sia la sua velocità.
 
 ## 8. Risultati misurati
 

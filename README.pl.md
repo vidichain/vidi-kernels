@@ -5,7 +5,7 @@
 
 `vidi-kernels` odpowiada dokładnie na jedno pytanie — i odpowiada na nie dla każdego tak samo: **co faktycznie liczy jedna jednostka wydobycia VIDI?** Wszystko inne w ekosystemie — miner, weryfikator node'a, niezależny audytor — wyprowadza się z definicji żyjącej w tym repozytorium.
 
-## 1. Idea w prostych słowach
+## 1. Kluczowa koncepcja
 
 VIDI to moneta z uczciwym uruchomieniem, której proof-of-work jest **prawdziwą inferencją AI**: jednostka wydobywcza wykonuje faktyczny int8 forward pass modelu językowego na GPU, a „trafieniem" jest forward pass, którego digest wypada poniżej sieciowego difficulty target.
 
@@ -98,7 +98,7 @@ Sam `Forward::load` przy każdym wczytaniu wykonuje startowy KAT (kotwice taśmy
 1. **Obliczenia konsensusowe wyłącznie całkowitoliczbowe.** fp/f64 pojawia się tylko na udokumentowanych granicach kwantyzacji i rescale, zwierciadlona przez oracla i przypięta kotwicami — nigdy wewnątrz arytmetyki warstw.
 2. **Wypiekane tabele + odcisk fail-closed.** Operatory nieliniowe czytają tabele całkowitoliczbowe; `verify_tables` wyprowadza odcisk tabel od nowa przy każdym wejściu i odmawia startu przy niezgodności.
 3. **Przepełnienie strukturalne = reject; nasycenie zakresu wartości = clamp** (liczone i raportowane). Przepełnienie nigdy nie degraduje się po cichu.
-4. **Bit w bit albo śmierć.** Każdy backend, który odchodzi od oracla o jeden bit, jest zepsuty — niezależnie od swojej prędkości.
+4. **Zgodność bit w bit nie podlega negocjacji.** Każdy backend, który odchodzi od oracla o jeden bit, jest zepsuty — niezależnie od swojej prędkości.
 
 ## 8. Zmierzone wyniki
 

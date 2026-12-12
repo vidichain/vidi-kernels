@@ -5,7 +5,7 @@
 
 `vidi-kernels` beantwoordt precies één vraag, en beantwoordt die voor iedereen op dezelfde manier: **wat berekent één eenheid VIDI-mining eigenlijk?** Alles andere in het ecosysteem — de miner, de verifier van de node, de onafhankelijke auditor — is afgeleid van de definitie die in deze repository leeft.
 
-## 1. Het idee in gewone woorden
+## 1. Kernconcept
 
 VIDI is een coin met eerlijke lancering waarvan de proof-of-work **echte AI-inferentie** is: een mining-eenheid voert een echte int8-forward-pass van een taalmodel uit op een GPU, en een hit is een forward pass waarvan de digest onder het moeilijkheidsdoel van het netwerk uitkomt.
 
@@ -98,7 +98,7 @@ cargo run --release -p kernels-cuda --bin b2c_tape     -- vectors/p0-8b-n388   #
 1. **Consensusberekening alleen integers.** fp/f64 verschijnt alleen bij gedocumenteerde kwantiserings- en rescale-grenzen, gespiegeld door het oracle en vastgepind door ankers — nooit binnen de layer-rekenkunde.
 2. **Ingebrande tabellen + vingerafdruk fail-closed.** De niet-lineaire operatoren lezen integer-tabellen; `verify_tables` leidt de tabellingerafdruk bij elke toegangsface opnieuw af en weigert te starten bij een mismatch.
 3. **Structurele overflow = weigeren; waardebereikverzadiging = clamp** (geteld en gerapporteerd). Overflow degradeert nooit stilletjes.
-4. **Bit-exact of sterven.** Elke backend die met één bit van het oracle afwijkt is kapot, hoe snel ook.
+4. **Bit-exactheid is niet onderhandelbaar.** Elke backend die met één bit van het oracle afwijkt is kapot, hoe snel ook.
 
 ## 8. Gemeten resultaten
 

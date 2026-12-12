@@ -8,7 +8,7 @@
 ekosystemet — minern, nodens verifierare, den oberoende granskaren —
 härleds ur den definition som bor i det här repot.
 
-## 1. Idén i klarspråk
+## 1. Kärnbegreppet
 
 VIDI är ett coin med rättvis lansering vars proof-of-work är **riktig
 AI-inferens**: en gruvdriftsenhet kör ett verkligt int8-forward pass av en
@@ -161,7 +161,7 @@ per-kernel-enhetstid.
    vid avvikelse.
 3. **Strukturellt spill = avvisa; värdeområde-mättnad = clamp** (räknat
    och rapporterat). Spill degraderar aldrig tyst.
-4. **Bit-exakt eller död.** En backend som avviker från oraklet med en bit
+4. **Bitexakthet är inte förhandlingsbar.** En backend som avviker från oraklet med en bit
    är trasig, hur snabb den än är.
 
 ## 8. Uppmätta resultat
