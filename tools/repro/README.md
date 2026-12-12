@@ -60,9 +60,9 @@ export VIDI_VECTOR_ROOT=/path/for/vectors        # default: this repo's vectors/
 export VIDI_MODEL_8B=/path/to/Qwen3-8B-Base      # default: <repo>/models/qwen3-8b-base
 export VIDI_MODEL_14B=/path/to/Qwen3-14B-Base    # default: <repo>/models/qwen3-14b-base
 export VIDI_P0_IDS=/path/to/p0-06b               # holds ids.i64.bin; default: $VIDI_VECTOR_ROOT/p0-06b
-python -I tools/repro/gen_vectors_8b.py          # 8B untied pack (~42GB) — public conformance anchor
+python -I tools/repro/gen_vectors_8b.py          # 8B untied pack (~42GB total, ~33GB of it weights) — public conformance anchor
 python -I tools/repro/gen_vectors_8b_n388.py     # 8B n=388 miner pack (~39GB)
-python -I tools/repro/gen_vectors_14b.py         # 14B untied pack (~42GB)
+python -I tools/repro/gen_vectors_14b.py         # 14B untied pack (~74GB)
 
 # 4. Conformance: reconcile the generated vectors bit-by-bit against the Rust
 #    implementations (CLI arg > VIDI_VECTOR_ROOT > <repo>/vectors). The suite

@@ -28,8 +28,10 @@ varje upstart — en avvikelse vägrar starta i stället för att gissa.
 
 Det här repot är den enda källan till den semantiska sanningen,
 självbärande: fingeravtrycksspärren (`tables::verify_tables`, `fx_tables`
-sha16 `c4ca085b62e6de28`), det frusna Python-oraklet (`tools/repro/`,
-sha16 `a413eb14ae7e6a51`), KAT-vektorerna som naglar fast
+sha16 `c4ca085b62e6de28`), det frusna Python-oraklet (`tools/repro/`;
+den frusna original-digesten `a413eb14ae7e6a51` är proveniens för texten
+före exporten, och de levererade exportfilerna är naglade byte för byte
+av `tools/repro/SHA256SUMS`), KAT-vektorerna som naglar fast
 heltalsprimitiverna, och avstämningskvittona i `tools/repro/report.json`.
 
 ## 2. Hur en gruvdriftsenhet beräknas
@@ -90,12 +92,12 @@ plånboksverktyg bor i sina egna workspaces.
 | sökväg | innehåll |
 |---|---|
 | `crates/pow2-pcg64/` | bit-exakt Rust-port av numpy PCG64 + SeedSequence (genesis härledningsvägen för prompt-seed); endast heltal, KAT-verifierad (`POW2_KAT`, 110 fall) |
-| `crates/vidi-kernels-ref/` | **P0: CPU-referensimplementation (Rust)** — en 1:1-port av oraklets (`a413eb14ae7e6a51`) semantik; `tests/conformance.rs` stämmer av den publika 8B-regenereringsvägen bit för bit och, när det genererade paketet saknas, skriver ut exakt vilken fil som fattas plus det publika regenereringskommandot i stället för att panikera (**PASS 2026-11-11** på det tied referenspaketet) |
+| `crates/vidi-kernels-ref/` | **P0: CPU-referensimplementation (Rust)** — en 1:1-port av oraklets semantik (digest pins: `tools/repro/`); `tests/conformance.rs` stämmer av den publika 8B-regenereringsvägen bit för bit och, när det genererade paketet saknas, skriver ut exakt vilken fil som fattas plus det publika regenereringskommandot i stället för att panikera (**PASS 2026-11-11** på det tied referenspaketet) |
 | `crates/kernels-wgsl/` | **P1: WGSL/wgpu-prototyp (Vulkan) → färdig produktionsstack** — **end-to-end PASS: tape 28/28 bit-exakt + logits byte-identiska, 1s (CPU-referens 76.5s)**; `P1_TRACE=1` stegspårning; `P1_PROFILE=1` per-kernel-profilering på enhetsklockan; **gemm2-produktionsoptimering påslagen som default (2026-11-12, A/B 7.7×, bit-exakt PASS; `P1_GEMM2=0` faller tillbaka till v1-jämförelsebasen)** |
 | `crates/wgpu-probe/` | P1-förutsättningsprob: RTX 4090-adapterförmågor (Vulkan: SHADER_F64+INT64 ✓; Dx12/OpenGL uteslutna — ingen int64) |
 | `crates/kernels-cuda/` | **CUDA-prestanda-backend (NVIDIA-GPU:er; upptining 2026-11-17)** — WGSL förblir referensimplementationen och reserven; CUDA är prestanda-backenden för gruvdrift på NVIDIA-hårdvara, endast heltals-/tensor-core-vägar, 512-element-chunkning, spill fail-closed, trevägsavstämning mot oraklet/WGSL, toolkit-versionen låst per release. Ursprungskvitto: end-to-end PASS 2026-11-11 — tape 28/28 bit-exakt + logits byte-identiska, 1.07s (4090, sm_89-cubin); `P2_TRACE=1` stegspårning; miljökraven står i rubrikkommentaren i `crates/kernels-cuda/build.rs` (nvcc ≥12.8 + vcvars, FFI raw-dylib rakt mot nvcuda.dll) |
 | `vectors/p0-06b/ids.i64.bin` | gemensamt prompt-id-ankare (384 tokens, 3 KB) som alla paket använder; 0.6B-paketet i sig är pensionerat från det publika trädet, så det publika konformitetsankaret är `vectors/p0-8b/` |
-| `vectors/p0-8b/` | **publikt konformitetsankare (8B untied)** — regenerera med `tools/repro/gen_vectors_8b.py` från publika `Qwen/Qwen3-8B-Base`-vikter (~32 GB, inte committade); `cargo test --release -p vidi-kernels-ref` stämmer av den bit för bit |
+| `vectors/p0-8b/` | **publikt konformitetsankare (8B untied)** — regenerera med `tools/repro/gen_vectors_8b.py` från publika `Qwen/Qwen3-8B-Base`-vikter (~33 GB vikter, ~42 GB paket totalt, inte committade); `cargo test --release -p vidi-kernels-ref` stämmer av den bit för bit |
 | `vectors/p0-8b-n388/` | vektorer i 8B-klass, `n=388` miner-form-variant (samma vikter som `p0-8b`; bara vektoruppsättningens parametrar skiljer) — `tools/repro/gen_vectors_8b_n388.py` |
 | `vectors/p0-14b/` | **14B-konformitetsvektorer (untied-vägen, 2026-11-12)** — genererade av `gen_vectors_14b.py` (safetensors bf16→f32 förlustfri breddning); **oracle↔Rust tape 40/40 + logits byte-nivå PASS** (`p14b_route1`-exempel; ~74.3GB, inte committade) |
 | `tools/repro/` | **Reproducerbarhetspaket (publik export av den frusna Python-kedjan)** — orakel + 4 vektorgeneratorer + konstanttabeller + `report.json` (den uppmätta W1/W2-bevisartefakten) + `SHA256SUMS`; regenerera vektorer från publika HF-vikter och stäm av bit-exakt |
@@ -107,12 +109,15 @@ plånboksverktyg bor i sina egna workspaces.
 
 ```powershell
 cd vidi-kernels
-python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~42 GB pack)
+python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~33 GB weights, ~42 GB pack)
 cargo test --release -p vidi-kernels-ref
 ```
 
 Pass-kriterier: per-tensor byte-identiskt viktpaket + per-lager x_i-tape
-(sha256[:16]-kedjan) bit-exakt + int64-logitsen byte-identiska. Saknas
+(sha256[:16]-kedjan) bit-exakt + int64-logitsen byte-identiska. Obs om
+resurser: när materialet väl ligger på disk laddar avstämningen hela
+~33 GB-f32-blobben OCH bygger dess f64-breddade kopia — minnet toppar
+runt ~100 GB, så kör det på en maskin med lika mycket ledigt RAM. Saknas
 materialet skriver testet ut exakt vilken fil som fattas och det publika
 regenereringskommandot i stället för att panikera; finns paketkatalogen men
 är den ofullständig failar det högljutt (ett partiellt paket får aldrig
@@ -163,10 +168,12 @@ per-kernel-enhetstid.
 
 **P0-status (sen natt 2026-11-11): PASS** — 197 tensorer + gains
 byte-identiska / 28-lager-tape bit-exakt / logits byte-identiska (76.5s
-release). CPU-referensen är en 1:1-port av det publika oraklet i
-`tools/repro/` (sha16 `a413eb14ae7e6a51`). Felsökningshjälp: `P0_TRACE=1`
+release). CPU-referensen är en 1:1-port av det frusna oraklet i
+`tools/repro/` (den levererade exportfilen är naglad fast av
+`tools/repro/SHA256SUMS`; `a413eb14ae7e6a51` är proveniens-digesten för
+det frusna originalet före exporten). Felsökningshjälp: `P0_TRACE=1`
 skriver ut per-steg sha256[:16] för lager 0 (jämför med orakelsidans
-stegspår från samma publika orakel).
+stegspår från samma orakel).
 
 **P2-status (sen natt 2026-11-11): PASS** — `cargo run --release -p
 kernels-cuda` (Windows-värd: nvcc ≥12.8 + vcvars64; 4090:an kör en
@@ -228,10 +235,12 @@ memory + 4-vägs ILP, 27.4→4.48ms) + `gemm2i` (egen ingång för mode 1/2:
 i64-4-out-varianten hade höjt gemm2:s registertryck över hela kerneln och
 tryckt lm i en +40%-regression; fångad i mätningen, ingångarna delades
 för att isolera den → lm 14.44ms; HD==128-hårda kontrakt faller tillbaka
-till v1). Registersektion v4 (main.rs `7b1744ffadb18e70`; ersatt
-2026-12-03 av `cf770b885ba2fc15` efter wgpu-30 host-API-migreringen,
-shader-pinnen oförändrad). Kvarvarande heta fläckar: wsum och m0
-(k-dim-staging).
+till v1). Shader-pinning är mekaniskt: `tests/shader_pins.rs` naglar fast
+COMMON/SHADERS-literalerna per fil (`fc9696216f6697cc` / `361d59584e6581ab`
+/ `8a5a71cb5d47d34e`), och varje recon-binär naglar fast värdfilens
+fullständiga sha16 (`PINNED_MAINRS_FP`) — en shader- eller värdredigering
+utan om-pin i samma commit failar vid uppstart. Kvarvarande heta fläckar:
+wsum och m0 (k-dim-staging).
 
 ### C6-hårddata (WGSL/wgpu 0.20 · Vulkan/4090, uppmätt 2026-11-11)
 

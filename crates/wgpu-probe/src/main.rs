@@ -40,39 +40,45 @@ fn main() {
             lim.max_storage_buffers_per_shader_stage
         );
         println!(
-            "  features: TIMESTAMP_QUERY={} SHADER_INT64={} SHADER_F64={} PRECISION_TIMESTAMP={}",
+            "  features: TIMESTAMP_QUERY={} SHADER_INT64={} SHADER_F64={}",
             f.contains(wgpu::Features::TIMESTAMP_QUERY),
             f.contains(wgpu::Features::SHADER_INT64),
-            f.contains(wgpu::Features::SHADER_F64),
-            f.contains(wgpu::Features::TIMESTAMP_QUERY)
+            f.contains(wgpu::Features::SHADER_F64)
         );
     }
-    // fail-closed: actually acquire a device once
-    let adapter = adapters
-        .first()
-        .unwrap_or_else(|| {
-            eprintln!("adapters empty at request_device (guarded above — invariant break)");
-            std::process::exit(1);
-        })
-        .clone();
-    match pollster::block_on(adapter.request_device(
-        &wgpu::DeviceDescriptor {
+    // fail-closed: acquire a device with the consensus features the kernels
+    // actually need (SHADER_INT64 + SHADER_F64). A probe that PASSed on an
+    // adapter that cannot run the compute would be a false green, and a
+    // bare adapters.first() with empty features did exactly that on a
+    // Dx12-only machine (no INT64 there).
+    let need = wgpu::Features::SHADER_INT64 | wgpu::Features::SHADER_F64;
+    let mut acquired = false;
+    for (i, adapter) in adapters.iter().enumerate() {
+        if !adapter.features().contains(need) {
+            println!("adapter[{i}]: lacks SHADER_INT64/F64 — skipped, cannot run the kernels");
+            continue;
+        }
+        match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("p1-probe"),
-            required_features: wgpu::Features::empty(),
+            required_features: need,
             required_limits: wgpu::Limits::default(),
-        
+
             ..Default::default() // experimental_features/memory_hints/trace at wgpu 30 defaults
+        })) {
+            Ok((dev, _q)) => {
+                println!(
+                    "device ok: adapter[{i}] max_compute_invocations_per_workgroup={}",
+                    dev.limits().max_compute_invocations_per_workgroup
+                );
+                acquired = true;
+                break;
+            }
+            Err(e) => println!("adapter[{i}]: request_device error: {e}"),
         }
-    )) {
-        Ok((_dev, _q)) => {
-            println!(
-                "device ok: max_compute_invocations_per_workgroup={}",
-                _dev.limits().max_compute_invocations_per_workgroup
-            );
-            println!("PROBE DONE (PASS)");
-        }
-        Err(e) => {
-            println!("PROBE FAIL: request_device error: {e}");
-        }
+    }
+    if acquired {
+        println!("PROBE DONE (PASS)");
+    } else {
+        println!("PROBE FAIL: no adapter with SHADER_INT64+F64 could acquire a device");
     }
 }

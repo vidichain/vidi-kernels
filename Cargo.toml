@@ -1,11 +1,20 @@
 [workspace]
 resolver = "2"
 members = ["crates/vidi-kernels-ref", "crates/wgpu-probe", "crates/kernels-wgsl", "crates/kernels-cuda", "crates/pow2-pcg64"]
+# Root-level `cargo check` / `cargo test` skip kernels-cuda: its build script
+# hard-requires nvcc + (on Windows) vcvars, which a fresh clone cannot assume.
+# Build it explicitly: cargo build -p kernels-cuda --release
+default-members = ["crates/vidi-kernels-ref", "crates/wgpu-probe", "crates/kernels-wgsl", "crates/pow2-pcg64"]
+
+[workspace.package]
+# lib.rs uses usize::is_multiple_of (stable 1.87); keep the floor explicit
+# so older toolchains fail with a clear message instead of E0599.
+rust-version = "1.87"
 
 [profile.release]
 opt-level = 3
 
 # vidi-kernels: int8 GEMM reference implementation + GPU implementations + fixed-point nonlinear operators + conformance test vectors
 # Semantic spec = the W2-kernel semantic specification (not published; the README header + the shipped oracle/vectors pin the current version)
-# P0 = crates/vidi-kernels-ref (CPU reference implementation, bit-exact against oracle a413eb14…)
+# P0 = crates/vidi-kernels-ref (CPU reference implementation, bit-exact against the frozen oracle — the frozen-original digest a413eb14… is provenance, the shipped export file is pinned by tools/repro/SHA256SUMS)
 # P1/P2 members: kernels-wgsl (wgpu) / kernels-cuda

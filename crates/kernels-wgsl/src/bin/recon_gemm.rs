@@ -22,8 +22,8 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-const PINNED_SHADER_FP: &str = "fc9696216f6697cc";
-const PINNED_MAINRS_FP: &str = "a7c4ae9cfde4a826"; // main.rs baseline re-pinned after the C5 overflow-flag readback + embed bounds pass
+const PINNED_SHADER_FP: &str = "c7fc50c8ce5433b8";
+const PINNED_MAINRS_FP: &str = "85070faa8ab4a1eb"; // main.rs baseline re-pinned after the C5 overflow-flag readback + embed bounds pass
 
 /// Resolve the vector-set root: CLI argument > VIDI_VECTOR_ROOT > this repo's vectors/.
 fn vector_root(crate_dir: &Path) -> PathBuf {

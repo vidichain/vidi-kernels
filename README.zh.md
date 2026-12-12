@@ -21,8 +21,8 @@ VIDI 是一条公平发射的币，其工作量证明是**真实的 AI 推理**�
 烧死**，每次启动用 sha256 指纹校验——不匹配就拒绝启动，而不是猜。
 
 本仓库是这条语义真值的唯一来源，自包含：指纹门线（`tables::verify_tables`，
-`fx_tables` sha16 `c4ca085b62e6de28`）、冻结的 Python oracle（`tools/repro/`，
-sha16 `a413eb14ae7e6a51`）、钉死整数原语的 KAT 向量，以及 `tools/repro/report.json`
+`fx_tables` sha16 `c4ca085b62e6de28`）、冻结的 Python oracle（`tools/repro/`；冻结原本的 digest
+`a413eb14ae7e6a51` 是导出前文本的出处凭证，随附的导出文件由 `tools/repro/SHA256SUMS` 逐字节钉死）、钉死整数原语的 KAT 向量，以及 `tools/repro/report.json`
 里的对账回执。
 
 ## 2. 一个挖矿单元是怎么算出来的
@@ -76,12 +76,12 @@ CUDA 获准为 NVIDIA 硬件上的性能后端（2026-11-17）。
 | 路径 | 内容 |
 |---|---|
 | `crates/pow2-pcg64/` | 位精确的 numpy PCG64 + SeedSequence Rust 移植（创世提示词种子派生路径）；纯整数，KAT 验证（`POW2_KAT`，110 例） |
-| `crates/vidi-kernels-ref/` | **P0：CPU 参考实现（Rust）** — 对 oracle（`a413eb14ae7e6a51`）语义的 1:1 移植；`tests/conformance.rs` 对公开 8B 重生成路径逐位对账，并且在生成的包缺失时打印确切的缺失文件与公开重生成命令，而不是 panic（tied 参考包上 **PASS 2026-11-11**） |
+| `crates/vidi-kernels-ref/` | **P0：CPU 参考实现（Rust）** — 对冻结 oracle 语义的 1:1 移植（digest 钉在 `tools/repro/`）；`tests/conformance.rs` 对公开 8B 重生成路径逐位对账，并且在生成的包缺失时打印确切的缺失文件与公开重生成命令，而不是 panic（tied 参考包上 **PASS 2026-11-11**） |
 | `crates/kernels-wgsl/` | **P1：WGSL/wgpu 原型（Vulkan）→ 已定型的生产栈** — **端到端 PASS：tape 28/28 位精确 + logits 逐字节一致，1s（CPU 参考 76.5s）**；`P1_TRACE=1` 阶段追踪；`P1_PROFILE=1` 逐 kernel 设备时钟性能剖析；**gemm2 生产优化默认启用（2026-11-12，A/B 7.7×，位精确 PASS；`P1_GEMM2=0` 回退到 v1 对比基线）** |
 | `crates/wgpu-probe/` | P1 前置探测：RTX 4090 适配器能力（Vulkan：SHADER_F64+INT64 ✓；Dx12/OpenGL 排除——无 int64） |
 | `crates/kernels-cuda/` | **CUDA 性能后端（NVIDIA GPU；2026-11-17 解冻）** — WGSL 仍是参考实现与回退；CUDA 是 NVIDIA 硬件上的性能挖矿后端，只走整数/张量核路径，512 元素分块，溢出 fail-closed，与 oracle/WGSL 三方位对账，toolkit 版本按发布钉死。起源记录：端到端 PASS 2026-11-11 — tape 28/28 位精确 + logits 逐字节一致，1.07s（4090，sm_89 cubin）；`P2_TRACE=1` 阶段追踪；环境要求见 `crates/kernels-cuda/build.rs` 头注释（nvcc ≥12.8 + vcvars，FFI raw-dylib 直连 nvcuda.dll） |
 | `vectors/p0-06b/ids.i64.bin` | 每个包共用的提示词 id 锚（384 tokens，3 KB）；0.6B 包本体已从公开树退役，因此公开一致性锚是 `vectors/p0-8b/` |
-| `vectors/p0-8b/` | **公开一致性锚（8B untied）** — 用 `tools/repro/gen_vectors_8b.py` 从公开 `Qwen/Qwen3-8B-Base` 权重重生成（~32 GB，不入库）；`cargo test --release -p vidi-kernels-ref` 对其逐位对账 |
+| `vectors/p0-8b/` | **公开一致性锚（8B untied）** — 用 `tools/repro/gen_vectors_8b.py` 从公开 `Qwen/Qwen3-8B-Base` 权重重生成（权重 ~33 GB，包合计 ~42 GB，不入库）；`cargo test --release -p vidi-kernels-ref` 对其逐位对账 |
 | `vectors/p0-8b-n388/` | 8B 级向量，`n=388` 矿工形态变体（权重与 `p0-8b` 相同；仅向量集参数不同） — `tools/repro/gen_vectors_8b_n388.py` |
 | `vectors/p0-14b/` | **14B 一致性向量（untied 路径，2026-11-12）** — 由 `gen_vectors_14b.py` 生成（safetensors bf16→f32 无损拓宽）；**oracle↔Rust tape 40/40 + logits 逐字节 PASS**（`p14b_route1` 示例；~74.3GB，不入库） |
 | `tools/repro/` | **可复现包（冻结 Python 链的公开导出）** — oracle + 4 个向量生成器 + 常量表 + `report.json`（实测 W1/W2 证据工件）+ `SHA256SUMS`；从公开 HF 权重重生成向量并做位精确对账 |
@@ -92,12 +92,12 @@ CUDA 获准为 NVIDIA 硬件上的性能后端（2026-11-17）。
 
 ```powershell
 cd vidi-kernels
-python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~42 GB pack)
+python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~33 GB weights, ~42 GB pack)
 cargo test --release -p vidi-kernels-ref
 ```
 
 通过判据：逐张量逐字节一致的权重包 + 逐层 x_i tape（sha256[:16] 链）位精确 +
-int64 logits 逐字节一致。如果材料缺失，测试会确切打印缺哪个文件以及公开重生成命令，
+int64 logits 逐字节一致。资源提示：材料落盘之后，对账会加载整个 ~33 GB f32 blob，并且构建它的 f64 拓宽副本——内存峰值约在 ~100 GB，请在有这么多空闲内存的机器上运行。如果材料缺失，测试会确切打印缺哪个文件以及公开重生成命令，
 而不是 panic；如果包目录存在但不完整，它会大声失败（残缺的包绝不许通过）。完整
 环境变量与分步说明，包括一个免模型的挖矿形态复现，在 `tools/repro/README.md`。
 
@@ -134,9 +134,9 @@ cargo run --release -p kernels-cuda --bin b2c_tape     -- vectors/p0-8b-n388   #
 ## 8. 实测结果
 
 **P0 状态（2026-11-11 深夜）：PASS** — 197 张量 + gains 逐字节一致 / 28 层 tape
-位精确 / logits 逐字节一致（release 76.5s）。CPU 参考是 `tools/repro/` 公开
-oracle 的 1:1 移植（sha16 `a413eb14ae7e6a51`）。调试辅助：`P0_TRACE=1` 打印第 0 层
-的逐阶段 sha256[:16]（可与同一公开 oracle 的 oracle 侧阶段追踪对比）。
+位精确 / logits 逐字节一致（release 76.5s）。CPU 参考是 `tools/repro/` 冻结
+oracle 的 1:1 移植（出货的导出文件由 `tools/repro/SHA256SUMS` 钉住；`a413eb14ae7e6a51` 是冻结的导出前原件的出处摘要）。调试辅助：`P0_TRACE=1` 打印第 0 层
+的逐阶段 sha256[:16]（可与同一 oracle 的 oracle 侧阶段追踪对比）。
 
 **P2 状态（2026-11-11 深夜）：PASS** — `cargo run --release -p kernels-cuda`
 （Windows 主机：nvcc ≥12.8 + vcvars64；4090 跑 sm_89 cubin）。tape 28/28 位精确 /
@@ -178,8 +178,8 @@ m0 2.17×，lm 3.10×（WIN=8 逐乘积计数器确认为 lm 的罪魁）；i64 
 **优化阶段收尾件**：`scores2`（共享内存里的 16×16 tile + 4 路 ILP，27.4→4.48ms）+
 `gemm2i`（modes 1/2 的专用入口：i64 4-out 变体曾推高 gemm2 的整 kernel 寄存器压力
 并把 lm 拖入 +40% 回归；测量中抓到，拆分入口隔离之 → lm 14.44ms；HD==128 硬契约
-回退 v1）。注册表节 v4（main.rs `7b1744ffadb18e70`；2026-12-03 wgpu-30 主机 API
-迁移后被 `cf770b885ba2fc15` 取代，shader 钉不变）。剩余热点：wsum 与 m0（k 维
+回退 v1）。Shader 钉扎是机械的：`tests/shader_pins.rs` 按文件钉住 COMMON/SHADERS 字面量（`fc9696216f6697cc` / `361d59584e6581ab` / `8a5a71cb5d47d34e`），每个 recon 二进制钉住宿主文件的完整 sha16（`PINNED_MAINRS_FP`）——
+改了 shader 或宿主而未在同一次提交里重新钉扎，启动即失败。剩余热点：wsum 与 m0（k 维
 暂存）。
 
 ### C6 硬数据（WGSL/wgpu 0.20 · Vulkan/4090，实测于 2026-11-11）

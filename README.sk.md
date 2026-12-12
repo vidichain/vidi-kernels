@@ -11,7 +11,7 @@ VIDI je fair-launch coin, ktorého proof-of-work je **skutočná AI inferencia**
 
 Tento dizajn zostáva *spravodlivý* iba vtedy, keď je výpočet **bit-exact**: rovnaké vstupy musia dať rovnaké bity na GPU každého minera, na CPU verifikátora aj na reimplementácii audítora — po posledný bit. Bežná aritmetika s plávajúcou desatinou čiarkou na GPU to nedokáže sľúbiť (dva GPU môžu ten istý súčet zaokrúhliť odlišne). Preto je konsenzusová cesta tu **iba celočíselná**: váhy sú int8, aktivácie int16 s dynamickou skalou na tenzor, akumulácia beží v blokoch int32 splachovaných do int64, attention scores sú int64 a transcendentné funkcie pochádzajú z celočíselných vyhľadávacích tabuliek, ktoré sa **vypália v čase buildu** a pri každom štarte sa overujú odtlačkom sha256 — nesúlad odmietne štart namiesto hádania.
 
-Tento repozitár je jediným zdrojom tej sémantickej pravdy, sebestačný: brána odtlačku tabuliek (`tables::verify_tables`, sha16 `fx_tables` je `c4ca085b62e6de28`), zmrazený Python oracle (`tools/repro/`, sha16 `a413eb14ae7e6a51`), KAT vektory, ktoré pribíjajú celočíselné primitívy, a potvrdenia bilancie v `tools/repro/report.json`.
+Tento repozitár je jediným zdrojom tej sémantickej pravdy, sebestačný: brána odtlačku tabuliek (`tables::verify_tables`, sha16 `fx_tables` je `c4ca085b62e6de28`), zmrazený Python oracle (`tools/repro/`; digest zmrazeného originálu `a413eb14ae7e6a51` je dôkazom pôvodu textu pred exportom a dodávané exportné súbory sú pribité bajt po bajte cez `tools/repro/SHA256SUMS`), KAT vektory, ktoré pribíjajú celočíselné primitívy, a potvrdenia bilancie v `tools/repro/report.json`.
 
 ## 2. Ako sa počíta jedna ťažobná jednotka
 
@@ -58,12 +58,12 @@ Produkčný miner **nie je písaný ručne proti tomuto repozitáru**: generáto
 | cesta | obsah |
 |---|---|
 | `crates/pow2-pcg64/` | bit-exact prenos numpy PCG64 + SeedSequence do Rustu (cesta odvodenia semena genesis promptu); iba celé čísla, overené cez KAT (`POW2_KAT`, 110 prípadov) |
-| `crates/vidi-kernels-ref/` | **P0: referenčná implementácia na CPU (Rust)** — prenos 1:1 semantiky oracla (`a413eb14ae7e6a51`); `tests/conformance.rs` zladí verejnú cestu regenerácie 8B bit po bite a, keď vygenerovaný balík chýba, vypíše presne chýbajúci súbor plus verejný príkaz na regeneráciu namiesto pádu (**PASS 2026-11-11** na referenčnom balíku s previazanými hlavami) |
+| `crates/vidi-kernels-ref/` | **P0: referenčná implementácia na CPU (Rust)** — prenos 1:1 semantiky oracla (digest pins: `tools/repro/`); `tests/conformance.rs` zladí verejnú cestu regenerácie 8B bit po bite a, keď vygenerovaný balík chýba, vypíše presne chýbajúci súbor plus verejný príkaz na regeneráciu namiesto pádu (**PASS 2026-11-11** na referenčnom balíku s previazanými hlavami) |
 | `crates/kernels-wgsl/` | **P1: prototyp WGSL/wgpu (Vulkan) → dokončená produkčná zostava** — **PASS end-to-end: tape 28/28 bit-exact + logits identické po bajt, 1s (CPU referencia 76.5s)**; trasovanie etáp `P1_TRACE=1`; profilovanie hodinami zariadenia po kernele `P1_PROFILE=1`; **produkčná optimalizácia gemm2 zapnutá predvolene (2026-11-12, A/B 7.7×, PASS bit-exact; `P1_GEMM2=0` sa vracia na porovnávací základ v1)** |
 | `crates/wgpu-probe/` | prieskum predpokladov pre P1: schopnosti adaptéra RTX 4090 (Vulkan: SHADER_F64+INT64 ✓; Dx12/OpenGL vylúčené — žiadne int64) |
 | `crates/kernels-cuda/` | **CUDA výkonnostné backendy (NVIDIA GPU; rozmrazenie 2026-11-17)** — WGSL ostáva referenčnou implementáciou a zálohou; CUDA je ťažobný výkonnostný backend na hardvéri NVIDIA, iba celočíselné/tensor-core cesty, delenie do blokov po 512 prvkov, pretečenie zlyháva uzavretým spôsobom (fail-closed), trojstranná bilancia voči oraclu/WGSL, verzia toolkitu pribitá na vydanie. Záznam pôvodu: PASS end-to-end 2026-11-11 — tape 28/28 bit-exact + logits identické po bajt, 1.07s (4090, sm_89 cubin); trasovanie etáp `P2_TRACE=1`; požiadavky prostredia v hlavičke `crates/kernels-cuda/build.rs` (nvcc ≥12.8 + vcvars, FFI raw-dylib priamo na nvcuda.dll) |
 | `vectors/p0-06b/ids.i64.bin` | zdieľaná kotva ID promptu (384 tokenov, 3 KB), ktorú používa každý balík; samotný balík 0.6B bol z verejného stromu vyradený, takže verejnou kotvou zhody je `vectors/p0-8b/` |
-| `vectors/p0-8b/` | **verejná kotva zhody (8B untied)** — regenerujte cez `tools/repro/gen_vectors_8b.py` z verejných váh `Qwen/Qwen3-8B-Base` (~32 GB, neodovzdáva sa); `cargo test --release -p vidi-kernels-ref` ju zladí bit po bite |
+| `vectors/p0-8b/` | **verejná kotva zhody (8B untied)** — regenerujte cez `tools/repro/gen_vectors_8b.py` z verejných váh `Qwen/Qwen3-8B-Base` (~33 GB váh, ~42 GB balík celkovo, neodovzdáva sa); `cargo test --release -p vidi-kernels-ref` ju zladí bit po bite |
 | `vectors/p0-8b-n388/` | vektory triedy 8B vo variante `n=388` v tvare pre miner (rovnaké váhy ako `p0-8b`; líšia sa iba parametre súpravy vektorov) — `tools/repro/gen_vectors_8b_n388.py` |
 | `vectors/p0-14b/` | **vektory zhody 14B (cesta untied, 2026-11-12)** — vygenerované cez `gen_vectors_14b.py` (bezstratové rozšírenie bf16→f32 z safetensors); **tape oracle↔Rust 40/40 + logits PASS na úrovni bajtov** (príklad `p14b_route1`; ~74.3GB, neodovzdáva sa) |
 | `tools/repro/` | **balík reprodukovateľnosti (verejný export zmrazenej Python reťaze)** — oracle + 4 generátory vektorov + tabuľky konštánt + `report.json` (meraný dôkazový artefakt W1/W2) + `SHA256SUMS`; regenerujte vektory z verejných váh HF a zladite bit-exact |
@@ -74,12 +74,14 @@ Produkčný miner **nie je písaný ručne proti tomuto repozitáru**: generáto
 
 ```powershell
 cd vidi-kernels
-python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~42 GB pack)
+python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~33 GB weights, ~42 GB pack)
 cargo test --release -p vidi-kernels-ref
 ```
 
 Kritériá prechodu: balík váh identický po bajt na tenzor + tape x_i po vrstve (reťaz sha256[:16]) bit-exact + int64
-logits identické po bajt. Ak materiál chýba, test vypíše presne, ktorý súbor chýba, a verejný
+logits identické po bajt. Upozornenie na zdroje: keď je materiál už na disku, zladenie načíta celý ~33 GB f32 blob A
+vybuduje jeho rozšírenú kópiu f64 — pamäť kulminuje okolo ~100 GB, takže to spúšťajte na stroji s toľkým voľným RAM.
+Ak materiál chýba, test vypíše presne, ktorý súbor chýba, a verejný
 príkaz na regeneráciu namiesto pádu; ak adresár balíka existuje, ale je neúplný, padá hlasno (čiastočný balík nesmie nikdy prejsť). Plné inštrukcie k premenným prostredia a krokom, vrátane reprodukcie
 ťažobnej formy bez modelu, sú v `tools/repro/README.md`.
 
@@ -112,9 +114,9 @@ cargo run --release -p kernels-cuda --bin b2c_tape     -- vectors/p0-8b-n388   #
 ## 8. Merané výsledky
 
 **Stav P0 (hlboko v noci 2026-11-11): PASS** — 197 tenzorov + gains identické po bajt / tape 28 vrstiev bit-exact /
-logits identické po bajt (76.5s release). CPU referencia je prenos 1:1 verejného oracla v `tools/repro/`
-(sha16 `a413eb14ae7e6a51`). Pomôcka pri ladení: `P0_TRACE=1` vypíše sha256[:16] po etape pre vrstvu 0 (porovnajte s
-etapovým trasovaním na strane oracla z toho istého verejného oracla).
+logits identické po bajt (76.5s release). CPU referencia je prenos 1:1 zmrazeného oracla v `tools/repro/`
+(dodávaný exportný súbor je pribitý cez `tools/repro/SHA256SUMS`; `a413eb14ae7e6a51` je digestom pôvodu zmrazeného originálu pred exportom). Pomôcka pri ladení: `P0_TRACE=1` vypíše sha256[:16] po etape pre vrstvu 0 (porovnajte s
+etapovým trasovaním na strane oracla z toho istého oracla).
 
 **Stav P2 (hlboko v noci 2026-11-11): PASS** — `cargo run --release -p kernels-cuda` (hostiteľ Windows: nvcc ≥12.8 +
 vcvars64; 4090 beží sm_89 cubin). tape 28/28 bit-exact / logits identické po bajt (1.07s); `P2_TRACE=1`
@@ -155,9 +157,8 @@ súčiny v i64.
 ⚠ Oprava: starý `PROF_SLOTS=1024` náhodou zodpovedal 512 spusteniam a potichu odhadol chvost
 (vrátane lm) — skoršie čísla boli sumy odrezané po predponu; pomery stále platia, absolútne hodnoty sledujú číslo plného rozsahu. **Uzatváracie kusy optimalizačnej fázy**: `scores2` (16×16 dlaždice v zdieľanej
 pamäti + 4cestné ILP, 27.4→4.48ms) + `gemm2i` (špecializovaný vstup pre režimy 1/2: varianta i64 4-out zdvihla
-tlak registrov gemm2 celého kernela a tlačila lm do +40% regresie; chytené pri meraní, vstupy boli rozdelené, aby sa izolovalo → lm 14.44ms; tvrdý kontrakt HD==128 sa vracia na v1). Sekcia registra v4 (main.rs
-`7b1744ffadb18e70`; prekonané 2026-12-03 s `cf770b885ba2fc15` po migrácii host-API na wgpu-30, pribitie
-shadera nezmenené). Zostávajúce horúce miesta: wsum a m0 (staging po k-dimenzii).
+tlak registrov gemm2 celého kernela a tlačila lm do +40% regresie; chytené pri meraní, vstupy boli rozdelené, aby sa izolovalo → lm 14.44ms; tvrdý kontrakt HD==128 sa vracia na v1). Pribíjanie shaderov je mechanické: `tests/shader_pins.rs` pribíja literály COMMON/SHADERS po súbore
+(`fc9696216f6697cc` / `361d59584e6581ab` / `8a5a71cb5d47d34e`) a každá recon binárka pribíja plné sha16 hostiteľského súboru (`PINNED_MAINRS_FP`) — úprava shadera alebo hostiteľa bez opätovného pribitia v tom istom commite zlyhá pri štarte. Zostávajúce horúce miesta: wsum a m0 (staging po k-dimenzii).
 
 ### Tvrdé dáta C6 (WGSL/wgpu 0.20 · Vulkan/4090, merané 2026-11-11)
 

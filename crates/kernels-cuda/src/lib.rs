@@ -75,7 +75,7 @@ extern "system" {
         stream: *mut c_void,
     ) -> CUresult;
     fn cuMemHostAlloc(p: *mut *mut c_void, size: usize, flags: u32) -> CUresult;
-    #[allow(dead_code)] // binding kept for the pinned-host teardown face, 
+    #[allow(dead_code)] // binding kept for the pinned-host teardown face.
     fn cuMemFreeHost(p: *mut c_void) -> CUresult;
     fn cuMemFree_v2(ptr: u64) -> CUresult;
 }
@@ -161,7 +161,7 @@ pub fn vram_budget_report_at(stage: &str) {
     let mut total: usize = 0;
     let info_ok = unsafe { cuMemGetInfo_v2(&mut free, &mut total) } == 0;
     println!("VRAM-BUDGET: begin stage={stage:?} ({} allocations registered)", reg.len());
-    let full = std::env::var("VRAM_BUDGET_FULL").is_ok();
+    let full = std::env::var("VRAM_BUDGET_FULL").map(|v| v != "0" && v != "false").unwrap_or(false);
     let mut w_bytes: u64 = 0;
     let mut w_count = 0usize;
     let mut other: Vec<(&String, usize, u64)> = Vec::new();
@@ -508,7 +508,7 @@ pub fn open_device() -> Result<Device, String> {
     let cubin: &[u8] = match (major, minor) {
         (8, 6) => CUBIN_SM86,
         (8, 9) => CUBIN_SM89,
-        (10, 0) | (12, 0) | (12, 1) => CUBIN_SM120,
+        (12, 0) | (12, 1) => CUBIN_SM120,
         _ => {
             eprintln!(
                 "fail-closed: no matching cubin (CC {major}.{minor}) — outside sm_86/sm_89/sm_120 a rebuild is required"
@@ -728,7 +728,7 @@ impl Forward {
         println!("device: {dev_name}");
         println!("compute capability: {}.{}", dev.cc.0, dev.cc.1);
         let funcs = dev.funcs;
-        let profiling = std::env::var("P3_PROFILE").is_ok();
+        let profiling = std::env::var("P3_PROFILE").map(|v| v != "0" && v != "false").unwrap_or(false);
         // Value-aware gate: `VRAM_LAYER_STREAM=0` / `=false` DISABLE — a bare
         // presence check made every value (including 0) enable, the opposite
         // of what an operator setting 0 means.
@@ -825,7 +825,7 @@ impl Forward {
                 ids_bytes.len()
             ));
         }
-        #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 
+        #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below.
         let ids: Vec<i64> = ids_bytes
             .chunks_exact(8)
             .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
@@ -1025,7 +1025,7 @@ impl Forward {
             // (vidi-kernels-ref/pack.rs) over the loaded bytes.
             let (rows, cols) = tensor_shape(index, name)?;
             vidi_kernels_ref::pack::wq_update_tensor_bytes(&mut wqh, name, rows, cols, &wb, &sb);
-            if std::env::var("VIDI_WQ_TRACE").is_ok() {
+            if std::env::var("VIDI_WQ_TRACE").map(|v| v != "0" && v != "false").unwrap_or(false) {
                 use sha2::Digest as _;
                 let mut th = sha2::Sha256::new();
                 th.update(name.as_bytes());
@@ -1194,7 +1194,7 @@ impl Forward {
         vram_budget_report_at("pre-activations-tail");
 
         // P2_TRACE: per-stage hash prints + anchor asserts (the tape/None paths keep them, as before)
-        let trace = std::env::var("P2_TRACE").is_ok();
+        let trace = std::env::var("P2_TRACE").map(|v| v != "0" && v != "false").unwrap_or(false);
 
         // G19 Phase 0: the allocations are complete — print the budget.
         vram_budget_report();
@@ -1329,7 +1329,7 @@ impl Forward {
             .and_then(|v| v.as_str())
             .ok_or_else(|| "manifest field 'expected.logits.sha16' missing".to_string())?
             .to_string();
-        #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 
+        #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below.
         let ids: Vec<i64> = try_read(&self.pack_dir_buf.join("ids.i64.bin"))?
             .chunks_exact(8)
             .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
@@ -1554,7 +1554,7 @@ impl Forward {
     }
 
     // norm wrapper
-    #[allow(clippy::too_many_arguments)] // kernel-launcher signature, 
+    #[allow(clippy::too_many_arguments)] // kernel-launcher signature.
     fn norm(
         &self,
         in32: &Buf,
@@ -1595,7 +1595,7 @@ impl Forward {
     }
 
     // gemm wrapper
-    #[allow(clippy::too_many_arguments)] // kernel-launcher signature, 
+    #[allow(clippy::too_many_arguments)] // kernel-launcher signature.
     fn gemm(
         &self,
         in32: &Buf,
@@ -1614,7 +1614,7 @@ impl Forward {
         // fail-closed with the tensor name — a streaming bookkeeping bug must
         // name the missing key, never degrade to a bare Option unwrap.
         let w = self.tb_w8.get(wname).unwrap_or_else(|| {
-            if std::env::var("VRAM_DEBUG_KEYS").is_ok() {
+            if std::env::var("VRAM_DEBUG_KEYS").map(|v| v != "0" && v != "false").unwrap_or(false) {
                 let mut ks: Vec<&String> = self.tb_w8.keys().collect();
                 ks.sort();
                 for k in ks.iter().take(24) {
@@ -2280,8 +2280,11 @@ impl Forward {
     }
 
     /// Tape-free forward for the miner: no tape, no per-stage downloads.
-    /// Returns the int64 logits for all `n` tokens (row-major n×vocab,
-    /// little-endian on the wire only through this Vec). The block-bound
+    /// Returns the int64 logits buffer (row-major, `n_loaded` × vocab) as of
+    /// the most recent run — only the first `cur_n` rows are fresh; rows
+    /// beyond the active sequence length hold bytes left by earlier passes.
+    /// The miner digests at the full 388-token length (`cur_n == n_loaded`);
+    /// any other caller must consume only the fresh rows. The block-bound
     /// overflow guard is checked fail-closed before anything is returned —
     /// a tripped guard is a hard Err, never silently degraded logits; a
     /// streaming upload failure is likewise an Err (V9).
@@ -2307,7 +2310,7 @@ impl Forward {
         // Option A: i32 device rows widen back to the i64 Vec — the returned
         // VALUES (and therefore the digest input bytes) are identical to the
         // i64 face, so the caller signatures and the digest contract hold.
-        #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defenses below, 
+        #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defenses below.
         let lg: Vec<i64> = if self.logits_i32 {
             raw.chunks_exact(4)
                 .map(|c| i64::from(i32::from_le_bytes(c.try_into().unwrap())))
@@ -2502,7 +2505,7 @@ pub fn run_prototype() {
         .collect();
 
     // P3 bench: timing only after the correctness gate PASSes; P3_BENCH_REPS is adjustable (default 20)
-    let bench = std::env::var("P3_BENCH").is_ok();
+    let bench = std::env::var("P3_BENCH").map(|v| v != "0" && v != "false").unwrap_or(false);
     let bench_reps: usize = std::env::var("P3_BENCH_REPS")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -2567,7 +2570,7 @@ pub fn run_prototype() {
         for i in 0..4 {
             let row = &lg[i * vocab * 8..(i + 1) * vocab * 8];
             let mut best = (i64::MIN, 0usize);
-            #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below, 
+            #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defense below.
             for (j, c) in row.chunks_exact(8).enumerate() {
                 let x = i64::from_le_bytes(c.try_into().unwrap());
                 if x > best.0 {
@@ -2722,8 +2725,8 @@ fn kat_check_arm(what: &str, got: &[u8], expect: &[i32]) -> Result<(), String> {
 ///     legal AT the int16 ceiling (the documented ~0.78% margin), err stays 0;
 ///   injected-upper: 512×100000×127 = 6,502,400,000 > 2^31-1 → err = 1;
 ///   injected-lower: 512×100000×(−128) = −6,553,600,000 < −2^31 → err = 1.
-/// All three kernel arms run every case (the kat dual-arm discipline, the
-/// int4 twin added at ). correction: the int4 arm's weight
+/// All three kernel arms run every case (the kat dual-arm discipline, plus
+/// the int4 twin). correction: the int4 arm's weight
 /// domain is ±7 (the pack face), which the note missed — the int8
 /// activations do NOT carry the injected cases across ±2^31 there
 /// (512×100000×7 = 358,400,000, comfortably inside the bound, so the

@@ -21,9 +21,10 @@
 typedef long long i64;
 
 // KR-13: i64 domain bounds + a well-defined overflow-checked multiply. Every
-// guard below rejects (err flag) instead of wrapping/UB — the same fail-closed
+// guard below rejects (err flag) instead of wrapping/UB -- the same fail-closed
 // family as the GEMM block-bound face. err codes: 1 = GEMM block bound,
-// 2 = mode-3 store range, 3 = norm i64 arithmetic, 4 = scores i64 dot.
+// 2 = mode-3 store range, 3 = norm i64 arithmetic, 4 = scores i64 dot,
+// 5 = embed vocab guard.
 #define VIDI_I64_MAX 9223372036854775807LL
 #define VIDI_I64_MIN (-9223372036854775807LL - 1LL)
 
@@ -195,7 +196,7 @@ extern "C" __global__ void k_norm(const int* in32, const i64* in64, const i64* g
 }
 
 // q16 phase 1: whole-tensor amax (atomicMax on u32; u32 sign-magnitude, so
-// |INT_MIN| = 2^31 is carried exactly — K-2)
+// |INT_MIN| = 2^31 is carried exactly -- K-2)
 extern "C" __global__ void k_q16amax(const int* in, unsigned* amax, unsigned T, unsigned K) {
     unsigned griddim = gridDim.x * blockDim.x;
     for (unsigned row = blockIdx.x * blockDim.x + threadIdx.x; row < T; row += griddim) {
@@ -701,15 +702,15 @@ extern "C" __global__ void k_addres(const i64* x, const i64* d, i64* out, unsign
     }
 }
 
-// ---------------- §7-3: int4-resident twins ----------------
+// ---------------- Sec 7-3: int4-resident twins ----------------
 // The int4 pack (p14-i4, quant i4v1) stores proj/mlp/lm_head weights as
-// two's-complement low nibbles — low nibble first, row-major, with a
+// two's-complement low nibbles -- low nibble first, row-major, with a
 // (K+1)/2-byte row stride and one f64 scale per row. The unpack (nibble ->
 // sign-extended int8) happens in registers per element, so the resident
-// weight set stays at the packed size (~1/2 of the int8 face — the whole
-// point of the 14B@int4 route). Everything else — the k-ascending MAC order,
+// weight set stays at the packed size (~1/2 of the int8 face -- the whole
+// point of the 14B@int4 route). Everything else -- the k-ascending MAC order,
 // the 512-K block boundary, the i64 carrier, the block-bound guard, the
-// scale/rounding faces — is the k_gemm discipline verbatim. Bit-exactness
+// scale/rounding faces -- is the k_gemm discipline verbatim. Bit-exactness
 // against k_gemm/k_gemm_i8 is asserted by the host KAT (single-tensor)
 // and the full-forward reconciliation against the oracle int4 face.
 

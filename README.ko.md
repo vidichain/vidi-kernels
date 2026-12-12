@@ -24,7 +24,7 @@ int64로 플러시되고, attention 점수는 int64이며, 초월 함수는 정�
 
 이 저장소는 그 의미론적 진실의 단일 원천이며 자기완결적입니다: 핑거프린트 게이트
 (`tables::verify_tables`, `fx_tables` sha16 `c4ca085b62e6de28`), 동결된 Python
-오라클(`tools/repro/`, sha16 `a413eb14ae7e6a51`), 정수 프리미티브를 고정하는 KAT
+오라클(`tools/repro/`. 동결 원본의 digest `a413eb14ae7e6a51`는 익스포트 이전 텍스트의 출처 증거이며, 출하되는 익스포트 파일들은 `tools/repro/SHA256SUMS`에 의해 바이트 단위로 고정됩니다), 정수 프리미티브를 고정하는 KAT
 벡터, 그리고 `tools/repro/report.json`의 대조 영수증.
 
 ## 2. 채굴 1단위는 어떻게 계산되는가
@@ -81,12 +81,12 @@ int64로 플러시되고, attention 점수는 int64이며, 초월 함수는 정�
 | 경로 | 내용 |
 |---|---|
 | `crates/pow2-pcg64/` | numpy PCG64 + SeedSequence의 비트 정확 Rust 이식(제네시스 프롬프트 시드 도출 경로). 정수 전용, KAT 검증(`POW2_KAT`, 110케이스) |
-| `crates/vidi-kernels-ref/` | **P0: CPU 레퍼런스 구현(Rust)** — 오라클(`a413eb14ae7e6a51`) 의미론의 1:1 이식. `tests/conformance.rs`가 공개 8B 재생성 경로를 비트 단위로 대조하며, 생성 팩이 없을 때는 패닉 대신 누락된 파일의 정확한 이름과 공개 재생성 명령을 출력합니다(tied 레퍼런스 팩에서 **PASS 2026-11-11**) |
+| `crates/vidi-kernels-ref/` | **P0: CPU 레퍼런스 구현(Rust)** — 동결된 오라클의 의미론에 대한 1:1 이식(digest 핀: `tools/repro/`). `tests/conformance.rs`가 공개 8B 재생성 경로를 비트 단위로 대조하며, 생성 팩이 없을 때는 패닉 대신 누락된 파일의 정확한 이름과 공개 재생성 명령을 출력합니다(tied 레퍼런스 팩에서 **PASS 2026-11-11**) |
 | `crates/kernels-wgsl/` | **P1: WGSL/wgpu 프로토타입(Vulkan) → 확정된 프로덕션 스택** — **엔드투엔드 PASS: 테이프 28/28 비트 정확 + 로짓 바이트 단위 동일, 1s(CPU 레퍼런스 76.5s)**. `P1_TRACE=1` 스테이지 추적. `P1_PROFILE=1` 커널별 디바이스 클록 프로파일링. **gemm2 프로덕션 최적화 기본 활성화(2026-11-12, A/B 7.7×, 비트 정확 PASS. `P1_GEMM2=0`이면 v1 비교 베이스라인으로 폴백)** |
 | `crates/wgpu-probe/` | P1 사전 프로브: RTX 4090 어댑터 역량(Vulkan: SHADER_F64+INT64 ✓. Dx12/OpenGL 제외 — int64 없음) |
 | `crates/kernels-cuda/` | **CUDA 성능 백엔드(NVIDIA GPU. 2026-11-17 동결 해제)** — WGSL은 레퍼런스 구현이자 폴백으로 남습니다. CUDA는 NVIDIA 하드웨어의 성능 채굴 백엔드로, 정수/텐서코어 경로만, 512 요소 청킹, 오버플로는 fail-closed, 오라클/WGSL과의 3방향 대조, toolkit 버전은 릴리스별 고정. 기원 기록: 엔드투엔드 PASS 2026-11-11 — 테이프 28/28 비트 정확 + 로짓 바이트 단위 동일, 1.07s(4090, sm_89 cubin). `P2_TRACE=1` 스테이지 추적. 환경 요건은 `crates/kernels-cuda/build.rs` 머리 주석(nvcc ≥12.8 + vcvars, FFI raw-dylib로 nvcuda.dll 직결) |
 | `vectors/p0-06b/ids.i64.bin` | 모든 팩이 공유하는 프롬프트 ID 앵커(384 토큰, 3 KB). 0.6B 팩 자체는 공개 트리에서 은퇴했으므로 공개 컨포먼스 앵커는 `vectors/p0-8b/`입니다 |
-| `vectors/p0-8b/` | **공개 컨포먼스 앵커(8B untied)** — `tools/repro/gen_vectors_8b.py`로 공개 `Qwen/Qwen3-8B-Base` 가중치에서 재생성(~32 GB, 미커밋). `cargo test --release -p vidi-kernels-ref`가 비트 단위로 대조합니다 |
+| `vectors/p0-8b/` | **공개 컨포먼스 앵커(8B untied)** — `tools/repro/gen_vectors_8b.py`로 공개 `Qwen/Qwen3-8B-Base` 가중치에서 재생성(~33 GB의 가중치, 팩 총계 ~42 GB, 미커밋). `cargo test --release -p vidi-kernels-ref`가 비트 단위로 대조합니다 |
 | `vectors/p0-8b-n388/` | 8B급 벡터, `n=388` 마이너 형태 변형(가중치는 `p0-8b`와 동일. 벡터 집합 매개변수만 다름) — `tools/repro/gen_vectors_8b_n388.py` |
 | `vectors/p0-14b/` | **14B 컨포먼스 벡터(untied 경로, 2026-11-12)** — `gen_vectors_14b.py`가 생성(safetensors bf16→f32 무손실 확폭). **오라클↔Rust 테이프 40/40 + 로짓 바이트 수준 PASS**(`p14b_route1` 예제. ~74.3GB, 미커밋) |
 | `tools/repro/` | **재현성 번들(동결 Python 체인의 공개 익스포트)** — 오라클 + 벡터 제너레이터 4개 + 상수 테이블 + `report.json`(실측 W1/W2 증거 아티팩트) + `SHA256SUMS`. 공개 HF 가중치에서 벡터를 재생성하고 비트 단위로 대조합니다 |
@@ -97,12 +97,12 @@ int64로 플러시되고, attention 점수는 int64이며, 초월 함수는 정�
 
 ```powershell
 cd vidi-kernels
-python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~42 GB pack)
+python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~33 GB weights, ~42 GB pack)
 cargo test --release -p vidi-kernels-ref
 ```
 
 통과 기준: 텐서별 바이트 단위 동일 가중치 팩 + 레이어별 x_i 테이프(sha256[:16]
-체인) 비트 정확 + int64 로짓 바이트 단위 동일. 자재가 없으면 테스트는 패닉 대신 어떤
+체인) 비트 정확 + int64 로짓 바이트 단위 동일. 리소스 주의: 자재가 디스크에 올라온 뒤 대조는 ~33 GB 전체 f32 blob을 적재하고 그 f64 확폭 사본까지 구축합니다 — 메모리는 ~100 GB 부근에서 피크에 달하므로 그만큼의 여유 RAM을 갖춘 머신에서 실행하십시오. 자재가 없으면 테스트는 패닉 대신 어떤
 파일이 누락되었는지와 공개 재생성 명령을 정확히 출력합니다. 팩 디렉터리가 존재해도
 불완전하면 큰 소리로 실패합니다(부분 팩은 결코 통과해서는 안 됩니다). 전체 환경
 변수와 단계별 안내(모델 없는 채굴 형태 재현 포함)는 `tools/repro/README.md`에
@@ -146,8 +146,8 @@ cargo run --release -p kernels-cuda --bin b2c_tape     -- vectors/p0-8b-n388   #
 
 **P0 상태(2026-11-11 심야): PASS** — 197 텐서 + gains 바이트 단위 동일 / 28레이어
 테이프 비트 정확 / 로짓 바이트 단위 동일(release 76.5s). CPU 레퍼런스는 `tools/repro/`
-공개 오라클의 1:1 이식(sha16 `a413eb14ae7e6a51`). 디버깅 보조: `P0_TRACE=1`은 레이어
-0의 스테이지별 sha256[:16]을 출력합니다(동일 공개 오라클의 오라클 측 스테이지 추적과
+동결된 오라클의 1:1 이식(출하되는 익스포트 파일은 `tools/repro/SHA256SUMS`에 의해 고정되며, `a413eb14ae7e6a51`는 익스포트 전에 동결된 원본의 출처 digest임). 디버깅 보조: `P0_TRACE=1`은 레이어
+0의 스테이지별 sha256[:16]을 출력합니다(동일 오라클의 오라클 측 스테이지 추적과
 비교 가능).
 
 **P2 상태(2026-11-11 심야): PASS** — `cargo run --release -p kernels-cuda`(Windows
@@ -197,8 +197,8 @@ PASS** — m0 2.17×, lm 3.10×(WIN=8 곱별 카운터가 lm의 원흉으로 확
 `scores2`(공유 메모리의 16×16 타일 + 4방향 ILP, 27.4→4.48ms) + `gemm2i`(modes 1/2
 전용 진입점: i64 4-out 변형이 gemm2의 커널 전체 레지스터 압력을 높여 lm을 +40% 회귀로
 밀어넣었음. 측정에서 포착, 진입점을 분리해 고립 → lm 14.44ms. HD==128 하드 계약은
-v1로 폴백). 레지스트리 섹션 v4(main.rs `7b1744ffadb18e70`. 2026-12-03 wgpu-30 호스트
-API 마이그레이션 이후 `cf770b885ba2fc15`로 대체, 셰이더 핀은 불변). 잔여 핫스팟:
+v1로 폴백). 셰이더 핀 고정은 기계적입니다: `tests/shader_pins.rs`가 COMMON/SHADERS 리터럴을 파일별로 고정하고
+(`fc9696216f6697cc` / `361d59584e6581ab` / `8a5a71cb5d47d34e`), 모든 recon 바이너리는 호스트 파일의 전체 sha16을 고정합니다(`PINNED_MAINRS_FP`). 같은 커밋에서의 재고정 없는 셰이더 편집이나 호스트 편집은 시작 시 실패합니다. 잔여 핫스팟:
 wsum과 m0(k 차원 스테이징).
 
 ### C6 실측 하드 데이터(WGSL/wgpu 0.20 · Vulkan/4090, 2026-11-11 실측)

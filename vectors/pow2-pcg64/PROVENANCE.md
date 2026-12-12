@@ -12,9 +12,16 @@ layer from the seeds alone.
 `fixtures.json` received a wording-only clean (see
 `vectors/u4-mining/PROVENANCE.md`), so the recorded `fixtures_sha16` pin
 changed `b20055ac23f4d291` → `9c7e9167f67df486`, and `kat.txt`'s own digest
-changed accordingly (`kat_sha16` = `c35f0b7056e8e3c5` in the summary). Only
+changed accordingly. Only
 the two annotation lines changed; no KAT case data changed, and both gates
 re-run green (pow2 KAT 110/110; G2 anchors + 35 KAT cases, fail=0).
+
+## 2026-12-12 digest correction
+
+The `kat_sha16` recorded on 2026-11-18 (`c35f0b7056e8e3c5`) was hashed over
+a CRLF-normalized copy of `kat.txt`; the committed file is LF and hashes to
+`606291bda017e987` (matching this pack's `SHA256SUMS`, which was always
+correct). The summary now carries the LF digest plus a note field.
 
 Integrity: `SHA256SUMS` (sha256sum -c format, binary marker) covers every file
 in this pack except `SHA256SUMS` itself (`PROVENANCE.md`, `kat.txt`,

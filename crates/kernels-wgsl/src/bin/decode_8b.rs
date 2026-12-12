@@ -2720,11 +2720,11 @@ fn main() {
         if m1 { "M1" } else { "WIN384" }
     );
     // Mode-aware validation (2026-11-13 execution correction):
-    // - in timed mode the tape is not read back (by design); comparison is delegated to the full 384 pass with D8_VALIDATE=1;
+    // - in timed mode the tape is not read back (by design); comparison is delegated to the plain (non-D8_TIMED) full 384 pass;
     // - M1 mode logits have no bitwise expectation — the activation q16amax2 step couples across the whole tensor (KV1 finding: scale coupling is causal),
     //   so a single-token forward ≠ the first row of the 384 fixture; hence M1 = timing-only; all bit-exact gates live in the 384 pass.
     if timed {
-        println!("tape: skipped (D8_TIMED timed pass; validation happens in the D8_VALIDATE=1 full 384 pass)");
+        println!("tape: skipped (D8_TIMED timed pass; validation happens in the plain non-timed full 384 pass)");
     } else {
         println!(
             "tape {}/{} layers bitwise: {}",
@@ -2776,7 +2776,7 @@ fn main() {
         if ok {
             "PASS (bit-exact)"
         } else if timed || m1 {
-            "PASS (timed pass — bit-exact gate lives in D8_VALIDATE=1)"
+            "PASS (timed pass — bit-exact gate lives in the plain non-timed full 384 pass)"
         } else {
             "FAIL"
         }

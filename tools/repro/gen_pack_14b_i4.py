@@ -228,7 +228,7 @@ def main():
             "rep": cfg["num_attention_heads"] // cfg["num_key_value_heads"],
             "vocab": cfg["vocab_size"], "inter": cfg["intermediate_size"],
         },
-        "ids": {"file": os.path.join(P0DIR, "ids.i64.bin"), "sha16": sha16(ids.astype("<i8").tobytes())},
+        "ids": {"file": "ids.i64.bin", "sha16": sha16(ids.astype("<i8").tobytes())},
         "weights": {"dtype": "i4+scale-f64", "bin": "weights.i4.bin", "sha16": payload_sha, "index": index},
         "gains": {"bin": "gains.i64.bin", "count": len(gains), "order": sorted(gains.keys()), "counts": {k: int(np.asarray(gains[k]).size) for k in gains}},
         "freqs_q": p014["freqs_q"],

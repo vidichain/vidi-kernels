@@ -2,6 +2,7 @@
 name = "wgpu-probe"
 version = "0.1.0"
 edition = "2021"
+rust-version.workspace = true
 license = "Apache-2.0"
 repository = "https://github.com/vidichain/vidi-kernels"
 homepage = "https://vidichain.com"

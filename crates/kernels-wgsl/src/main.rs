@@ -1176,8 +1176,9 @@ fn embed(@builtin(global_invocation_id) gid: vec3<u32>) {
     let tok = idx / H;
     let j = idx % H;
     let row = u32(eids[tok]);
-    // KR-3: an out-of-range token id must not index other memory; the host
-    // also validates ids and rejects (typed) before dispatch.
+    // KR-3: an out-of-range token id must not index other memory; the
+    // decode/mine binaries validate ids on the host and reject (typed)
+    // before dispatch — this golden face relies on the shader-side guard.
     if (((row + 1u) * H) > arrayLength(&ew8)) { return; }
     let v = (f64(ew8[row * H + j]) * es[row]) * egain[0];
     ex[idx] = i64(rne_f64(v));
@@ -1375,7 +1376,7 @@ fn main() {
         max_storage_buffers_per_shader_stage: al.max_storage_buffers_per_shader_stage,
         ..Default::default()
     };
-    let profiling_env = std::env::var("P1_PROFILE").is_ok();
+    let profiling_env = std::env::var("P1_PROFILE").map(|v| v != "0" && v != "false").unwrap_or(false);
     let (device, queue) = pollster::block_on(adapter.request_device(
         &wgpu::DeviceDescriptor {
             label: Some("p1"),
@@ -1624,7 +1625,7 @@ fn main() {
         gpu.queue.submit(Some(enc.finish()));
     };
 
-    let trace = std::env::var("P1_TRACE").is_ok();
+    let trace = std::env::var("P1_TRACE").map(|v| v != "0" && v != "false").unwrap_or(false);
     let dbg_layer_now: std::cell::Cell<u32> = std::cell::Cell::new(u32::MAX);
 
     // ---- Upload constants and packs
@@ -2607,6 +2608,17 @@ fn main() {
             &gain_f_b,
             &zero_f_b,
         );
+    }
+    // C5 fail-closed face: read back the overflow flag the kernels
+    // accumulate — a tripped guard is a hard rejection, never silently
+    // degraded tape/logits (the bins carry the same face; the golden
+    // forward must not be the one place that skips it).
+    {
+        let eb = readback(&device, &queue, &err_b, 4);
+        if eb.iter().any(|&x| x != 0) {
+            eprintln!("kernels-wgsl: C5 overflow flag set by a WGSL kernel — reject (fail-closed)");
+            std::process::exit(1);
+        }
     }
     let lg = readback(&device, &queue, &logits_b, (n * vocab * 8) as u64);
     let exp_logits = read(&dir.join("expected/logits.bin"));

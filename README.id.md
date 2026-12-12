@@ -28,9 +28,11 @@ untuk berjalan alih-alih menebak.
 
 Repositori ini adalah satu-satunya sumber kebenaran semantik itu, mandiri:
 gerbang sidik jari (`tables::verify_tables`, sha16 `fx_tables`
-`c4ca085b62e6de28`), oracle Python yang dibekukan (`tools/repro/`, sha16
-`a413eb14ae7e6a51`), vektor KAT yang mengunci primitif-integer, dan resitasi
-rekonsiliasi di `tools/repro/report.json`.
+`c4ca085b62e6de28`), oracle Python yang dibekukan (`tools/repro/`; digest
+original-yang-dibekukan `a413eb14ae7e6a51` adalah bukti asal-usul teks
+pra-ekspor, dan berkas ekspor yang dikirim disematkan byte demi byte oleh
+`tools/repro/SHA256SUMS`), vektor KAT yang mengunci primitif-integer, dan
+resitasi rekonsiliasi di `tools/repro/report.json`.
 
 ## 2. Bagaimana satu unit penambangan dihitung
 
@@ -89,12 +91,12 @@ konsensus dan wallet tinggal di workspace mereka sendiri.
 | jalur | isi |
 |---|---|
 | `crates/pow2-pcg64/` | port Rust bit-exact dari numpy PCG64 + SeedSequence (jalur derivasi prompt-seed genesis); hanya-integer, terverifikasi KAT (`POW2_KAT`, 110 kasus) |
-| `crates/vidi-kernels-ref/` | **P0: implementasi referensi CPU (Rust)** — port 1:1 dari semantik oracle (`a413eb14ae7e6a51`); `tests/conformance.rs` merekonsiliasi jalur regenerasi 8B publik bit demi bit dan, ketika pak hasil generasi absen, mencetak nama file yang hilang secara persis plus perintah regenerasi publik alih-alih panik (**PASS 2026-11-11** pada pak referensi tied) |
+| `crates/vidi-kernels-ref/` | **P0: implementasi referensi CPU (Rust)** — port 1:1 dari semantik oracle (digest pins: `tools/repro/`); `tests/conformance.rs` merekonsiliasi jalur regenerasi 8B publik bit demi bit dan, ketika pak hasil generasi absen, mencetak nama file yang hilang secara persis plus perintah regenerasi publik alih-alih panik (**PASS 2026-11-11** pada pak referensi tied) |
 | `crates/kernels-wgsl/` | **P1: prototipe WGSL/wgpu (Vulkan) → dituntaskan menjadi stack produksi** — **PASS end-to-end: tape 28/28 bit-exact + logits identik-byte, 1s (referensi CPU 76.5s)**; `P1_TRACE=1` pelacakan tahap; `P1_PROFILE=1` pembuatan profil per-kernel dengan jam perangkat; **optimisasi produksi gemm2 aktif secara bawaan (2026-11-12, A/B 7.7×, PASS bit-exact; `P1_GEMM2=0` kembali ke baseline pembanding v1)** |
 | `crates/wgpu-probe/` | probe prasyarat P1: kapabilitas adaptor RTX 4090 (Vulkan: SHADER_F64+INT64 ✓; Dx12/OpenGL dikesampingkan — tanpa int64) |
 | `crates/kernels-cuda/` | **backend performa CUDA (GPU NVIDIA; dibekukan-ulang 2026-11-17)** — WGSL tetap menjadi implementasi referensi dan fallback; CUDA adalah backend penambangan performa di perangkat keras NVIDIA, hanya jalur integer/tensor-core, chunking 512 elemen, overflow fail-closed, rekonsiliasi tiga arah terhadap oracle/WGSL, versi toolkit disematkan per rilis. Catatan asal: PASS end-to-end 2026-11-11 — tape 28/28 bit-exact + logits identik-byte, 1.07s (4090, cubin sm_89); `P2_TRACE=1` pelacakan tahap; persyaratan lingkungan di komentar kepala `crates/kernels-cuda/build.rs` (nvcc ≥12.8 + vcvars, FFI raw-dylib langsung ke nvcuda.dll) |
 | `vectors/p0-06b/ids.i64.bin` | jangkar prompt-id bersama (384 token, 3 KB) yang dipakai setiap pak; pak 0.6B sendiri telah dipensiunkan dari pohon publik, sehingga jangkar konformansi publik adalah `vectors/p0-8b/` |
-| `vectors/p0-8b/` | **jangkar konformansi publik (8B untied)** — regenerasi dengan `tools/repro/gen_vectors_8b.py` dari bobot publik `Qwen/Qwen3-8B-Base` (~32 GB, tidak di-commit); `cargo test --release -p vidi-kernels-ref` merekonsiliasinya bit demi bit |
+| `vectors/p0-8b/` | **jangkar konformansi publik (8B untied)** — regenerasi dengan `tools/repro/gen_vectors_8b.py` dari bobot publik `Qwen/Qwen3-8B-Base` (~33 GB bobot, total pak ~42 GB, tidak di-commit); `cargo test --release -p vidi-kernels-ref` merekonsiliasinya bit demi bit |
 | `vectors/p0-8b-n388/` | vektor kelas-8B, varian bentuk-miner `n=388` (bobot sama dengan `p0-8b`; hanya parameter set-vektor yang berbeda) — `tools/repro/gen_vectors_8b_n388.py` |
 | `vectors/p0-14b/` | **vektor konformansi 14B (jalur untied, 2026-11-12)** — dibuat oleh `gen_vectors_14b.py` (pelebaran lossless safetensors bf16→f32); **tape oracle↔Rust 40/40 + logits PASS level-byte** (contoh `p14b_route1`; ~74.3GB, tidak di-commit) |
 | `tools/repro/` | **bundel reproduksibilitas (ekspor publik dari rantai Python yang dibekukan)** — oracle + 4 generator vektor + tabel konstanta + `report.json` (artefak bukti W1/W2 terukur) + `SHA256SUMS`; regenerasi vektor dari bobot HF publik dan rekonsiliasi bit-exact |
@@ -106,17 +108,20 @@ gerbang konformansi:
 
 ```powershell
 cd vidi-kernels
-python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~42 GB pack)
+python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~33 GB weights, ~42 GB pack)
 cargo test --release -p vidi-kernels-ref
 ```
 
 Kriteria lolos: pak bobot identik-byte per-tensor + tape x_i per-layer (rantai
-sha256[:16]) bit-exact + logits int64 identik-byte. Bila materinya absen,
-pengujian mencetak persis berkas mana yang hilang beserta perintah regenerasi
-publik alih-alih panik; bila direktori pak ada tetapi tidak lengkap, ia gagal
-keras (pak parsial tidak boleh pernah lolos). Variabel-lingkungan lengkap dan
-instruksi langkah-demi-langkah, termasuk reproduksi bentuk penambangan
-tanpa-model, ada di `tools/repro/README.md`.
+sha256[:16]) bit-exact + logits int64 identik-byte. Perhatian soal sumber
+daya: setelah materialnya ada di disk, rekonsiliasi memuat seluruh blob f32
+~33 GB DAN membangun salinan pelebaran f64-nya — memori memuncak sekitar
+~100 GB, jadi jalankan pada mesin dengan RAM bebas sebanyak itu. Bila
+materinya absen, pengujian mencetak persis berkas mana yang hilang beserta
+perintah regenerasi publik alih-alih panik; bila direktori pak ada tetapi
+tidak lengkap, ia gagal keras (pak parsial tidak boleh pernah lolos).
+Variabel-lingkungan lengkap dan instruksi langkah-demi-langkah, termasuk
+reproduksi bentuk penambangan tanpa-model, ada di `tools/repro/README.md`.
 
 **Periksa backend GPU (offline, tanpa jaringan)** — crate CUDA membawa binari
 pemeriksa fail-closed kecil:
@@ -160,10 +165,11 @@ perangkat per-kernel.
 
 **Status P0 (larut malam 2026-11-11): PASS** — 197 tensor + gains identik-byte /
 tape 28-layer bit-exact / logits identik-byte (76.5s release). Referensi CPU
-adalah port 1:1 dari oracle publik di `tools/repro/` (sha16
-`a413eb14ae7e6a51`). Alat bantu debug: `P0_TRACE=1` mencetak sha256[:16]
-per-tahap untuk layer 0 (bandingkan dengan jejak tahap sisi-oracle dari oracle
-publik yang sama).
+adalah port 1:1 dari oracle yang dibekukan di `tools/repro/` (berkas ekspor
+yang dikirim disematkan oleh `tools/repro/SHA256SUMS`; `a413eb14ae7e6a51`
+adalah digest provenance dari original pra-ekspor yang dibekukan). Alat bantu
+debug: `P0_TRACE=1` mencetak sha256[:16] per-tahap untuk layer 0 (bandingkan
+dengan jejak tahap sisi-oracle dari oracle yang sama).
 
 **Status P2 (larut malam 2026-11-11): PASS** — `cargo run --release -p
 kernels-cuda` (host Windows: nvcc ≥12.8 + vcvars64; 4090 menjalankan cubin
@@ -222,10 +228,12 @@ tahap-optimisasi**: `scores2` (tile 16×16 di memori bersama + ILP 4-arah,
 27.4→4.48ms) + `gemm2i` (titik-masuk khusus untuk mode 1/2: varian 4-keluaran i64
 telah menaikkan tekanan register seluruh-kernel gemm2 dan mendorong lm ke
 regresi +40%; tertangkap dalam pengukuran, titik-masuknya dipecah untuk mengisolasi
-→ lm 14.44ms; kontrak keras HD==128 kembali ke v1). Bagian registri v4 (main.rs
-`7b1744ffadb18e70`; digantikan 2026-12-03 oleh `cf770b885ba2fc15` setelah
-migrasi host-API wgpu-30, pin shader tidak berubah). Titik panas tersisa: wsum
-dan m0 (pementasan dimensi-k).
+→ lm 14.44ms; kontrak keras HD==128 kembali ke v1). Pinning shader itu
+mekanis: `tests/shader_pins.rs` menyematkan literal COMMON/SHADERS per
+berkas (`fc9696216f6697cc` / `361d59584e6581ab` / `8a5a71cb5d47d34e`), dan
+setiap binari recon menyematkan sha16 penuh berkas host (`PINNED_MAINRS_FP`)
+— suntingan shader atau host tanpa re-pin dalam commit yang sama gagal saat
+startup. Titik panas tersisa: wsum dan m0 (pementasan dimensi-k).
 
 ### C6 data keras terukur (WGSL/wgpu 0.20 · Vulkan/4090, terukur 2026-11-11)
 

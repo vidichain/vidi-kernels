@@ -11,7 +11,7 @@ VIDI je coin s poštenim lansiranjem čiji je proof-of-work **stvarna AI inferen
 
 Taj dizajn ostaje *pošten* samo ako je račun **bit-exact**: isti ulazi moraju dati iste bitove na GPU-u svakog rudara, na CPU-u provjeritelja i na ponovnoj implementaciji revizora — do posljednjeg bita. Obična aritmetika plutajuće točke na GPU-u to ne može obećati (dva GPU-a mogu isti zbroj zaokružiti različito). Zato je ovdje put konsenzusa **samo cijeli brojevi**: težine su int8, aktivacije int16 s dinamičkom skalom po tenzoru, akumulacija teče u blokovima int32 ispiranim u int64, scores pažnje su int64, a transcendentalne funkcije dolaze iz cjelobrojnih tablica pretraživanja koje se **peku u vrijeme builda** i ovjeravaju sha256 otiskom pri svakom pokretanju — nepodudaranje odbija pokretanje umjesto nagađanja.
 
-Ovaj repozitorij je jedini izvor te semantičke istine, samodovoljan: prolaz otiska tablica (`tables::verify_tables`, sha16 od `fx_tables` je `c4ca085b62e6de28`), zamrznuti Python oracle (`tools/repro/`, sha16 `a413eb14ae7e6a51`), KAT vektori koji pribijaju cjelobrojne primitivi, i potvrde usklađivanja u `tools/repro/report.json`.
+Ovaj repozitorij je jedini izvor te semantičke istine, samodovoljan: prolaz otiska tablica (`tables::verify_tables`, sha16 od `fx_tables` je `c4ca085b62e6de28`), zamrznuti Python oracle (`tools/repro/`; digest zamrznutog izvornika `a413eb14ae7e6a51` dokaz je podrijetla teksta prije izvoza, a isporučene izvezene datoteke pribijene su bajt-po-bajt putem `tools/repro/SHA256SUMS`), KAT vektori koji pribijaju cjelobrojne primitivi, i potvrde usklađivanja u `tools/repro/report.json`.
 
 ## 2. Kako se računa jedna rudarska jedinica
 
@@ -58,12 +58,12 @@ Produkcijski rudar **nije ručno pisan protiv ovog repozitorija**: generator (`t
 | put | sadržaj |
 |---|---|
 | `crates/pow2-pcg64/` | bit-exact Rust prijenos numpy PCG64 + SeedSequence (put izvođenja sjemena genesis prompta); samo cijeli brojevi, ovjereno KAT-om (`POW2_KAT`, 110 slučajeva) |
-| `crates/vidi-kernels-ref/` | **P0: referentna implementacija na CPU-u (Rust)** — prijenos 1:1 semantike oracla (`a413eb14ae7e6a51`); `tests/conformance.rs` usklađuje javni put regeneracije 8B bit-po-bit, a kad generirani paket nedostaje, ispisuje točno koja datoteka fali plus javnu naredbu regeneracije umjesto pada (**PASS 2026-11-11** na referentnom paketu s vezanim glavama) |
+| `crates/vidi-kernels-ref/` | **P0: referentna implementacija na CPU-u (Rust)** — prijenos 1:1 semantike zamrznutog oracla (digest pribija: `tools/repro/`); `tests/conformance.rs` usklađuje javni put regeneracije 8B bit-po-bit, a kad generirani paket nedostaje, ispisuje točno koja datoteka fali plus javnu naredbu regeneracije umjesto pada (**PASS 2026-11-11** na referentnom paketu s vezanim glavama) |
 | `crates/kernels-wgsl/` | **P1: prototip WGSL/wgpu (Vulkan) → dovršena produkcijska stog** — **PASS od početka do kraja: tape 28/28 bit-exact + logits identični po bajt, 1s (CPU referenca 76.5s)**; praćenje etapa `P1_TRACE=1`; profiliranje satom uređaja po kernelu `P1_PROFILE=1`; **produkcijska optimizacija gemm2 uključena prema zadanim postavkama (2026-11-12, A/B 7.7×, PASS bit-exact; `P1_GEMM2=0` vraća se na usporednu v1 bazu)** |
 | `crates/wgpu-probe/` | pretpostavka za P1: pregled mogućnosti adaptera RTX 4090 (Vulkan: SHADER_F64+INT64 ✓; Dx12/OpenGL isključeni — nema int64) |
 | `crates/kernels-cuda/` | **CUDA pozadina za performanse (NVIDIA GPU; odleđivanje 2026-11-17)** — WGSL ostaje referentna implementacija i rezervni put; CUDA je rudarska pozadina za performanse na NVIDIA hardveru, samo cijelo-brojne/tensor-core putove, komadanje u blokove od 512 elemenata, preljev zatajuje zatvoreno (fail-closed), trostruko usklađivanje protiv oracla/WGSL, verzija toolkita pribijena po izdanju. Zapis podrijetla: PASS od početka do kraja 2026-11-11 — tape 28/28 bit-exact + logits identični po bajt, 1.07s (4090, sm_89 cubin); praćenje etapa `P2_TRACE=1`; zahtjevi okoline u zaglavlju `crates/kernels-cuda/build.rs` (nvcc ≥12.8 + vcvars, FFI raw-dylib izravno na nvcuda.dll) |
 | `vectors/p0-06b/ids.i64.bin` | zajednički sidro ID-jeva prompta (384 tokena, 3 KB) koje koristi svaki paket; sam paket 0.6B povučen je iz javnog stabla, pa je javno sidro sukladnosti `vectors/p0-8b/` |
-| `vectors/p0-8b/` | **javno sidro sukladnosti (8B untied)** — regenerirajte s `tools/repro/gen_vectors_8b.py` iz javnih težina `Qwen/Qwen3-8B-Base` (~32 GB, ne predaje se); `cargo test --release -p vidi-kernels-ref` usklađuje ga bit-po-bit |
+| `vectors/p0-8b/` | **javno sidro sukladnosti (8B untied)** — regenerirajte s `tools/repro/gen_vectors_8b.py` iz javnih težina `Qwen/Qwen3-8B-Base` (~33 GB težina, ukupno ~42 GB paket, ne predaje se); `cargo test --release -p vidi-kernels-ref` usklađuje ga bit-po-bit |
 | `vectors/p0-8b-n388/` | vektori klase 8B u varijanti `n=388` rudarskog oblika (iste težine kao `p0-8b`; razlikuju se samo parametri skupa vektora) — `tools/repro/gen_vectors_8b_n388.py` |
 | `vectors/p0-14b/` | **vektori sukladnosti 14B (untied put, 2026-11-12)** — generirani s `gen_vectors_14b.py` (bezgubitno širenje bf16→f32 iz safetensors); **tape oracle↔Rust 40/40 + logits PASS na razini bajta** (primjer `p14b_route1`; ~74.3GB, ne predaje se) |
 | `tools/repro/` | **paket ponovljivosti (javni izvoz zamrznutog Python lanca)** — oracle + 4 generatora vektora + tablice konstanti + `report.json` (izmjereni dokazni artefakt W1/W2) + `SHA256SUMS`; regenerirajte vektore iz javnih HF težina i uskladite bit-exact |
@@ -74,12 +74,12 @@ Produkcijski rudar **nije ručno pisan protiv ovog repozitorija**: generator (`t
 
 ```powershell
 cd vidi-kernels
-python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~42 GB pack)
+python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~33 GB weights, ~42 GB pack)
 cargo test --release -p vidi-kernels-ref
 ```
 
 Mjerila prolaza: paket težina identičan po bajt po tenzoru + tape x_i po sloju (lanac sha256[:16]) bit-exact + int64
-logits identične po bajt. Ako materijal nedostaje, test ispisuje točno koja datoteka fali i javnu
+logits identične po bajt. Pažnja na resurse: jednom kad je materijal na disku, usklađivanje učitava cijelu f32 masu od ~33 GB I gradi njezinu proširenu f64 kopiju — memorija doseže vrh oko ~100 GB, pa to pokrenite na stroju s toliko slobodnog RAM-a. Ako materijal nedostaje, test ispisuje točno koja datoteka fali i javnu
 naredbu regeneracije umjesto pada; ako direktorij paketa postoji ali je nepotpun, pada glasno (djelomični paket nikad ne smije proći). Puna uputstva za varijable okoline i korake, uključujući reprodukciju
 rudarskog oblika bez modela, su u `tools/repro/README.md`.
 
@@ -113,7 +113,7 @@ cargo run --release -p kernels-cuda --bin b2c_tape     -- vectors/p0-8b-n388   #
 
 **P0 status (duboko u noć 2026-11-11): PASS** — 197 tenzora + dobiti identične po bajt / tape od 28 slojeva bit-exact /
 logits identične po bajt (76.5s release). CPU referenca je prijenos 1:1 javnog oracla u `tools/repro/`
-(sha16 `a413eb14ae7e6a51`). Pomagalo za ispravljanje pogrešaka: `P0_TRACE=1` ispisuje sha256[:16] po etapi za sloj 0 (usporedite s
+(digest zamrznutog izvornika `a413eb14ae7e6a51` dokaz je podrijetla teksta prije izvoza; isporučene izvezene datoteke pribijene su bajt-po-bajt putem `tools/repro/SHA256SUMS`). Pomagalo za ispravljanje pogrešaka: `P0_TRACE=1` ispisuje sha256[:16] po etapi za sloj 0 (usporedite s
 oracle praćenjem etapa s istog javnog oracla).
 
 **P2 status (duboko u noć 2026-11-11): PASS** — `cargo run --release -p kernels-cuda` (Windows domaćin: nvcc ≥12.8 +
@@ -155,9 +155,7 @@ proizvode u i64.
 ⚠ Ispravak: stari `PROF_SLOTS=1024` slučajno je bio jednak 512 pokretanja i tiho odbacio je rep
 (uključujući lm) — ranije brojke bile su zbroji odsječeni na predmetku; omjeri još vrijede, apsolutne vrijednosti prate brojku punog obsega. **Završni dijelovi faze optimizacije**: `scores2` (16×16 pločice u zajedničkoj
 memoriji + 4-kraki ILP, 27.4→4.48ms) + `gemm2i` (posvećen ulaz za režime 1/2: i64 4-out varijanta podigla je
-tlak registara gemm2 cijelog kernela i gurnula lm u +40% regresiju; uhvaćeno u mjerenju, ulazi su podijeljeni da se izolira → lm 14.44ms; tvrdi ugovor HD==128 vraća se na v1). Odjeljak registra v4 (main.rs
-`7b1744ffadb18e70`; prevladano 2026-12-03 s `cf770b885ba2fc15` nakon migracije host-API-ja na wgpu-30, pribit
-shadera nepromijenjen). Preostale vruće točke: wsum i m0 (staging po k-dimenziji).
+tlak registara gemm2 cijelog kernela i gurnula lm u +40% regresiju; uhvaćeno u mjerenju, ulazi su podijeljeni da se izolira → lm 14.44ms; tvrdi ugovor HD==128 vraća se na v1). Pribijanje shadera mehaničko je: `tests/shader_pins.rs` pribija COMMON/SHADERS literale po datoteci (`fc9696216f6697cc` / `361d59584e6581ab` / `8a5a71cb5d47d34e`), a svaki recon binar pribiva puni sha16 datoteke domaćina (`PINNED_MAINRS_FP`) — izmjena shadera ili domaćina bez ponovnoga pribijanja u istom commitu pada pri pokretanju. Preostale vruće točke: wsum i m0 (staging po k-dimenziji).
 
 ### Tvrda C6 podaci (WGSL/wgpu 0.20 · Vulkan/4090, izmjereno 2026-11-11)
 

@@ -29,9 +29,12 @@ Architecture conclusion (what the spike set out to prove):
   consensus path = int8 GEMM (no fixed order needed) + fixed-point
   nonlinearities (must be hand-built) + draws-based sampling (replayable).
 
-Note: this spike uses sha256 as digest; the production implementation uses
-Poseidon2-Goldilocks. The two are equivalent for the "bit-identical or not"
-question; swapping the hash does not affect the H1-H5/H10 verdicts.
+Note: this spike uses sha256 as digest; at spike time the plan was to swap in
+Poseidon2-Goldilocks for production. Superseded: the 2026-11-29 C1 ruling
+deferred Poseidon2 indefinitely, so production remains sha256 (revisit only
+when a ZK consumer appears). The two are equivalent for the
+"bit-identical or not" question; swapping the hash does not affect the
+H1-H5/H10 verdicts.
 """
 from __future__ import annotations
 

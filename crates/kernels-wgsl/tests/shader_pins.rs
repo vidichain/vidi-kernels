@@ -31,7 +31,7 @@ fn shader_fp(path: &str) -> String {
 fn shader_sources_are_pinned() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
     let cases = [
-        (format!("{root}/main.rs"), "fc9696216f6697cc"),
+        (format!("{root}/main.rs"), "c7fc50c8ce5433b8"),
         (format!("{root}/bin/mine_8b.rs"), "361d59584e6581ab"),
         (format!("{root}/bin/mine_14b.rs"), "361d59584e6581ab"),
         (format!("{root}/bin/decode_8b.rs"), "8a5a71cb5d47d34e"),

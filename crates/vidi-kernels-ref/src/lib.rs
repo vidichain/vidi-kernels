@@ -2,7 +2,9 @@
 //! =========================================================================
 //! Sole semantic source: "W2 Kernel Semantic Spec v0.1.1" (the spec document itself is not published;
 //! the semantics are pinned in-repo by the shipped oracle, the tables fingerprint and the vector manifests)
-//! Cross-check target: the frozen Python oracle shipped at tools/repro/oracle_w2kernel_v01.py (a413eb14ae7e6a51)
+//! Cross-check target: the frozen Python oracle — the frozen-original digest a413eb14ae7e6a51 is
+//! provenance of the pre-export text; the shipped tools/repro/oracle_w2kernel_v01.py is pinned
+//! byte-for-byte by tools/repro/SHA256SUMS (bb6c104138d03a55…)
 //! Pass line: bit-identical against the oracle-generated vector set (tests/conformance.rs).
 //!
 //! Modules:

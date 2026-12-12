@@ -258,6 +258,18 @@ fn main() {
         }
     }
 
+    // The manifest-expected verdict below is only meaningful when the run
+    // used the pack's own full ids; the --prompt-seed / --trunc modes exist
+    // to probe OTHER inputs (the wgsl-cuda reconciliation face), where a
+    // pack-expected comparison diverges by construction. Judge those modes
+    // by the run completing + the printed prompt/dump faces, never by exit 1.
+    let pack_compare = id_source == "pack ids.i64.bin";
+    if !pack_compare {
+        println!(
+            "verdict: pack-expected comparison skipped (input-path probe mode: {id_source}) — judge via the prompt sha / dump diff"
+        );
+    }
+    if pack_compare {
     let exp_tape: Vec<String> = man["expected"]["tape"]
         .as_array()
         .unwrap_or_else(|| {
@@ -333,6 +345,7 @@ fn main() {
                 diverged = true;
             }
         }
+    }
     }
 
     if diverged {

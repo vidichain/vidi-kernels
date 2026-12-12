@@ -1,4 +1,4 @@
-//! route1_bench — CPU measurements for the route-1 verification spot-check (Analysis/Route-1 Research - Verification Spot-Check on CPU §5-3)
+//! route1_bench — CPU measurements for the route-1 verification spot-check (receipts: tools/repro/report.json)
 //! =========================================================================
 //! What is measured: the tail-replay cost curve replay_tail(k) — replay from the layer-boundary snapshot after layer L-k to the output head.
 //! Correctness gate: every point's tail tape and int64 logits must match the full forward bit-exactly; any mismatch panics.

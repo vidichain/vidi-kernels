@@ -5,5 +5,6 @@
   "vocab": 151936,
   "seq": 384,
   "generator": "verify_pow2_gen_trace.py",
-  "kat_sha16": "c35f0b7056e8e3c5"
+  "kat_sha16": "606291bda017e987",
+  "kat_sha16_note": "sha256(kat.txt)[:16] over the committed LF bytes; the 2026-11-18 value c35f0b7056e8e3c5 was hashed over a CRLF-normalized copy and is superseded (corrected 2026-12-12)"
 }

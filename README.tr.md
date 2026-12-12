@@ -11,7 +11,7 @@ VIDI, iş ispatı **gerçek AI çıkarımı** olan adil lansmanlı bir coindir: 
 
 Bu tasarım yalnızca hesap **bit-exact** olduğu sürece *adil* kalır: aynı girdiler her madencinin GPU'sunda, doğrulayıcının CPU'sunda ve bir denetçinin yeniden uygulamasında son bite kadar aynı bitleri üretmelidir. GPU'daki sıradan kayan nokta matematiği bunu vaat edemez (iki GPU aynı toplamı farklı yuvarlayabilir). Bu yüzden buradaki konsensus yolu **yalnızca tam sayılıdır**: ağırlıklar int8, aktivasyonlar tensör başına dinamik ölçekli int16, birikim int64'e boşaltılan int32 bloklarında yürür, attention scores int64'tür ve aşkın fonksiyonlar derleme zamanında **fırınlanan** ve her açılışta bir sha256 parmak iziyle doğrulanan tam sayı arama tablolarından gelir — uyuşmazlık tahmin etmek yerine başlamayı reddeder.
 
-Bu depo, o anlamsal gerçeğin tek kaynağıdır, kendi başına yeterli: tablo parmak izi kapısı (`tables::verify_tables`, `fx_tables` sha16'sı `c4ca085b62e6de28`), donmuş Python oracle (`tools/repro/`, sha16 `a413eb14ae7e6a51`), tam sayı ilkelilerini sabitleyen KAT vektörleri ve `tools/repro/report.json` içindeki uzlaştırma makbuzları.
+Bu depo, o anlamsal gerçeğin tek kaynağıdır, kendi başına yeterli: tablo parmak izi kapısı (`tables::verify_tables`, `fx_tables` sha16'sı `c4ca085b62e6de28`), donmuş Python oracle (`tools/repro/`; donmuş özgünün özeti `a413eb14ae7e6a51` ihracat-öncesi metnin köken kanıtıdır ve sevk edilen ihraç dosyaları `tools/repro/SHA256SUMS` ile bayt bayt sabitlenmiştir), tam sayı ilkelilerini sabitleyen KAT vektörleri ve `tools/repro/report.json` içindeki uzlaştırma makbuzları.
 
 ## 2. Bir madencilik birimi nasıl hesaplanır
 
@@ -58,12 +58,12 @@ Aynı ileri geçiş dört kez mevcuttur ve bilerek **özdeş** tutulur:
 | yol | içerik |
 |---|---|
 | `crates/pow2-pcg64/` | numpy PCG64 + SeedSequence'in bit-exact Rust portu (genesis istem-tohum türetme yolu); yalnızca tam sayı, KAT ile doğrulanmış (`POW2_KAT`, 110 durum) |
-| `crates/vidi-kernels-ref/` | **P0: CPU referans uygulaması (Rust)** — oracle'ın (`a413eb14ae7e6a51`) 1:1 portu; `tests/conformance.rs` herkese açık 8B yeniden üretim yolunu bit bit uzlaştırır ve üretilen paket yoksa panik yapmak yerine eksik dosyanın tam adını ve herkese açık yeniden üretim komutunu yazdırır (**PASS 2026-11-11**, bağlı referans paketinde) |
+| `crates/vidi-kernels-ref/` | **P0: CPU referans uygulaması (Rust)** — donmuş oracle'ın semantiğinin 1:1 portu (özet sabitler: `tools/repro/`); `tests/conformance.rs` herkese açık 8B yeniden üretim yolunu bit bit uzlaştırır ve üretilen paket yoksa panik yapmak yerine eksik dosyanın tam adını ve herkese açık yeniden üretim komutunu yazdırır (**PASS 2026-11-11**, bağlı referans paketinde) |
 | `crates/kernels-wgsl/` | **P1: WGSL/wgpu prototipi (Vulkan) → tamamlanmış üretim yığını** — **uçtan uca PASS: tape 28/28 bit-exact + logits bayt düzeyinde özdeş, 1s (CPU referansı 76.5s)**; aşama izleme `P1_TRACE=1`; çekirdek başına aygıt saati profilleme `P1_PROFILE=1`; **gemm2 üretim optimizasyonu varsayılan olarak açık (2026-11-12, A/B 7.7×, bit-exact PASS; `P1_GEMM2=0` v1 karşılaştırma temeline döner)** |
 | `crates/wgpu-probe/` | P1 ön koşul araştırması: RTX 4090 adaptör yetenekleri (Vulkan: SHADER_F64+INT64 ✓; Dx12/OpenGL elenmiştir — int64 yok) |
 | `crates/kernels-cuda/` | **CUDA performans arka ucu (NVIDIA GPU'lar; 2026-11-17 çözülme)** — WGSL referans uygulama ve yedek olarak kalır; CUDA, NVIDIA donanımında performans madenciliği arka ucudur, yalnızca tam sayı/tensor-core yolları, 512 elemanlı parçalama, taşma fail-closed, oracle/WGSL'e karşı üç yönlü uzlaştırma, araç takımı sürümü her sürüm için sabitlenir. Köken kaydı: uçtan uca PASS 2026-11-11 — tape 28/28 bit-exact + logits bayt düzeyinde özdeş, 1.07s (4090, sm_89 cubin); aşama izleme `P2_TRACE=1`; ortam gereksinimleri `crates/kernels-cuda/build.rs` başlık yorumundadır (nvcc ≥12.8 + vcvars, FFI raw-dylib doğrudan nvcuda.dll'e) |
 | `vectors/p0-06b/ids.i64.bin` | her paketin kullandığı paylaşılan istem-kimlik çapası (384 token, 3 KB); 0.6B paketinin kendisi genel ağaçtan emekliye ayrıldı, bu yüzden herkese açık uygunluk çapası `vectors/p0-8b/` |
-| `vectors/p0-8b/` | **herkese açık uygunluk çapası (8B untied)** — herkese açık `Qwen/Qwen3-8B-Base` ağırlıklarından `tools/repro/gen_vectors_8b.py` ile yeniden üretin (~32 GB, depoya gönderilmez); `cargo test --release -p vidi-kernels-ref` onu bit bit uzlaştırır |
+| `vectors/p0-8b/` | **herkese açık uygunluk çapası (8B untied)** — herkese açık `Qwen/Qwen3-8B-Base` ağırlıklarından `tools/repro/gen_vectors_8b.py` ile yeniden üretin (~33 GB ağırlık, ~42 GB toplam paket, depoya gönderilmez); `cargo test --release -p vidi-kernels-ref` onu bit bit uzlaştırır |
 | `vectors/p0-8b-n388/` | 8B sınıfı vektörler, madenci biçimli `n=388` varyantı (`p0-8b` ile aynı ağırlıklar; yalnızca vektör kümesi parametreleri farklı) — `tools/repro/gen_vectors_8b_n388.py` |
 | `vectors/p0-14b/` | **14B uygunluk vektörleri (untied yol, 2026-11-12)** — `gen_vectors_14b.py` ile üretilmiştir (safetensors'tan kayıpsız bf16→f32 genişletmesi); **oracle↔Rust tape 40/40 + logits bayt düzeyinde PASS** (`p14b_route1` örneği; ~74.3GB, depoya gönderilmez) |
 | `tools/repro/` | **yeniden üretilebilirlik paketi (donmuş Python zincirinin herkese açık ihracı)** — oracle + 4 vektör üreteci + sabit tablolar + `report.json` (ölçülmüş W1/W2 kanıt artefaktı) + `SHA256SUMS`; vektörleri herkese açık HF ağırlıklarından yeniden üretin ve bit-exact karşılaştırın |
@@ -74,12 +74,12 @@ Aynı ileri geçiş dört kez mevcuttur ve bilerek **özdeş** tutulur:
 
 ```powershell
 cd vidi-kernels
-python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~42 GB pack)
+python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~33 GB weights, ~42 GB pack)
 cargo test --release -p vidi-kernels-ref
 ```
 
 Geçiş ölçütleri: tensör başına bayt düzeyinde özdeş ağırlık paketi + katman başına x_i tape'i (sha256[:16] zinciri)
-bit-exact + int64 logits bayt düzeyinde özdeş. Malzeme yoksa test, hangi dosyanın eksik olduğunu ve herkese açık
+bit-exact + int64 logits bayt düzeyinde özdeş. Kaynak uyarısı: malzeme diske indikten sonra uzlaştırma, ~33 GB'lık f32 kütlesinin tamamını yükler VE f64'e genişletilmiş kopyasını da oluşturur — bellek ~100 GB civarında zirve yapar; bu kadar boş RAM'i olan bir makinede çalıştırın. Malzeme yoksa test, hangi dosyanın eksik olduğunu ve herkese açık
 yeniden üretim komutunu tam olarak yazdırır, panik yapmaz; paket dizini var ama eksikse yüksek sesle başarısız olur (kısmi bir paket asla geçmemelidir). Ortam değişkenleri ve adım adım yönergelerin
 tamamı, modelsiz madencilik-formu yeniden üretimi de dahil, `tools/repro/README.md` içindedir.
 
@@ -114,7 +114,7 @@ indirir (ölçüldü: süreç başına 2,576 MiB, stream+pread, üretim paketind
 
 **P0 durumu (2026-11-11 gece yarısından sonra): PASS** — 197 tensör + gains bayt düzeyinde özdeş / 28 katmanlı tape
 bit-exact / logits bayt düzeyinde özdeş (76.5s release). CPU referansı, `tools/repro/` altındaki herkese açık
-oracle'ın 1:1 portudur (sha16 `a413eb14ae7e6a51`). Hata ayıklama yardımcısı: `P0_TRACE=1`, katman 0 için aşama
+oracle'ın 1:1 portudur (özeti `a413eb14ae7e6a51` olan donmuş özgün, ihracat-öncesi metnin köken kanıtıdır; sevk edilen ihraç dosyaları `tools/repro/SHA256SUMS` ile bayt bayt sabitlenmiştir). Hata ayıklama yardımcısı: `P0_TRACE=1`, katman 0 için aşama
 başına sha256[:16] yazdırır (aynı herkese açık oracle'ın oracle tarafı aşama izlemesiyle karşılaştırın).
 
 **P2 durumu (2026-11-11 gece yarısından sonra): PASS** — `cargo run --release -p kernels-cuda` (Windows ana
@@ -158,8 +158,7 @@ tutar.
 düşürdü — önceki rakamlar önek-kesilmiş toplamlardı; oranlar hâlâ geçerlidir, mutlak değerler tam kapsam
 rakamını izler. **Optimizasyon aşamasının kapanış parçaları**: `scores2` (paylaşılan bellekte 16×16 karolar +
 4 yönlü ILP, 27.4→4.48ms) + `gemm2i` (modlar 1/2 için ayrılmış giriş: i64 4-out varyantı gemm2'nin tüm-çekirdek
-kayıt baskısını yükseltti ve lm'i +40% regresyona itti; ölçümde yakalandı, izole etmek için girişler bölündü → lm 14.44ms; katı HD==128 sözleşmesi v1'e döner). Kayıt defteri bölümü v4 (main.rs `7b1744ffadb18e70`; 2026-12-03'te
-wgpu-30 host-API göçünün ardından `cf770b885ba2fc15` ile geçersiz kılındı, shader sabitlemesi değişmedi).
+kayıt baskısını yükseltti ve lm'i +40% regresyona itti; ölçümde yakalandı, izole etmek için girişler bölündü → lm 14.44ms; katı HD==128 sözleşmesi v1'e döner). Shader sabitleme mekaniktir: `tests/shader_pins.rs`, COMMON/SHADERS literallerini dosya başına sabitler (`fc9696216f6697cc` / `361d59584e6581ab` / `8a5a71cb5d47d34e`) ve her recon ikili dosyası ana dosyanın tam sha16 değerini sabitler (`PINNED_MAINRS_FP`) — aynı commit içinde yeniden sabitleme yapılmadan yapılan bir shader ya da ana dosya değişikliği başlangıçta başarısız olur.
 Kalan sıcak noktalar: wsum ve m0 (k-boyutu aşamalaması).
 
 ### C6 somut verileri (WGSL/wgpu 0.20 · Vulkan/4090, 2026-11-11 tarihinde ölçüldü)

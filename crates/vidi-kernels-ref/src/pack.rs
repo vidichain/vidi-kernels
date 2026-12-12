@@ -61,7 +61,14 @@ impl Pack {
     ) -> Result<Pack, String> {
         // fail-closed head resolution (amendment §6): untied must hit an lm_head key, silent fallback forbidden
         let lm_key = if tied {
-            "model.embed_tokens.weight".to_string()
+            // The Rust engine requires a row-quantized lm head; a tied pack's
+            // head is the per-tensor embed, which Engine::new would reject
+            // with an assert. Fail here, typed, instead of panicking later.
+            return Err(
+                "tied embed/lm head: the Rust engine needs an untied pack \
+                 (the tied path exists in the oracle only)"
+                    .to_string(),
+            );
         } else if raw.iter().any(|r| r.name == "model.lm_head.weight") {
             "model.lm_head.weight".to_string()
         } else if raw.iter().any(|r| r.name == "lm_head.weight") {

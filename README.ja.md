@@ -27,8 +27,8 @@ VIDI はフェアローンチのコインであり、そのプルーフ・オブ
 
 このリポジトリはその意味論的な真実の単一ソースであり、自己完結しています：
 フィンガープリント・ゲート（`tables::verify_tables`、`fx_tables` sha16
-`c4ca085b62e6de28`）、凍結された Python オラクル（`tools/repro/`、sha16
-`a413eb14ae7e6a51`）、整数プリミティブを固定する KAT ベクトル、そして
+`c4ca085b62e6de28`）、凍結された Python オラクル（`tools/repro/`。凍結オリジナルの digest
+`a413eb14ae7e6a51` はエクスポート前テキストの由来証明であり、出荷されるエクスポートファイルは `tools/repro/SHA256SUMS` によってバイト単位でピン留めされます）、整数プリミティブを固定する KAT ベクトル、そして
 `tools/repro/report.json` の照合レシート。
 
 ## 2. マイニング 1 単位の計算方法
@@ -87,12 +87,12 @@ VIDI はフェアローンチのコインであり、そのプルーフ・オブ
 | パス | 内容 |
 |---|---|
 | `crates/pow2-pcg64/` | numpy PCG64 + SeedSequence のビット一致 Rust ポート（ジェネシスのプロンプトシード導出パス）。整数のみ、KAT 検証済み（`POW2_KAT`、110 ケース） |
-| `crates/vidi-kernels-ref/` | **P0：CPU リファレンス実装（Rust）** — オラクル（`a413eb14ae7e6a51`）のセマンティクスの 1:1 ポート。`tests/conformance.rs` が公開 8B 再生成パスをビット単位で照合し、生成パックが不在のときはパニックする代わりに、欠落ファイルの正確な名前と公開再生成コマンドを出力します（tied リファレンスパックで **PASS 2026-11-11**） |
+| `crates/vidi-kernels-ref/` | **P0：CPU リファレンス実装（Rust）** — 凍結オラクルのセマンティクスの 1:1 ポート（digest のピン先：`tools/repro/`）。`tests/conformance.rs` が公開 8B 再生成パスをビット単位で照合し、生成パックが不在のときはパニックする代わりに、欠落ファイルの正確な名前と公開再生成コマンドを出力します（tied リファレンスパックで **PASS 2026-11-11**） |
 | `crates/kernels-wgsl/` | **P1：WGSL/wgpu プロトタイプ（Vulkan）→ 確定した本番スタック** — **エンドツーエンド PASS：テープ 28/28 ビット一致 + ロジット完全バイト一致、1s（CPU リファレンス 76.5s）**。`P1_TRACE=1` ステージトレース。`P1_PROFILE=1` カーネル別デバイスクロック・プロファイリング。**gemm2 本番最適化はデフォルト有効（2026-11-12、A/B 7.7×、ビット一致 PASS。`P1_GEMM2=0` で v1 比較ベースラインへフォールバック）** |
 | `crates/wgpu-probe/` | P1 の前提プローブ：RTX 4090 アダプタ能力（Vulkan：SHADER_F64+INT64 ✓。Dx12/OpenGL は除外 — int64 なし） |
 | `crates/kernels-cuda/` | **CUDA パフォーマンス・バックエンド（NVIDIA GPU。2026-11-17 解凍）** — WGSL はリファレンス実装とフォールバックのまま。CUDA は NVIDIA ハードウェア上のパフォーマンス・マイニング・バックエンドで、整数/テンソルコア経路のみ、512 要素チャンク、オーバーフローは fail-closed、オラクル/WGSL との三方向照合、toolkit バージョンはリリースごとに固定。起源記録：エンドツーエンド PASS 2026-11-11 — テープ 28/28 ビット一致 + ロジット完全バイト一致、1.07s（4090、sm_89 cubin）。`P2_TRACE=1` ステージトレース。環境要件は `crates/kernels-cuda/build.rs` の先頭コメント（nvcc ≥12.8 + vcvars、FFI raw-dylib で nvcuda.dll へ直結） |
 | `vectors/p0-06b/ids.i64.bin` | 全パック共通のプロンプト ID アンカー（384 トークン、3 KB）。0.6B パック本体は公開ツリーから引退済みのため、公開コンフォーマンス・アンカーは `vectors/p0-8b/` です |
-| `vectors/p0-8b/` | **公開コンフォーマンス・アンカー（8B untied）** — `tools/repro/gen_vectors_8b.py` で公開 `Qwen/Qwen3-8B-Base` 重みから再生成（~32 GB、非コミット）。`cargo test --release -p vidi-kernels-ref` がビット単位で照合します |
+| `vectors/p0-8b/` | **公開コンフォーマンス・アンカー（8B untied）** — `tools/repro/gen_vectors_8b.py` で公開 `Qwen/Qwen3-8B-Base` 重みから再生成（~33 GB の重み、パック合計 ~42 GB、非コミット）。`cargo test --release -p vidi-kernels-ref` がビット単位で照合します |
 | `vectors/p0-8b-n388/` | 8B クラス・ベクトル、`n=388` マイナー形状バリアント（重みは `p0-8b` と同一。ベクトル集合のパラメータのみ異なる） — `tools/repro/gen_vectors_8b_n388.py` |
 | `vectors/p0-14b/` | **14B コンフォーマンス・ベクトル（untied パス、2026-11-12）** — `gen_vectors_14b.py` が生成（safetensors bf16→f32 の可逆ワイドニング）。**オラクル↔Rust テープ 40/40 + ロジット・バイトレベル PASS**（`p14b_route1` 例。~74.3GB、非コミット） |
 | `tools/repro/` | **再現性バンドル（凍結 Python チェーンの公開エクスポート）** — オラクル + 4 つのベクトル・ジェネレーター + 定数テーブル + `report.json`（実測 W1/W2 の証拠アーティファクト）+ `SHA256SUMS`。公開 HF 重みからベクトルを再生成し、ビット単位で照合します |
@@ -104,12 +104,12 @@ VIDI はフェアローンチのコインであり、そのプルーフ・オブ
 
 ```powershell
 cd vidi-kernels
-python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~42 GB pack)
+python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~33 GB weights, ~42 GB pack)
 cargo test --release -p vidi-kernels-ref
 ```
 
 合格基準：テンソルごとの完全バイト一致の重みパック + レイヤーごとの x_i テープ
-（sha256[:16] チェーン）のビット一致 + int64 ロジットの完全バイト一致。素材が不在の
+（sha256[:16] チェーン）のビット一致 + int64 ロジットの完全バイト一致。リソースに関する注意：素材がディスクに載った後、照合は ~33 GB 全体の f32 blob を読み込み、さらにその f64 拡幅コピーを構築します — メモリは ~100 GB 付近でピークに達するため、それだけの空き RAM を備えたマシンで実行してください。素材が不在の
 場合、テストはパニックする代わりに、どのファイルが欠落しているかと公開再生成コマンド
 を正確に出力します。パックディレクトリが存在しても不完全なら、大声で失敗します
 （部分的なパックが合格することは決してありません）。環境変数の全体と手順ごとの説明
@@ -156,9 +156,9 @@ KAT（テープアンカー + ロジット digest）を実行します — 破�
 
 **P0 状態（2026-11-11 深夜）：PASS** — 197 テンソル + gains 完全バイト一致 /
 28 レイヤー・テープ・ビット一致 / ロジット完全バイト一致（release で 76.5s）。
-CPU リファレンスは `tools/repro/` の公開オラクルの 1:1 ポート（sha16
-`a413eb14ae7e6a51`）。デバッグ補助：`P0_TRACE=1` がレイヤー 0 のステージ別
-sha256[:16] を出力します（同じ公開オラクルのオラクル側ステージトレースと比較
+CPU リファレンスは `tools/repro/` の凍結オラクルの 1:1 ポート（出荷されるエクスポートファイルは `tools/repro/SHA256SUMS` によってピン留めされ、
+`a413eb14ae7e6a51` は凍結前オリジナルの由来 digest です）。デバッグ補助：`P0_TRACE=1` がレイヤー 0 のステージ別
+sha256[:16] を出力します（同じオラクルのオラクル側ステージトレースと比較
 できます）。
 
 **P2 状態（2026-11-11 深夜）：PASS** — `cargo run --release -p kernels-cuda`
@@ -211,9 +211,9 @@ i64 経路（m1/m2）は積を i64 のまま保持します。
 くくり**：`scores2`（共有メモリ内の 16×16 タイル + 4 路 ILP、27.4→4.48ms）+
 `gemm2i`（modes 1/2 専用入口：i64 4-out 版が gemm2 のカーネル全体のレジスタ圧力を上げ、
 lm を +40% のリグレッションに押し込んでいた。測定で捕捉し、入口を分割して隔離 →
-lm 14.44ms。HD==128 のハード契約は v1 にフォールバック）。レジストリ・セクション v4
-（main.rs `7b1744ffadb18e70`。2026-12-03 の wgpu-30 ホスト API 移行で
-`cf770b885ba2fc15` に置換、シェーダーピンは不変）。残存ホットスポット：wsum と m0
+lm 14.44ms。HD==128 のハード契約は v1 にフォールバック）。シェーダーのピン留めは機械的です：`tests/shader_pins.rs` が COMMON/SHADERS リテラルをファイルごとにピン留めし
+（`fc9696216f6697cc` / `361d59584e6581ab` / `8a5a71cb5d47d34e`）、すべての recon バイナリがホストファイルの完全な sha16 をピン留めします（`PINNED_MAINRS_FP`）。同一コミットでの再ピン留めを伴わない
+シェーダー編集やホスト編集は起動時に失敗します。残存ホットスポット：wsum と m0
 （k 次元のステージング）。
 
 ### C6 の実測ハードデータ（WGSL/wgpu 0.20 · Vulkan/4090、2026-11-11 実測）

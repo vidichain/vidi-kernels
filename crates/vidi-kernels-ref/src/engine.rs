@@ -1,4 +1,4 @@
-//! Forward engine — 1:1 port of the oracle (a413eb14…) forward (spec §4/§5/§7)
+//! Forward engine — 1:1 port of the frozen oracle's forward (spec §4/§5/§7; digest pins: tools/repro/)
 //! =========================================================================
 //! Bit-exactness notes: rescaling f64 sequences verbatim left-to-right; the GEMM core does exact full-K i64 accumulation
 //! (the R convention, exactly equal in value to the oracle's chunked f64); per-site formulas in the quant.rs/pack.rs comments and spec §4.2.
@@ -45,6 +45,9 @@ fn widen32(v: &[i32]) -> Vec<i64> {
 // engine is checked and rejects with a typed Err on overflow. The fx.rs
 // primitives keep wrapping internally — after these guards their inputs are
 // bounded, so the internal wrap is unreachable on the consensus path.
+// Documented exception: rmsnorm's sum-of-squares (fx.rs) keeps the oracle's
+// silent wrap on the residual stream — it mirrors the oracle bit-for-bit and
+// is bounded by the observed weight magnitudes, but it is not a checked face.
 fn overflow(site: &str) -> String {
     format!("consensus arithmetic overflow at {site}")
 }
@@ -332,6 +335,12 @@ impl<'p> Engine<'p> {
         from: usize,
     ) -> Result<(Vec<String>, Vec<i64>), String> {
         let d = self.dims;
+        if t == 0 {
+            // An empty prompt would skip every layer and return a
+            // valid-looking (tape, logits) pair — the same fail-open face
+            // forward() rejects; the whole forward family shares this gate.
+            return Err("empty id sequence".to_string());
+        }
         if x.len() != t * d.h {
             return Err("x size".to_string());
         }
@@ -358,6 +367,9 @@ impl<'p> Engine<'p> {
         if x_init.len() % self.dims.h != 0 {
             return Err("x_init size not a multiple of h".to_string());
         }
+        if x_init.is_empty() {
+            return Err("replay_tail: empty x_init".to_string());
+        }
         self.run_layers_head(x_init.to_vec(), x_init.len() / self.dims.h, from)
     }
 
@@ -368,6 +380,9 @@ impl<'p> Engine<'p> {
     ) -> Result<(Vec<String>, Vec<i64>, Vec<Vec<i64>>), String> {
         let d = self.dims;
         let t = ids.len();
+        if t == 0 {
+            return Err("forward_snapshots: empty id sequence".to_string());
+        }
         if self.pack.tensors[self.pack.lm_key.as_str()].rows != d.vocab {
             return Err("lm rows != vocab".to_string());
         }

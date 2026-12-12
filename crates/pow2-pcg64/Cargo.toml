@@ -2,6 +2,7 @@
 name = "pow2-pcg64"
 version = "0.1.0"
 edition = "2021"
+rust-version.workspace = true
 license = "Apache-2.0"
 repository = "https://github.com/vidichain/vidi-kernels"
 homepage = "https://vidichain.com"
@@ -12,7 +13,7 @@ categories = ["algorithms", "science"]
 # pow2 = bit-exact Rust port of numpy's PCG64 + SeedSequence (testnet charter G1 gate; POW2 exercised early)
 # Algorithm authority = the numpy 2.4.6 sources (bit_generator.pyx / pcg64.h / pcg64.c / distributions.c) +
 # the KAT vectors/pow2-pcg64/kat.txt produced by official numpy (the generator script is not part of this repository).
-# Run the KAT: cargo run -p pow2-pcg64 --bin kat
+# Run the KAT: cargo run -p pow2-pcg64 --bin pow2-kat
 [dependencies]
 sha2 = "0.10"
 serde_json = "1"

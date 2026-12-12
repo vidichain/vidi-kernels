@@ -29,9 +29,12 @@ arrancar en lugar de adivinar.
 
 Este repositorio es la fuente única de esa verdad semántica, autocontenida: la
 puerta de huella (`tables::verify_tables`, sha16 de `fx_tables`
-`c4ca085b62e6de28`), el oráculo Python congelado (`tools/repro/`, sha16
-`a413eb14ae7e6a51`), los vectores KAT que fijan las primitivas enteras, y los
-recibos de reconciliación en `tools/repro/report.json`.
+`c4ca085b62e6de28`), el oráculo Python congelado (`tools/repro/`; el digest del
+original congelado `a413eb14ae7e6a51` es la procedencia del texto previo a la
+exportación, y los archivos de exportación distribuidos están fijados byte a
+byte por `tools/repro/SHA256SUMS`), los vectores KAT
+que fijan las primitivas enteras, y los recibos de reconciliación en
+`tools/repro/report.json`.
 
 ## 2. Cómo se calcula una unidad de minería
 
@@ -91,12 +94,12 @@ librerías de kernels y el juego completo de binarios `mine_8b` / `decode` /
 | ruta | contenido |
 |---|---|
 | `crates/pow2-pcg64/` | port bit a bit a Rust de numpy PCG64 + SeedSequence (la ruta de derivación del prompt-seed del génesis); solo enteros, verificado por KAT (`POW2_KAT`, 110 casos) |
-| `crates/vidi-kernels-ref/` | **P0: implementación de referencia en CPU (Rust)** — un port 1:1 de la semántica del oráculo (`a413eb14ae7e6a51`); `tests/conformance.rs` reconcilia la ruta pública de regeneración 8B bit a bit y, cuando falta el paquete generado, imprime el archivo faltante exacto más el comando público de regeneración en lugar de entrar en pánico (**PASS 2026-11-11** sobre el paquete de referencia tied) |
+| `crates/vidi-kernels-ref/` | **P0: implementación de referencia en CPU (Rust)** — un port 1:1 de la semántica del oráculo congelado (digest que fija: `tools/repro/`); `tests/conformance.rs` reconcilia la ruta pública de regeneración 8B bit a bit y, cuando falta el paquete generado, imprime el archivo faltante exacto más el comando público de regeneración en lugar de entrar en pánico (**PASS 2026-11-11** sobre el paquete de referencia tied) |
 | `crates/kernels-wgsl/` | **P1: prototipo WGSL/wgpu (Vulkan) → stack de producción finalizado** — **PASS de extremo a extremo: tape 28/28 bit a bit + logits idénticos byte a byte, 1s (referencia CPU 76.5s)**; `P1_TRACE=1` trazado por etapas; `P1_PROFILE=1` perfilado por kernel con reloj del dispositivo; **optimización de producción gemm2 activada por defecto (2026-11-12, A/B 7.7×, PASS bit a bit; `P1_GEMM2=0` vuelve a la línea base de comparación v1)** |
 | `crates/wgpu-probe/` | sonda de prerrequisitos de P1: capacidades del adaptador RTX 4090 (Vulkan: SHADER_F64+INT64 ✓; Dx12/OpenGL descartados — sin int64) |
 | `crates/kernels-cuda/` | **backend de rendimiento CUDA (GPU NVIDIA; descongelado 2026-11-17)** — WGSL sigue siendo la implementación de referencia y el fallback; CUDA es el backend de minería de rendimiento en hardware NVIDIA, solo rutas enteras/tensor-core, fragmentación en bloques de 512, overflow fail-closed, reconciliación de tres vías contra el oráculo/WGSL, versión del toolkit fijada por lanzamiento. Registro de origen: PASS de extremo a extremo 2026-11-11 — tape 28/28 bit a bit + logits idénticos byte a byte, 1.07s (4090, cubin sm_89); `P2_TRACE=1` trazado por etapas; requisitos de entorno en el comentario de cabecera de `crates/kernels-cuda/build.rs` (nvcc ≥12.8 + vcvars, FFI raw-dylib directo a nvcuda.dll) |
 | `vectors/p0-06b/ids.i64.bin` | ancla prompt-id compartida (384 tokens, 3 KB) usada por todos los paquetes; el paquete 0.6B en sí está retirado del árbol público, así que el ancla pública de conformidad es `vectors/p0-8b/` |
-| `vectors/p0-8b/` | **ancla pública de conformidad (8B untied)** — regenera con `tools/repro/gen_vectors_8b.py` desde pesos públicos `Qwen/Qwen3-8B-Base` (~32 GB, no se sube al repositorio); `cargo test --release -p vidi-kernels-ref` lo reconcilia bit a bit |
+| `vectors/p0-8b/` | **ancla pública de conformidad (8B untied)** — regenera con `tools/repro/gen_vectors_8b.py` desde pesos públicos `Qwen/Qwen3-8B-Base` (~33 GB de pesos, ~42 GB de paquete en total, no se sube al repositorio); `cargo test --release -p vidi-kernels-ref` lo reconcilia bit a bit |
 | `vectors/p0-8b-n388/` | vectores de clase 8B, variante en forma de minero con `n=388` (mismos pesos que `p0-8b`; solo difieren los parámetros del conjunto de vectores) — `tools/repro/gen_vectors_8b_n388.py` |
 | `vectors/p0-14b/` | **vectores de conformidad 14B (ruta untied, 2026-11-12)** — generados por `gen_vectors_14b.py` (ensanchamiento sin pérdida safetensors bf16→f32); **tape oráculo↔Rust 40/40 + logits PASS a nivel de byte** (ejemplo `p14b_route1`; ~74.3GB, no se sube al repositorio) |
 | `tools/repro/` | **paquete de reproducibilidad (exportación pública de la cadena Python congelada)** — oráculo + 4 generadores de vectores + tablas de constantes + `report.json` (el artefacto de evidencia W1/W2 medido) + `SHA256SUMS`; regenera vectores desde pesos HF públicos y reconcilia bit a bit |
@@ -108,13 +111,17 @@ la puerta de conformidad:
 
 ```powershell
 cd vidi-kernels
-python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~42 GB pack)
+python -I tools/repro/gen_vectors_8b.py   # needs the public Qwen/Qwen3-8B-Base weights (~33 GB weights, ~42 GB pack)
 cargo test --release -p vidi-kernels-ref
 ```
 
 Criterios de paso: paquete de pesos idéntico byte a byte por tensor + tape x_i
-por capa (cadena sha256[:16]) bit a bit + logits int64 idénticos byte a byte. Si
-el material falta, el test imprime exactamente qué archivo falta y el comando
+por capa (cadena sha256[:16]) bit a bit + logits int64 idénticos byte a byte.
+Aviso sobre recursos: una vez que el material está en disco, la reconciliación
+carga el blob f32 completo de ~33 GB Y construye su copia ensanchada a f64 — la
+memoria llega a un pico de unos ~100 GB, así que ejecútalo en una máquina con
+esa cantidad de RAM libre. Si el material falta, el test imprime exactamente
+qué archivo falta y el comando
 público de regeneración en lugar de entrar en pánico; si el directorio del
 paquete existe pero está incompleto, falla estruendosamente (un paquete parcial
 nunca debe pasar). Las variables de entorno completas y las instrucciones paso a
@@ -164,10 +171,12 @@ dispositivo por kernel.
 
 **Estado P0 (madrugada del 2026-11-11): PASS** — 197 tensores + gains idénticos
 byte a byte / tape de 28 capas bit a bit / logits idénticos byte a byte (76.5s
-en release). La referencia CPU es un port 1:1 del oráculo público en
-`tools/repro/` (sha16 `a413eb14ae7e6a51`). Ayuda de depuración: `P0_TRACE=1`
+en release). La referencia CPU es un port 1:1 del oráculo congelado en
+`tools/repro/` (el archivo de exportación distribuido está fijado por
+`tools/repro/SHA256SUMS`; `a413eb14ae7e6a51` es el digest de procedencia del
+original congelado previo a la exportación). Ayuda de depuración: `P0_TRACE=1`
 imprime los sha256[:16] por etapa de la capa 0 (compáralos con el trazado de
-etapas del lado del oráculo, del mismo oráculo público).
+etapas del lado del oráculo, del mismo oráculo).
 
 **Estado P2 (madrugada del 2026-11-11): PASS** — `cargo run --release -p
 kernels-cuda` (host Windows: nvcc ≥12.8 + vcvars64; la 4090 ejecuta un cubin
@@ -232,10 +241,12 @@ alcance completo. **Piezas de cierre de la etapa de optimización**: `scores2`
 `gemm2i` (entrada dedicada para los modos 1/2: la variante de 4 salidas i64 había
 elevado la presión de registros de todo el kernel gemm2 y empujado a lm a una
 regresión de +40%; atrapada en la medición, se separaron las entradas para
-aislarla → lm 14.44ms; el contrato duro HD==128 vuelve a v1). Sección del
-registro v4 (main.rs `7b1744ffadb18e70`; reemplazada el 2026-12-03 por
-`cf770b885ba2fc15` tras la migración host-API de wgpu-30, el pin de shaders no
-cambia). Puntos calientes restantes: wsum y m0 (escenificación de la dimensión k).
+aislarla → lm 14.44ms; el contrato duro HD==128 vuelve a v1). El pin de shaders
+es mecánico: `tests/shader_pins.rs` fija los literales COMMON/SHADERS por
+archivo (`fc9696216f6697cc` / `361d59584e6581ab` / `8a5a71cb5d47d34e`), y cada
+binario recon fija el sha16 completo del archivo host (`PINNED_MAINRS_FP`) —
+una edición del shader o del host sin una re-fijación en el mismo commit falla
+al arrancar. Puntos calientes restantes: wsum y m0 (escenificación de la dimensión k).
 
 ### C6 datos duros (WGSL/wgpu 0.20 · Vulkan/4090, medido 2026-11-11)
 
