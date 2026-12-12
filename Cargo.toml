@@ -7,9 +7,10 @@ members = ["crates/vidi-kernels-ref", "crates/wgpu-probe", "crates/kernels-wgsl"
 default-members = ["crates/vidi-kernels-ref", "crates/wgpu-probe", "crates/kernels-wgsl", "crates/pow2-pcg64"]
 
 [workspace.package]
-# lib.rs uses usize::is_multiple_of (stable 1.87); keep the floor explicit
-# so older toolchains fail with a clear message instead of E0599.
-rust-version = "1.87"
+# floor raised to 1.88: slice::as_chunks (stable 1.88) is used by the recon
+# bin host paths; keep it explicit so older toolchains fail with a clear
+# message instead of E0599.
+rust-version = "1.88"
 
 [profile.release]
 opt-level = 3

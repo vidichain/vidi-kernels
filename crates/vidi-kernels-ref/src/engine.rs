@@ -364,7 +364,7 @@ impl<'p> Engine<'p> {
         if !(1..=self.dims.l).contains(&from) {
             return Err(format!("from {from} not in [1, L={}]", self.dims.l));
         }
-        if x_init.len() % self.dims.h != 0 {
+        if !x_init.len().is_multiple_of(self.dims.h) {
             return Err("x_init size not a multiple of h".to_string());
         }
         if x_init.is_empty() {
@@ -374,6 +374,7 @@ impl<'p> Engine<'p> {
     }
 
     /// Forward snapshot variant: additionally returns layer-boundary snapshots xs[j] = x after layer j (i64).
+    #[allow(clippy::type_complexity)] // the (tape, logits, per-layer snapshots) triple IS the public face
     pub fn forward_snapshots(
         &self,
         ids: &[i64],
