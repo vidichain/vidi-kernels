@@ -22,3 +22,8 @@ pow2-pcg64 = { path = "../pow2-pcg64" }
 # (vidi-kernels-ref/pack.rs) — the miner's claim and the manifest pin hash
 # the same bytes; no second implementation of the recipe.
 vidi-kernels-ref = { path = "../vidi-kernels-ref" }
+
+[target.'cfg(not(windows))'.dependencies]
+# Linux resolves the CUDA driver API at runtime (dlopen libcuda.so.1): a
+# machine without an NVIDIA driver runs every non-CUDA face of the binary.
+libloading = "0.8"

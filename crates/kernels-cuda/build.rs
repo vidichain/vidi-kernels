@@ -295,27 +295,10 @@ fn main() {
         assert!(out.exists(), "nvcc output missing: {}", out.display());
     }
 
-    // Linking: on Windows the FFI uses raw-dylib straight to nvcuda.dll, zero link-time dependency (CUDA 13's
-    // cuda.lib is a GetProcAddress shim); on Linux, link the toolkit stubs' libcuda.so,
-    // resolved at runtime by ldconfig to the real driver library libcuda.so.1
-    if cfg!(target_os = "linux") {
-        let cuda_root = nvcc
-            .parent()
-            .and_then(|p| p.parent())
-            .unwrap_or_else(|| {
-                eprintln!(
-                    "fail-closed: cannot derive cuda root from nvcc path {}",
-                    nvcc.display()
-                );
-                std::process::exit(1);
-            })
-            .to_path_buf();
-        let stubs = cuda_root.join("lib64").join("stubs");
-        if stubs.exists() {
-            println!("cargo:rustc-link-search=native={}", stubs.display());
-        }
-        println!("cargo:rustc-link-lib=dylib=cuda");
-    }
+    // Linking: Windows uses raw-dylib to nvcuda.dll (zero link-time CUDA
+    // dependency). Linux links NOTHING at build time since the driver_api
+    // dlopen face: the binary carries no libcuda.so.1 dependency and runs on
+    // machines without an NVIDIA driver.
     // Embed the cubins at compile time: a byte-copied fleet exe must not carry
     // build-machine absolute paths (B1b-3: mine_8b_net.exe master→221 copy
     // panicked on the missing OUT_DIR path). The bridge file uses relative

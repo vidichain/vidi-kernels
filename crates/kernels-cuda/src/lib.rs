@@ -25,8 +25,15 @@ type CUresult = i32;
 // (CUDA 13.x's cuda.lib is just a GetProcAddress compatibility shim, no __imp_cu* symbols to link).
 // Linux: link the toolkit stubs' libcuda.so (build.rs provides the search path), resolved at runtime by
 // ldconfig to the real driver library libcuda.so.1.
-#[cfg_attr(windows, link(name = "nvcuda", kind = "raw-dylib"))]
-#[cfg_attr(not(windows), link(name = "cuda"))]
+// (Windows) raw-dylib straight to nvcuda.dll - zero link-time dependency on a
+// CUDA install (cuda.lib is only a GetProcAddress shim).
+// (Linux) nothing is linked at build time any more: the driver API is resolved
+// at RUNTIME by driver_api (dlopen "libcuda.so.1"), so a machine without an
+// NVIDIA driver runs every non-CUDA face of the binary; selecting the CUDA
+// backend without a driver fails as a typed error at open_device instead of
+// failing the dynamic loader before main.
+#[cfg(windows)]
+#[link(name = "nvcuda", kind = "raw-dylib")]
 extern "system" {
     fn cuInit(flags: u32) -> CUresult;
     fn cuDeviceGet(dev: *mut i32, ord: i32) -> CUresult;
@@ -78,6 +85,218 @@ extern "system" {
     #[allow(dead_code)] // binding kept for the pinned-host teardown face.
     fn cuMemFreeHost(p: *mut c_void) -> CUresult;
     fn cuMemFree_v2(ptr: u64) -> CUresult;
+}
+
+// ---- runtime driver resolution (Linux) -------------------------------------
+// One dlopen of libcuda.so.1 at first use; the 27 entry points the kernels
+// need are resolved into #[allow]ed fn pointers once, then every call site
+// keeps its original name and shape through the same-signature wrappers
+// below. A machine without the driver never reaches CUDA code paths unless
+// the operator selects the cuda backend, and even then the failure is the
+// typed open_device error (auto falls back to WGSL, cuda refuses), not a
+// loader failure before main.
+#[cfg(not(windows))]
+mod driver_api {
+    use libloading::Library;
+    use std::ffi::{c_char, c_void};
+    use std::sync::OnceLock;
+    pub type CUresult = i32;
+
+    #[allow(non_snake_case)] // the field names ARE the driver symbol names
+    pub struct DriverApi {
+        pub cuInit: unsafe extern "system" fn(u32) -> CUresult,
+        pub cuDeviceGet: unsafe extern "system" fn(*mut i32, i32) -> CUresult,
+        pub cuDeviceGetName: unsafe extern "system" fn(*mut c_char, i32, i32) -> CUresult,
+        pub cuDevicePrimaryCtxRetain: unsafe extern "system" fn(*mut *mut c_void, i32) -> CUresult,
+        pub cuDeviceGetAttribute: unsafe extern "system" fn(*mut i32, i32, i32) -> CUresult,
+        pub cuCtxSetCurrent: unsafe extern "system" fn(*mut c_void) -> CUresult,
+        pub cuModuleLoadData: unsafe extern "system" fn(*mut *mut c_void, *const c_void) -> CUresult,
+        pub cuModuleGetFunction: unsafe extern "system" fn(*mut *mut c_void, *mut c_void, *const c_char) -> CUresult,
+        pub cuMemAlloc_v2: unsafe extern "system" fn(*mut u64, usize) -> CUresult,
+        pub cuMemGetInfo_v2: unsafe extern "system" fn(*mut usize, *mut usize) -> CUresult,
+        pub cuMemcpyHtoD_v2: unsafe extern "system" fn(u64, *const c_void, usize) -> CUresult,
+        pub cuMemcpyDtoH_v2: unsafe extern "system" fn(*mut c_void, u64, usize) -> CUresult,
+        pub cuMemsetD8_v2: unsafe extern "system" fn(u64, u8, usize) -> CUresult,
+        pub cuEventCreate: unsafe extern "system" fn(*mut *mut c_void, u32) -> CUresult,
+        pub cuEventRecord: unsafe extern "system" fn(*mut c_void, *mut c_void) -> CUresult,
+        pub cuEventElapsedTime: unsafe extern "system" fn(*mut f32, *mut c_void, *mut c_void) -> CUresult,
+        pub cuEventDestroy: unsafe extern "system" fn(*mut c_void) -> CUresult,
+        pub cuLaunchKernel: unsafe extern "system" fn(*mut c_void, u32, u32, u32, u32, u32, u32, u32, *mut c_void, *mut *mut c_void, *mut *mut c_void) -> CUresult,
+        pub cuCtxSynchronize: unsafe extern "system" fn() -> CUresult,
+        pub cuGetErrorName: unsafe extern "system" fn(CUresult, *mut *const c_char) -> CUresult,
+        pub cuStreamCreate: unsafe extern "system" fn(*mut *mut c_void, u32) -> CUresult,
+        pub cuStreamWaitEvent: unsafe extern "system" fn(*mut c_void, *mut c_void, u32) -> CUresult,
+        pub cuEventSynchronize: unsafe extern "system" fn(*mut c_void) -> CUresult,
+        pub cuMemcpyHtoDAsync_v2: unsafe extern "system" fn(u64, *const c_void, usize, *mut c_void) -> CUresult,
+        pub cuMemHostAlloc: unsafe extern "system" fn(*mut *mut c_void, usize, u32) -> CUresult,
+        pub cuMemFreeHost: unsafe extern "system" fn(*mut c_void) -> CUresult,
+        pub cuMemFree_v2: unsafe extern "system" fn(u64) -> CUresult,
+    }
+
+    unsafe fn load_api() -> Result<DriverApi, String> {
+        let lib = Library::new("libcuda.so.1")
+            .map_err(|e| format!("NVIDIA driver not found (libcuda.so.1): {e}"))?;
+        // process-lifetime by design: the driver library never unloads
+        let lib: &'static Library = Box::leak(Box::new(lib));
+        macro_rules! sym {
+            ($name:literal, $ty:ty) => {
+                *unsafe { lib.get::<$ty>(concat!($name, "\0").as_bytes()) }
+                    .map_err(|e| format!("libcuda.so.1 missing symbol {}: {}", $name, e))?
+            };
+        }
+        Ok(DriverApi {
+            cuInit: sym!("cuInit", unsafe extern "system" fn(u32) -> CUresult),
+            cuDeviceGet: sym!("cuDeviceGet", unsafe extern "system" fn(*mut i32, i32) -> CUresult),
+            cuDeviceGetName: sym!("cuDeviceGetName", unsafe extern "system" fn(*mut c_char, i32, i32) -> CUresult),
+            cuDevicePrimaryCtxRetain: sym!("cuDevicePrimaryCtxRetain", unsafe extern "system" fn(*mut *mut c_void, i32) -> CUresult),
+            cuDeviceGetAttribute: sym!("cuDeviceGetAttribute", unsafe extern "system" fn(*mut i32, i32, i32) -> CUresult),
+            cuCtxSetCurrent: sym!("cuCtxSetCurrent", unsafe extern "system" fn(*mut c_void) -> CUresult),
+            cuModuleLoadData: sym!("cuModuleLoadData", unsafe extern "system" fn(*mut *mut c_void, *const c_void) -> CUresult),
+            cuModuleGetFunction: sym!("cuModuleGetFunction", unsafe extern "system" fn(*mut *mut c_void, *mut c_void, *const c_char) -> CUresult),
+            cuMemAlloc_v2: sym!("cuMemAlloc_v2", unsafe extern "system" fn(*mut u64, usize) -> CUresult),
+            cuMemGetInfo_v2: sym!("cuMemGetInfo_v2", unsafe extern "system" fn(*mut usize, *mut usize) -> CUresult),
+            cuMemcpyHtoD_v2: sym!("cuMemcpyHtoD_v2", unsafe extern "system" fn(u64, *const c_void, usize) -> CUresult),
+            cuMemcpyDtoH_v2: sym!("cuMemcpyDtoH_v2", unsafe extern "system" fn(*mut c_void, u64, usize) -> CUresult),
+            cuMemsetD8_v2: sym!("cuMemsetD8_v2", unsafe extern "system" fn(u64, u8, usize) -> CUresult),
+            cuEventCreate: sym!("cuEventCreate", unsafe extern "system" fn(*mut *mut c_void, u32) -> CUresult),
+            cuEventRecord: sym!("cuEventRecord", unsafe extern "system" fn(*mut c_void, *mut c_void) -> CUresult),
+            cuEventElapsedTime: sym!("cuEventElapsedTime", unsafe extern "system" fn(*mut f32, *mut c_void, *mut c_void) -> CUresult),
+            cuEventDestroy: sym!("cuEventDestroy", unsafe extern "system" fn(*mut c_void) -> CUresult),
+            cuLaunchKernel: sym!("cuLaunchKernel", unsafe extern "system" fn(*mut c_void, u32, u32, u32, u32, u32, u32, u32, *mut c_void, *mut *mut c_void, *mut *mut c_void) -> CUresult),
+            cuCtxSynchronize: sym!("cuCtxSynchronize", unsafe extern "system" fn() -> CUresult),
+            cuGetErrorName: sym!("cuGetErrorName", unsafe extern "system" fn(CUresult, *mut *const c_char) -> CUresult),
+            cuStreamCreate: sym!("cuStreamCreate", unsafe extern "system" fn(*mut *mut c_void, u32) -> CUresult),
+            cuStreamWaitEvent: sym!("cuStreamWaitEvent", unsafe extern "system" fn(*mut c_void, *mut c_void, u32) -> CUresult),
+            cuEventSynchronize: sym!("cuEventSynchronize", unsafe extern "system" fn(*mut c_void) -> CUresult),
+            cuMemcpyHtoDAsync_v2: sym!("cuMemcpyHtoDAsync_v2", unsafe extern "system" fn(u64, *const c_void, usize, *mut c_void) -> CUresult),
+            cuMemHostAlloc: sym!("cuMemHostAlloc", unsafe extern "system" fn(*mut *mut c_void, usize, u32) -> CUresult),
+            cuMemFreeHost: sym!("cuMemFreeHost", unsafe extern "system" fn(*mut c_void) -> CUresult),
+            cuMemFree_v2: sym!("cuMemFree_v2", unsafe extern "system" fn(u64) -> CUresult),
+        })
+    }
+
+    static API: OnceLock<Result<DriverApi, String>> = OnceLock::new();
+
+    pub fn api() -> Result<&'static DriverApi, String> {
+        API.get_or_init(|| unsafe { load_api() }).as_ref().map_err(|e| e.clone())
+    }
+}
+
+#[cfg(not(windows))]
+fn api() -> &'static driver_api::DriverApi {
+    driver_api::api().unwrap_or_else(|e| {
+        eprintln!("fail-closed: {e}");
+        std::process::exit(3);
+    })
+}
+
+#[cfg(not(windows))]
+unsafe fn cuInit(flags: u32) -> CUresult {
+    ((api().cuInit)(flags))
+}
+#[cfg(not(windows))]
+unsafe fn cuDeviceGet(dev: *mut i32, ord: i32) -> CUresult {
+    ((api().cuDeviceGet)(dev,ord))
+}
+#[cfg(not(windows))]
+unsafe fn cuDeviceGetName(name: *mut c_char, len: i32, dev: i32) -> CUresult {
+    ((api().cuDeviceGetName)(name,len,dev))
+}
+#[cfg(not(windows))]
+unsafe fn cuDevicePrimaryCtxRetain(ctx: *mut *mut c_void, dev: i32) -> CUresult {
+    ((api().cuDevicePrimaryCtxRetain)(ctx,dev))
+}
+#[cfg(not(windows))]
+unsafe fn cuDeviceGetAttribute(pi: *mut i32, attrib: i32, dev: i32) -> CUresult {
+    ((api().cuDeviceGetAttribute)(pi,attrib,dev))
+}
+#[cfg(not(windows))]
+unsafe fn cuCtxSetCurrent(ctx: *mut c_void) -> CUresult {
+    ((api().cuCtxSetCurrent)(ctx))
+}
+#[cfg(not(windows))]
+unsafe fn cuModuleLoadData(module: *mut *mut c_void, image: *const c_void) -> CUresult {
+    ((api().cuModuleLoadData)(module,image))
+}
+#[cfg(not(windows))]
+unsafe fn cuModuleGetFunction(func: *mut *mut c_void, module: *mut c_void, name: *const c_char) -> CUresult {
+    ((api().cuModuleGetFunction)(func,module,name))
+}
+#[cfg(not(windows))]
+unsafe fn cuMemAlloc_v2(ptr: *mut u64, size: usize) -> CUresult {
+    ((api().cuMemAlloc_v2)(ptr,size))
+}
+#[cfg(not(windows))]
+unsafe fn cuMemGetInfo_v2(free: *mut usize, total: *mut usize) -> CUresult {
+    ((api().cuMemGetInfo_v2)(free,total))
+}
+#[cfg(not(windows))]
+unsafe fn cuMemcpyHtoD_v2(dst: u64, src: *const c_void, n: usize) -> CUresult {
+    ((api().cuMemcpyHtoD_v2)(dst,src,n))
+}
+#[cfg(not(windows))]
+unsafe fn cuMemcpyDtoH_v2(dst: *mut c_void, src: u64, n: usize) -> CUresult {
+    ((api().cuMemcpyDtoH_v2)(dst,src,n))
+}
+#[cfg(not(windows))]
+unsafe fn cuMemsetD8_v2(dst: u64, v: u8, n: usize) -> CUresult {
+    ((api().cuMemsetD8_v2)(dst,v,n))
+}
+#[cfg(not(windows))]
+unsafe fn cuEventCreate(ev: *mut *mut c_void, flags: u32) -> CUresult {
+    ((api().cuEventCreate)(ev,flags))
+}
+#[cfg(not(windows))]
+unsafe fn cuEventRecord(ev: *mut c_void, stream: *mut c_void) -> CUresult {
+    ((api().cuEventRecord)(ev,stream))
+}
+#[cfg(not(windows))]
+unsafe fn cuEventElapsedTime(ms: *mut f32, start: *mut c_void, stop: *mut c_void) -> CUresult {
+    ((api().cuEventElapsedTime)(ms,start,stop))
+}
+#[cfg(not(windows))]
+unsafe fn cuEventDestroy(ev: *mut c_void) -> CUresult {
+    ((api().cuEventDestroy)(ev))
+}
+#[cfg(not(windows))]
+unsafe fn cuLaunchKernel(f: *mut c_void, gx: u32, gy: u32, gz: u32, bx: u32, by: u32, bz: u32, shared: u32, stream: *mut c_void, params: *mut *mut c_void, extra: *mut *mut c_void) -> CUresult {
+    ((api().cuLaunchKernel)(f,gx,gy,gz,bx,by,bz,shared,stream,params,extra))
+}
+#[cfg(not(windows))]
+unsafe fn cuCtxSynchronize() -> CUresult {
+    ((api().cuCtxSynchronize)())
+}
+#[cfg(not(windows))]
+unsafe fn cuGetErrorName(code: CUresult, name: *mut *const c_char) -> CUresult {
+    ((api().cuGetErrorName)(code,name))
+}
+#[cfg(not(windows))]
+unsafe fn cuStreamCreate(s: *mut *mut c_void, flags: u32) -> CUresult {
+    ((api().cuStreamCreate)(s,flags))
+}
+#[cfg(not(windows))]
+unsafe fn cuStreamWaitEvent(stream: *mut c_void, ev: *mut c_void, flags: u32) -> CUresult {
+    ((api().cuStreamWaitEvent)(stream,ev,flags))
+}
+#[cfg(not(windows))]
+unsafe fn cuEventSynchronize(ev: *mut c_void) -> CUresult {
+    ((api().cuEventSynchronize)(ev))
+}
+#[cfg(not(windows))]
+unsafe fn cuMemcpyHtoDAsync_v2(dst: u64, src: *const c_void, n: usize, stream: *mut c_void) -> CUresult {
+    ((api().cuMemcpyHtoDAsync_v2)(dst,src,n,stream))
+}
+#[cfg(not(windows))]
+unsafe fn cuMemHostAlloc(p: *mut *mut c_void, size: usize, flags: u32) -> CUresult {
+    ((api().cuMemHostAlloc)(p,size,flags))
+}
+#[cfg(not(windows))]
+unsafe fn cuMemFreeHost(p: *mut c_void) -> CUresult {
+    ((api().cuMemFreeHost)(p))
+}
+#[cfg(not(windows))]
+unsafe fn cuMemFree_v2(ptr: u64) -> CUresult {
+    ((api().cuMemFree_v2)(ptr))
 }
 
 fn ck(code: CUresult, what: &str) {
@@ -477,6 +696,12 @@ include!(concat!(env!("OUT_DIR"), "/cubins.rs"));
 
 /// Initialise CUDA, retain the primary context and load the cubin for this CC.
 pub fn open_device() -> Result<Device, String> {
+    // Runtime driver resolution (Linux): surface a missing NVIDIA driver as
+    // the typed open_device error BEFORE any GPU call, so --backend auto
+    // falls back to WGSL and --backend cuda refuses cleanly (exit-3 class)
+    // instead of the process dying in the loader.
+    #[cfg(not(windows))]
+    driver_api::api()?;
     try_ck(unsafe { cuInit(0) }, "cuInit")?;
     let mut dev: i32 = 0;
     try_ck(unsafe { cuDeviceGet(&mut dev, 0) }, "cuDeviceGet")?;
