@@ -1,0 +1,29 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  cpu-gates:
+    # The deterministic CPU faces: compile the default member set (kernels-cuda
+    # is excluded — its build script needs nvcc), run the PCG64 KAT and the
+    # shader pins. The GPU conformance faces (WGSL/CUDA forward reconciliation)
+    # need adapters and stay a local/release-time gate, not CI.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo check (default members)
+        run: cargo check
+      # kernels-cuda is not checkable here: its build script hard-requires
+      # nvcc. A CUDA-enabled runner job can be added when needed.
+      - name: pow2-pcg64 KAT (110 cases)
+        run: cargo test -p pow2-pcg64
+      - name: shader source pins
+        run: cargo test -p kernels-wgsl --test shader_pins
+      - name: clippy
+        run: cargo clippy
