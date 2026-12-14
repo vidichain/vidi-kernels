@@ -11,9 +11,9 @@
 use sha2::{Digest, Sha256};
 
 /// Testnet v0 domain-separation strings (charter §1; production `vidi/*` awaits genesis sign-off, spike `norma/*` is frozen and untouched)
-pub const DOM_SEED_TEST: &[u8] = b"vidi/test/v0/pow/seed/v1";
-pub const DOM_DRAWS_TEST: &[u8] = b"vidi/test/v0/draws/v1";
-pub const DOM_FX_TEST: &[u8] = b"vidi/test/v0/fx/v1|";
+pub const DOM_SEED_TEST: &[u8] = b"vidi/mainnet/v0/pow/seed/v1";
+pub const DOM_DRAWS_TEST: &[u8] = b"vidi/mainnet/v0/draws/v1";
+pub const DOM_FX_TEST: &[u8] = b"vidi/mainnet/v0/fx/v1|";
 /// For G2 reconciliation: the official spike domains (the norma twin columns of the KAT)
 pub const DOM_SEED_NORMA: &[u8] = b"norma/pow/seed/v1";
 pub const DOM_FX_NORMA: &[u8] = b"norma/fx/v1|";

@@ -17,7 +17,7 @@
 use sha2::{Digest, Sha256};
 
 /// The frozen fx domain prefix (byte-verbatim; consensus-adjacent identity).
-pub const FX_DOMAIN: &[u8] = b"vidi/test/v0/fx/v1|";
+pub const FX_DOMAIN: &[u8] = b"vidi/mainnet/v0/fx/v1|";
 
 /// Byte-core over the canonical logits byte sequence (int64 LE), logits shaped
 /// `(1, n, vocab)`:
@@ -84,6 +84,6 @@ mod tests {
         assert_eq!(a.len(), 64);
         assert!(a.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')));
         // The frozen domain is in the preimage (pinning hashes this prefix).
-        assert_eq!(FX_DOMAIN, b"vidi/test/v0/fx/v1|");
+        assert_eq!(FX_DOMAIN, b"vidi/mainnet/v0/fx/v1|");
     }
 }
