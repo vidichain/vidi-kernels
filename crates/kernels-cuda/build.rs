@@ -123,27 +123,67 @@ fn find_nvcc() -> Option<PathBuf> {
             return Some(pb);
         }
     }
+    // Prefer the newest installed toolkit: nvcc minor versions are pinned by
+    // the TOOLKIT_PIN gate below, and a stale hardcoded candidate list — or a
+    // stale CUDA_PATH left behind by an older installer — would silently pick
+    // an old compiler and fail the build at the pin instead. Explicit NVCC
+    // wins, then the highest-version scan, then CUDA_PATH as a fallback.
+    let mut cands: Vec<PathBuf> = Vec::new();
+    if cfg!(target_os = "windows") {
+        let root = PathBuf::from(r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA");
+        let mut vers: Vec<(u32, u32, PathBuf)> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&root) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let rest = name.strip_prefix('v').unwrap_or(&name);
+                let mut it = rest.split('.');
+                let major = it.next().and_then(|s| s.parse::<u32>().ok());
+                let minor = it.next().and_then(|s| s.parse::<u32>().ok());
+                let nvcc = e.path().join(r"bin\nvcc.exe");
+                if let (Some(a), Some(b)) = (major, minor) {
+                    if nvcc.exists() {
+                        vers.push((a, b, nvcc));
+                    }
+                }
+            }
+        }
+        vers.sort_by(|x, y| y.0.cmp(&x.0).then(y.1.cmp(&x.1)));
+        cands.extend(vers.into_iter().map(|(_, _, p)| p));
+        cands.push(PathBuf::from(
+            r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\bin\nvcc.exe",
+        ));
+    } else {
+        cands.push(PathBuf::from("/usr/local/cuda/bin/nvcc"));
+        let mut vers: Vec<(u32, u32, PathBuf)> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir("/usr/local") {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let rest = name.strip_prefix("cuda-").unwrap_or("");
+                let mut it = rest.split('.');
+                let major = it.next().and_then(|s| s.parse::<u32>().ok());
+                let minor = it.next().and_then(|s| s.parse::<u32>().ok());
+                let nvcc = e.path().join("bin/nvcc");
+                if let (Some(a), Some(b)) = (major, minor) {
+                    if nvcc.exists() {
+                        vers.push((a, b, nvcc));
+                    }
+                }
+            }
+        }
+        vers.sort_by(|x, y| y.0.cmp(&x.0).then(y.1.cmp(&x.1)));
+        cands.extend(vers.into_iter().map(|(_, _, p)| p));
+        cands.push(PathBuf::from("/usr/bin/nvcc"));
+    }
     if let Ok(p) = env::var("CUDA_PATH") {
         for exe in ["bin/nvcc.exe", "bin/nvcc"] {
             let pb = PathBuf::from(&p).join(exe);
             if pb.exists() {
-                return Some(pb);
+                // fallback AFTER the version scan — an early return here let a
+                // stale installer CUDA_PATH (13.4) outrank the pinned 13.5
+                cands.push(pb);
+                break;
             }
         }
-    }
-    let mut cands: Vec<PathBuf> = Vec::new();
-    if cfg!(target_os = "windows") {
-        for v in ["v13.4", "v13.3", "v13.2", "v13.1", "v13.0", "v12.8"] {
-            cands.push(PathBuf::from(format!(
-                r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\{v}\bin\nvcc.exe"
-            )));
-        }
-    } else {
-        cands.push(PathBuf::from("/usr/local/cuda/bin/nvcc"));
-        for v in ["13.4", "13.3", "13.2", "13.1", "13.0", "12.9", "12.8"] {
-            cands.push(PathBuf::from(format!("/usr/local/cuda-{v}/bin/nvcc")));
-        }
-        cands.push(PathBuf::from("/usr/bin/nvcc"));
     }
     cands.into_iter().find(|p| p.exists())
 }
@@ -245,6 +285,22 @@ fn main() {
                 eprintln!(
                     "fail-closed: CUDA toolkit {}.{} < required {}.{} (sm_120 needs >= 12.8)",
                     t.0, t.1, required.0, required.1
+                );
+                std::process::exit(1);
+            }
+            // Toolkit pin (2026-12-17): nvcc minor versions emit materially
+            // different SASS from identical source and flags — 13.4-Windows vs
+            // 13.5-Linux diverge on k_gemm_i8 (operator count doubles) and
+            // k_softmax (signed-shift structure), and only the 13.5 build's
+            // results match the CPU canonical (the 2026-12-17 envelope oracle
+            // verdict). A cubin built by any other minor version produces
+            // receipts that bit-exact recompute rejects. Bump BOTH pins
+            // together (this gate and the release manifest) after re-verifying
+            // the cross-compiler SASS alignment on the new version.
+            const TOOLKIT_PIN: &str = "13.5";
+            if toolkit != TOOLKIT_PIN {
+                eprintln!(
+                    "fail-closed: CUDA toolkit pin violated: found {toolkit}, expected {TOOLKIT_PIN}.x — nvcc minor versions emit different SASS from identical source and flags (2026-12-17 mainnet incident); build with the pinned toolkit or bump both pins together"
                 );
                 std::process::exit(1);
             }
