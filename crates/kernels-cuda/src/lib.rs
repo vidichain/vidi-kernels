@@ -52,6 +52,7 @@ extern "system" {
     fn cuMemcpyHtoD_v2(dst: u64, src: *const c_void, n: usize) -> CUresult;
     fn cuMemcpyDtoH_v2(dst: *mut c_void, src: u64, n: usize) -> CUresult;
     fn cuMemsetD8_v2(dst: u64, v: u8, n: usize) -> CUresult;
+    fn cuMemsetD8Async(dst: u64, v: u8, n: usize, stream: *mut c_void) -> CUresult;
     fn cuEventCreate(ev: *mut *mut c_void, flags: u32) -> CUresult;
     fn cuEventRecord(ev: *mut c_void, stream: *mut c_void) -> CUresult;
     fn cuEventElapsedTime(ms: *mut f32, start: *mut c_void, stop: *mut c_void) -> CUresult;
@@ -117,6 +118,7 @@ mod driver_api {
         pub cuMemcpyHtoD_v2: unsafe extern "system" fn(u64, *const c_void, usize) -> CUresult,
         pub cuMemcpyDtoH_v2: unsafe extern "system" fn(*mut c_void, u64, usize) -> CUresult,
         pub cuMemsetD8_v2: unsafe extern "system" fn(u64, u8, usize) -> CUresult,
+        pub cuMemsetD8Async: unsafe extern "system" fn(u64, u8, usize, *mut c_void) -> CUresult,
         pub cuEventCreate: unsafe extern "system" fn(*mut *mut c_void, u32) -> CUresult,
         pub cuEventRecord: unsafe extern "system" fn(*mut c_void, *mut c_void) -> CUresult,
         pub cuEventElapsedTime: unsafe extern "system" fn(*mut f32, *mut c_void, *mut c_void) -> CUresult,
@@ -158,6 +160,7 @@ mod driver_api {
             cuMemcpyHtoD_v2: sym!("cuMemcpyHtoD_v2", unsafe extern "system" fn(u64, *const c_void, usize) -> CUresult),
             cuMemcpyDtoH_v2: sym!("cuMemcpyDtoH_v2", unsafe extern "system" fn(*mut c_void, u64, usize) -> CUresult),
             cuMemsetD8_v2: sym!("cuMemsetD8_v2", unsafe extern "system" fn(u64, u8, usize) -> CUresult),
+            cuMemsetD8Async: sym!("cuMemsetD8Async", unsafe extern "system" fn(u64, u8, usize, *mut c_void) -> CUresult),
             cuEventCreate: sym!("cuEventCreate", unsafe extern "system" fn(*mut *mut c_void, u32) -> CUresult),
             cuEventRecord: sym!("cuEventRecord", unsafe extern "system" fn(*mut c_void, *mut c_void) -> CUresult),
             cuEventElapsedTime: sym!("cuEventElapsedTime", unsafe extern "system" fn(*mut f32, *mut c_void, *mut c_void) -> CUresult),
@@ -241,6 +244,11 @@ unsafe fn cuMemcpyDtoH_v2(dst: *mut c_void, src: u64, n: usize) -> CUresult {
 #[cfg(not(windows))]
 unsafe fn cuMemsetD8_v2(dst: u64, v: u8, n: usize) -> CUresult {
     ((api().cuMemsetD8_v2)(dst,v,n))
+}
+#[cfg(not(windows))]
+#[allow(non_snake_case)]
+unsafe fn cuMemsetD8Async(dst: u64, v: u8, n: usize, stream: *mut c_void) -> CUresult {
+    (api().cuMemsetD8Async)(dst, v, n, stream)
 }
 #[cfg(not(windows))]
 unsafe fn cuEventCreate(ev: *mut *mut c_void, flags: u32) -> CUresult {
@@ -474,6 +482,38 @@ impl Buf {
             "cuMemsetD8",
         );
     }
+    fn zero_async(&self, stream: *mut c_void) {
+        ck(
+            unsafe { cuMemsetD8Async(self.ptr, 0, self.bytes, stream) },
+            "cuMemsetD8Async",
+        );
+    }
+    fn download_range_into(&self, byte_off: usize, dst: &mut [u8]) {
+        assert!(
+            byte_off + dst.len() <= self.bytes,
+            "download_range_into {}+{} > buf {}",
+            byte_off,
+            dst.len(),
+            self.bytes
+        );
+        if !dst.is_empty() {
+            ck(
+                unsafe {
+                    cuMemcpyDtoH_v2(
+                        dst.as_mut_ptr() as *mut c_void,
+                        self.ptr + byte_off as u64,
+                        dst.len(),
+                    )
+                },
+                "cuMemcpyDtoH range",
+            );
+        }
+    }
+    fn download_range(&self, byte_off: usize, n: usize) -> Vec<u8> {
+        let mut v = vec![0u8; n];
+        self.download_range_into(byte_off, &mut v);
+        v
+    }
     fn download(&self) -> Vec<u8> {
         let mut v = vec![0u8; self.bytes];
         ck(
@@ -575,7 +615,7 @@ impl Gpu {
         );
         if let Some((_, e1)) = evs {
             ck(
-                unsafe { cuEventRecord(e1, std::ptr::null_mut()) },
+                unsafe { cuEventRecord(e1, self.s0) },
                 "evRecord1",
             );
             self.prof.borrow_mut().push((name, evs.unwrap().0, e1));
@@ -684,9 +724,10 @@ pub struct Device {
     funcs: HashMap<&'static str, *mut c_void>,
 }
 
-const KERNEL_NAMES: [&str; 15] = [
-    "norm", "q16amax", "q16quant", "gemm", "gemm_i8", "gemm_i8_tiled", "gemm_i4", "rope", "scores",
-    "softmax", "wsum", "silumul", "embed", "embed_i8", "addres",
+const KERNEL_NAMES: [&str; 22] = [
+    "norm", "norm2", "q16amax", "q16amax2", "q16quant", "gemm", "gemm_i8", "gemm_i8_tiled",
+    "gemm_i8_mma", "gemm_i4", "gemm_i4_ptr", "rope", "scores", "scores2", "softmax", "softmax2",
+    "wsum", "wsum2", "silumul", "embed", "embed_i8", "addres",
 ];
 
 // Cubins embedded at compile time (build.rs emits this bridge into OUT_DIR) —
@@ -888,10 +929,44 @@ pub struct Forward {
     upload_stream: *mut c_void,
     upload_done: [*mut c_void; 2],
     compute_done: [*mut c_void; 2],
-    /// pinned host staging, one block per slot (layer tensors laid out
-    /// contiguously; reused under the same upload_done cadence as the slot).
+    /// pinned host staging, one block per slot (layer tensors laid out at
+    /// 256-byte-aligned offsets matching `ring_dev`; reused under the same
+    /// upload_done cadence as the slot).
     staging: [*mut c_void; 2],
     staging_bytes: usize,
+    /// Pre-allocated contiguous device ring slabs (2 slots) for
+    /// `VRAM_LAYER_STREAM=1` — eliminates per-layer cuMemAlloc/cuMemFree.
+    ring_dev: [Buf; 2],
+    /// Fixed per-slot tensor layout: (tail, w8_off, w8_len, s_off, s_len).
+    ring_layout: Vec<(&'static str, usize, usize, usize, usize)>,
+    /// Which layer index is currently mapped into each streaming ring slot.
+    ring_slot_layer: [Option<usize>; 2],
+    /// Reusable pinned host readback buffer for `logits_digest_and_last_row`,
+    /// lazily allocated on first call to eliminate 3x471 MiB heap churn.
+    logits_host_pin: *mut c_void,
+    logits_host_pin_bytes: usize,
+}
+
+impl Drop for Forward {
+    fn drop(&mut self) {
+        if !self.logits_host_pin.is_null() {
+            let _ = unsafe { cuMemFreeHost(self.logits_host_pin) };
+            self.logits_host_pin = std::ptr::null_mut();
+        }
+        if self.streaming {
+            let _ = unsafe { cuCtxSynchronize() };
+            for i in 0..2 {
+                if !self.staging[i].is_null() {
+                    let _ = unsafe { cuMemFreeHost(self.staging[i]) };
+                    self.staging[i] = std::ptr::null_mut();
+                }
+                if self.ring_dev[i].ptr != 0 {
+                    self.ring_dev[i].release();
+                    self.ring_dev[i] = Buf { ptr: 0, bytes: 0 };
+                }
+            }
+        }
+    }
 }
 
 impl Forward {
@@ -1513,6 +1588,11 @@ impl Forward {
             compute_done: [std::ptr::null_mut(); 2],
             staging: [std::ptr::null_mut(); 2],
             staging_bytes: 0,
+            ring_dev: [Buf { ptr: 0, bytes: 0 }; 2],
+            ring_layout: Vec::new(),
+            ring_slot_layer: [None, None],
+            logits_host_pin: std::ptr::null_mut(),
+            logits_host_pin_bytes: 0,
         };
         if streaming {
             fwd.streaming_setup()?;
@@ -1605,18 +1685,40 @@ impl Forward {
         for i in 0..2 {
             self.upload_done[i] = evt_create();
             self.compute_done[i] = evt_create();
-            // an event recorded on an empty (already-drained) s0 fires
-            // immediately: the pre-slot state is "compute done".
-            ck(unsafe { cuEventRecord(self.compute_done[i], self.gpu.s0) }, "compute_done seed");
+            // Seed both events on empty streams so initial reuse checks are ready.
+            ck(
+                unsafe { cuEventRecord(self.compute_done[i], self.gpu.s0) },
+                "compute_done seed",
+            );
+            ck(
+                unsafe { cuEventRecord(self.upload_done[i], self.upload_stream) },
+                "upload_done seed",
+            );
         }
-        // per-layer staging bytes (exact per-tensor sum). q/k/v/o/gate/
-        // up/down rows are qd, kvd, kvd, h, it, it, h against cols h, h, h, qd,
-        // h, h, it — so w8 = h*(2*qd + 2*kvd + 3*it) and scales = 8*(qd + 2*kvd
-        // + 2*h + 2*it). The old formula wrote the o_proj term as h*h, exact
-        // only when qd==h (Qwen3-8B); the 0.6B pack (qd=2h) under-allocated the
-        // pinned slot and the last upload ran off its end.
-        let (w8_total, sc_total) = staging_bytes_for(self.h_dim, self.qdim, self.kvdim, self.inter);
-        self.staging_bytes = w8_total + sc_total;
+        // Build the 256-byte-aligned per-slot layout once so every weight and
+        // scale sub-slice meets 16-byte uint4 / 8-byte f64 alignment, and
+        // pre-allocate two contiguous device ring buffers (zero per-layer
+        // cuMemAlloc_v2 / cuMemFree_v2 churn during inference).
+        let align256 = |n: usize| (n + 255) & !255;
+        let specs: [(&'static str, usize, usize); 7] = [
+            ("self_attn.q_proj.weight", self.qdim * self.h_dim, self.qdim * 8),
+            ("self_attn.k_proj.weight", self.kvdim * self.h_dim, self.kvdim * 8),
+            ("self_attn.v_proj.weight", self.kvdim * self.h_dim, self.kvdim * 8),
+            ("self_attn.o_proj.weight", self.h_dim * self.qdim, self.h_dim * 8),
+            ("mlp.gate_proj.weight", self.inter * self.h_dim, self.inter * 8),
+            ("mlp.up_proj.weight", self.inter * self.h_dim, self.inter * 8),
+            ("mlp.down_proj.weight", self.h_dim * self.inter, self.h_dim * 8),
+        ];
+        let mut off = 0usize;
+        self.ring_layout.clear();
+        for (tail, w8_len, s_len) in specs {
+            let w8_off = off;
+            off = align256(off + w8_len);
+            let s_off = off;
+            off = align256(off + s_len);
+            self.ring_layout.push((tail, w8_off, w8_len, s_off, s_len));
+        }
+        self.staging_bytes = off;
         for i in 0..2 {
             let mut p: *mut c_void = std::ptr::null_mut();
             ck(
@@ -1624,101 +1726,116 @@ impl Forward {
                 "cuMemHostAlloc",
             );
             self.staging[i] = p;
+            self.ring_dev[i] = Buf::alloc(self.staging_bytes, format!("stream_ring_slot_{i}"));
         }
         println!(
-            "VRAM-LAYER-STREAM: ring=2 slots staging={}B/slot mode={}",
+            "VRAM-LAYER-STREAM: ring=2 prealloc slots staging={}B/slot mode={}",
             self.staging_bytes,
             if self.host_pread { "pread" } else { "ram" }
         );
         self.kick_layer_upload(0, 0)?;
-        self.kick_layer_upload(1, 1)?;
+        if self.layers > 1 {
+            self.kick_layer_upload(1, 1)?;
+        }
         Ok(())
     }
 
-    /// G19 Phase 2: upload layer `li` into ring slot `slot` on the upload
-    /// stream. The caller guarantees the slot's previous occupant's compute
-    /// has completed (fresh events at prefill; compute_done[slot'] during the
-    /// loop). Bytes come from the ram maps or a fresh pack-file read.
+    /// G19 Phase 2 (pre-allocated ring): stage layer `li` directly into pinned
+    /// host `staging[slot]` (zero `.clone()` in ram mode; direct `read_exact`
+    /// into pinned staging in pread mode), bind sub-slice device pointers into
+    /// `tb_w8`/`tb_s` (zero `cuMemAlloc`/`cuMemFree`), gate S1 on GPU-side
+    /// `compute_done[slot]`, and launch one contiguous async H2D burst.
     fn kick_layer_upload(&mut self, li: usize, slot: usize) -> Result<(), String> {
-        let stage = self.staging[slot] as *mut u8;
-        let mut off = 0usize;
-        let mut names: Vec<String> = Vec::new();
-        let tails = [
-            "self_attn.q_proj.weight",
-            "self_attn.k_proj.weight",
-            "self_attn.v_proj.weight",
-            "self_attn.o_proj.weight",
-            "mlp.gate_proj.weight",
-            "mlp.up_proj.weight",
-            "mlp.down_proj.weight",
-        ];
-        for tail in tails {
-            let name = format!("model.layers.{li}.{tail}");
-            let sani = name.replace('/', "__");
-            // ram mode hands over a clone; pread mode reads the pack file.
-            let (wb, sb) = if self.host_pread {
-                (
-                    try_read(&self.pack_dir_buf.join(format!("expected/pack/{sani}.w8.bin")))?,
-                    try_read(&self.pack_dir_buf.join(format!("expected/pack/{sani}.s.bin")))?,
-                )
-            } else {
-                (
-                    self.layer_w8_ram
-                        .get(&name)
-                        .ok_or_else(|| format!("streaming: ram bytes missing for {name}"))?
-                        .clone(),
-                    self.layer_s_ram
-                        .get(&name)
-                        .ok_or_else(|| format!("streaming: ram scales missing for {name}"))?
-                        .clone(),
-                )
-            };
-            assert!(
-                off + wb.len() <= self.staging_bytes,
-                "streaming staging overflow: off={off} + len={} > staging_bytes={}",
-                wb.len(),
-                self.staging_bytes
-            );
-            unsafe {
-                std::ptr::copy_nonoverlapping(wb.as_ptr(), stage.add(off), wb.len());
+        use std::io::Read as _;
+        // Ensure any earlier S1 DMA reading from staging[slot] has completed
+        // before CPU writes layer `li` into staging[slot].
+        ck(
+            unsafe { cuEventSynchronize(self.upload_done[slot]) },
+            "staging reuse wait",
+        );
+        // Unmap the previous occupant's slice keys (no device free — ring slab is reused).
+        if let Some(prev_li) = self.ring_slot_layer[slot].take() {
+            for &(tail, _, _, _, _) in &self.ring_layout {
+                let prev_name = format!("model.layers.{prev_li}.{tail}");
+                self.tb_w8.remove(&prev_name);
+                self.tb_s.remove(&prev_name);
             }
-            let bw = Buf::alloc(wb.len(), name.clone());
-            if let Err(e) = unsafe {
-                bw.upload_async(
-                    std::slice::from_raw_parts(stage.add(off), wb.len()),
-                    self.upload_stream,
-                )
-            } {
-                bw.release();
-                return Err(format!("streaming upload {name}: {e}"));
-            }
-            off += wb.len();
-            assert!(
-                off + sb.len() <= self.staging_bytes,
-                "streaming staging overflow: off={off} + len={} > staging_bytes={}",
-                sb.len(),
-                self.staging_bytes
-            );
-            unsafe {
-                std::ptr::copy_nonoverlapping(sb.as_ptr(), stage.add(off), sb.len());
-            }
-            let bs = Buf::alloc(sb.len(), format!("{name} [scales]"));
-            if let Err(e) = unsafe {
-                bs.upload_async(
-                    std::slice::from_raw_parts(stage.add(off), sb.len()),
-                    self.upload_stream,
-                )
-            } {
-                bw.release();
-                bs.release();
-                return Err(format!("streaming upload {name} [scales]: {e}"));
-            }
-            off += sb.len();
-            self.tb_w8.insert(name.clone(), bw);
-            self.tb_s.insert(name.clone(), bs);
-            names.push(name);
         }
-        let _ = names;
+        let stage = self.staging[slot] as *mut u8;
+        let dev_base = self.ring_dev[slot].ptr;
+        for &(tail, w8_off, w8_len, s_off, s_len) in &self.ring_layout {
+            let name = format!("model.layers.{li}.{tail}");
+            if self.host_pread {
+                let sani = name.replace('/', "__");
+                let w8_path = self.pack_dir_buf.join(format!("expected/pack/{sani}.w8.bin"));
+                let mut wf = std::fs::File::open(&w8_path)
+                    .map_err(|e| format!("streaming pread open {:?}: {e}", w8_path))?;
+                let w8_dst = unsafe { std::slice::from_raw_parts_mut(stage.add(w8_off), w8_len) };
+                wf.read_exact(w8_dst)
+                    .map_err(|e| format!("streaming pread read {:?}: {e}", w8_path))?;
+
+                let s_path = self.pack_dir_buf.join(format!("expected/pack/{sani}.s.bin"));
+                let mut sf = std::fs::File::open(&s_path)
+                    .map_err(|e| format!("streaming pread open {:?}: {e}", s_path))?;
+                let s_dst = unsafe { std::slice::from_raw_parts_mut(stage.add(s_off), s_len) };
+                sf.read_exact(s_dst)
+                    .map_err(|e| format!("streaming pread read {:?}: {e}", s_path))?;
+            } else {
+                let wb = self
+                    .layer_w8_ram
+                    .get(&name)
+                    .ok_or_else(|| format!("streaming: ram bytes missing for {name}"))?;
+                if wb.len() != w8_len {
+                    return Err(format!(
+                        "streaming: {name} w8 len {} != expected {w8_len}",
+                        wb.len()
+                    ));
+                }
+                let sb = self
+                    .layer_s_ram
+                    .get(&name)
+                    .ok_or_else(|| format!("streaming: ram scales missing for {name}"))?;
+                if sb.len() != s_len {
+                    return Err(format!(
+                        "streaming: {name} scales len {} != expected {s_len}",
+                        sb.len()
+                    ));
+                }
+                unsafe {
+                    std::ptr::copy_nonoverlapping(wb.as_ptr(), stage.add(w8_off), w8_len);
+                    std::ptr::copy_nonoverlapping(sb.as_ptr(), stage.add(s_off), s_len);
+                }
+            }
+            self.tb_w8.insert(
+                name.clone(),
+                Buf {
+                    ptr: dev_base + w8_off as u64,
+                    bytes: w8_len,
+                },
+            );
+            self.tb_s.insert(
+                name,
+                Buf {
+                    ptr: dev_base + s_off as u64,
+                    bytes: s_len,
+                },
+            );
+        }
+        self.ring_slot_layer[slot] = Some(li);
+        // GPU-side gate: S1 waits until S0 finishes reading the previous layer in `slot`.
+        ck(
+            unsafe { cuStreamWaitEvent(self.upload_stream, self.compute_done[slot], 0) },
+            "s1 wait compute_done",
+        );
+        // Single contiguous async H2D burst for the whole layer slab.
+        if let Err(e) = unsafe {
+            self.ring_dev[slot].upload_async(
+                std::slice::from_raw_parts(stage, self.staging_bytes),
+                self.upload_stream,
+            )
+        } {
+            return Err(format!("streaming upload layer {li}: {e}"));
+        }
         ck(
             unsafe { cuEventRecord(self.upload_done[slot], self.upload_stream) },
             "upload_done record",
@@ -1750,13 +1867,13 @@ impl Forward {
         self.tape0_bytes.borrow().clone()
     }
 
-    // q16 two-phase wrapper
+    // q16 two-phase wrapper (async zero + parallel 256-thread/row amax)
     fn q16(&self, input: &Buf, nelem: usize, trows: usize, k: usize, out: &Buf, step: &Buf) {
-        self.amax_b.zero();
+        self.amax_b.zero_async(self.gpu.s0);
         self.gpu.launch(
-            "q16amax",
-            trows,
-            64,
+            "q16amax2",
+            trows * 256,
+            256,
             &[
                 A::P(input.ptr),
                 A::P(self.amax_b.ptr),
@@ -1778,7 +1895,7 @@ impl Forward {
         );
     }
 
-    // norm wrapper
+    // norm wrapper (1 block of 256 threads per row, coalesced)
     #[allow(clippy::too_many_arguments)] // kernel-launcher signature.
     fn norm(
         &self,
@@ -1792,9 +1909,9 @@ impl Forward {
         shared: u32,
     ) {
         self.gpu.launch(
-            "norm",
-            t,
-            64,
+            "norm2",
+            t * 256,
+            256,
             &[
                 A::P(in32.ptr),
                 A::P(in64.ptr),
@@ -1819,7 +1936,9 @@ impl Forward {
         );
     }
 
-    // gemm wrapper
+    // gemm wrapper: uses exact byte-sliced INT8 Tensor Core IMMA (`k_gemm_i8_mma`)
+    // for all int8 weights across ALL token counts (no `trows % 16 == 0` cliff),
+    // and device-pointer scalars (`vs_ptr`, `stepa_ptr`) with zero host download stalls.
     #[allow(clippy::too_many_arguments)] // kernel-launcher signature.
     fn gemm(
         &self,
@@ -1833,8 +1952,8 @@ impl Forward {
         wname: &str,
         out32: &Buf,
         out64: &Buf,
-        vs: f64,
-        stepa: f64,
+        vs_buf: &Buf,
+        step_buf: &Buf,
     ) {
         // fail-closed with the tensor name — a streaming bookkeeping bug must
         // name the missing key, never degrade to a bare Option unwrap.
@@ -1853,17 +1972,11 @@ impl Forward {
             )
         });
         let s = self.tb_s.get(wname).unwrap();
-        // [a] G16 round 2: the tiled twin needs whole 16-token x 64-row tiles;
-        // every other shape keeps the round-1 per-output kernel (same math).
-        // §7-3: int4-resident tensors run the nibble-unpack twin (v1
-        // for every shape — no tiled i4 twin in the spike).
         let (kname, threads) = if self.i4_fmts.contains(wname) {
-            ("gemm_i4", trows * rows)
-        } else if trows > 0 && trows.is_multiple_of(16) && rows.is_multiple_of(64) {
-            let grid = (trows / 16) * (rows / 64);
-            ("gemm_i8_tiled", grid * 256)
+            ("gemm_i4_ptr", trows * rows)
         } else {
-            ("gemm_i8", trows * rows)
+            let grid = trows.div_ceil(32) * rows.div_ceil(64);
+            ("gemm_i8_mma", grid * 256)
         };
         self.gpu.launch(
             kname,
@@ -1882,9 +1995,9 @@ impl Forward {
                 A::U32(rows as u32),
                 A::U32(mode),
                 A::U32(in_i64),
-                A::F64(vs),
+                A::P(vs_buf.ptr),
                 A::F64(self.gain_f),
-                A::F64(stepa),
+                A::P(step_buf.ptr),
                 // G19.5 Option A: mode-3 stores i32 logits when the env gate
                 // is on (value range proven by the static lm_head scan; the
                 // kernel's err=2 guard is the fail-closed backstop).
@@ -1904,7 +2017,7 @@ impl Forward {
         let n = self.cur_n;
         // KR-13 (4): start every pass from a clean err flag — a stale value from
         // a prior pass must never mask (or fake) a guard trip in this one.
-        self.err_b.zero();
+        self.err_b.zero_async(self.gpu.s0);
         // Buf is a plain handle: local copies, so the x/x2 swap works under &self
         let mut x_b = self.x_b;
         let mut x2_b = self.x2_b;
@@ -1971,80 +2084,27 @@ impl Forward {
             // GPU-side stream wait, so the host never blocks on compute.
             let slot = li % 2;
             if self.streaming {
-                // Ring-displacement check FIRST: any earlier forward (the
-                // miner's seal rebuild, or simply the previous candidate of
-                // the judge loop) rotates the ring to the last layers, so a
-                // fresh forward's L0 must re-upload synchronously. Cost = one
-                // layer upload per forward start; the layer-to-layer pipeline
-                // below still hides the other 35 uploads.
-                let self_name = format!("model.layers.{li}.self_attn.q_proj.weight");
-                let displaced = !self.tb_w8.contains_key(&self_name);
-                if displaced {
-                    ck(unsafe { cuCtxSynchronize() }, "streaming resync");
-                    let stale: Vec<String> = self
-                        .tb_w8
-                        .keys()
-                        .filter(|k| k.starts_with("model.layers."))
-                        .cloned()
-                        .collect();
-                    for v in stale {
-                        if let Some(b) = self.tb_w8.remove(&v) {
-                            b.release();
-                        }
-                        if let Some(b) = self.tb_s.remove(&v) {
-                            b.release();
-                        }
-                    }
+                // If this slot does not yet hold layer `li` (e.g., L0 on a
+                // subsequent forward), kick its async upload into the reused
+                // ring slab with zero device allocation.
+                if self.ring_slot_layer[slot] != Some(li) {
                     if let Err(e) = self.kick_layer_upload(li, slot) {
-                        // (V9): typed error out of the GPU process, never
-                        // a panic — the miner exits gracefully.
                         return Err(format!("streaming resync upload failed: {e}"));
                     }
-                    ck(
-                        unsafe { cuEventSynchronize(self.upload_done[slot]) },
-                        "resync upload wait",
-                    );
-                } else {
-                    ck(
-                        unsafe { cuEventSynchronize(self.upload_done[slot]) },
-                        "upload_done wait",
-                    );
                 }
-                // Free layer li-2 by NAME PREFIX — the prefix is the ground
-                // truth (each layer's tensors carry its own index); slot-index
-                // bookkeeping would mis-generation across kicks.
-                if li >= 2 {
-                    let dead = format!("model.layers.{}.", li - 2);
-                    let victims: Vec<String> = self
-                        .tb_w8
-                        .keys()
-                        .filter(|k| k.starts_with(&dead))
-                        .cloned()
-                        .collect();
-                    for v in victims {
-                        if let Some(b) = self.tb_w8.remove(&v) {
-                            b.release();
-                        }
-                        if let Some(b) = self.tb_s.remove(&v) {
-                            b.release();
-                        }
-                    }
-                }
-                // Kick the NEXT layer (async, hidden under this layer's
-                // compute) whenever it is not already resident.
+                // GPU-side stream wait: s0 waits for slot's DMA on S1 without
+                // stalling the host CPU.
+                ck(
+                    unsafe { cuStreamWaitEvent(self.gpu.s0, self.upload_done[slot], 0) },
+                    "s0 wait upload_done",
+                );
+                // Kick the NEXT layer into the alternate slot (overlapped with
+                // this layer's compute on s0; kick_layer_upload gates S1 on
+                // compute_done[ns] on the GPU side).
                 if li + 1 < self.layers {
-                    let next_q = format!("model.layers.{}.self_attn.q_proj.weight", li + 1);
-                    if !self.tb_w8.contains_key(&next_q) {
-                        let ns = (li + 1) % 2;
-                        ck(
-                            unsafe {
-                                cuStreamWaitEvent(self.upload_stream, self.compute_done[ns], 0)
-                            },
-                            "s1 wait compute_done",
-                        );
+                    let ns = (li + 1) % 2;
+                    if self.ring_slot_layer[ns] != Some(li + 1) {
                         if let Err(e) = self.kick_layer_upload(li + 1, ns) {
-                            // (V9): typed error out of the GPU process,
-                            // never a panic — the miner exits gracefully.
                             return Err(format!("streaming upload failed: {e}"));
                         }
                     }
@@ -2080,8 +2140,7 @@ impl Forward {
                 &self.a_b,
                 &self.step_b,
             );
-            let step_h = f64::from_le_bytes(self.step_b.download().try_into().unwrap());
-            // 3. q/k/v gemm (mode 0: round((S·step)·s))
+            // 3. q/k/v gemm (mode 0: round((S·step)·s), device-pointer step_b)
             for (wname, outb, rows) in [
                 (
                     pfx.clone() + "self_attn.q_proj.weight",
@@ -2100,8 +2159,18 @@ impl Forward {
                 ),
             ] {
                 self.gemm(
-                    &self.a_b, &self.a_b, n, self.h_dim, rows, 0, 0, &wname, outb, &x2_b, 0.0,
-                    step_h,
+                    &self.a_b,
+                    &self.a_b,
+                    n,
+                    self.h_dim,
+                    rows,
+                    0,
+                    0,
+                    &wname,
+                    outb,
+                    &x2_b,
+                    &self.vs_b,
+                    &self.step_b,
                 );
             }
             if self.trace && (li == 0 || li == 2 || li == 10) {
@@ -2230,10 +2299,11 @@ impl Forward {
                     }
                 }
             }
-            // 7. scores
+            // 7. scores (16x16 SMEM-tiled with causal tile skip)
+            let sc_ntiles = n.div_ceil(16);
             self.gpu.launch(
-                "scores",
-                n * self.nh * n,
+                "scores2",
+                self.nh * sc_ntiles * sc_ntiles * 256,
                 256,
                 &[
                     A::P(self.qa_b.ptr),
@@ -2250,11 +2320,11 @@ impl Forward {
                     A::P(self.err_b.ptr),
                 ],
             );
-            // 8. softmax
+            // 8. softmax (256 threads/row, SMEM chain, exact zero fast-skip)
             self.gpu.launch(
-                "softmax",
-                n * self.nh,
-                64,
+                "softmax2",
+                n * self.nh * 256,
+                256,
                 &[
                     A::P(self.sc_b.ptr),
                     A::P(self.probs_b.ptr),
@@ -2271,11 +2341,13 @@ impl Forward {
                     assert_eq!(pr, "d14dd99905bc1986", "probs_q0h0");
                 }
             }
-            // 9. wsum
+            // 9. wsum (causal 0..=qi, GQA SMEM-tiled, 8-product i32 windows)
+            let wsum_rep = self.nh / self.kvh;
+            let wsum_groups = wsum_rep.div_ceil(4);
             self.gpu.launch(
-                "wsum",
-                n * self.qdim,
-                256,
+                "wsum2",
+                n * self.kvh * wsum_groups * 128,
+                128,
                 &[
                     A::P(self.probs_b.ptr),
                     A::P(self.va_b.ptr),
@@ -2293,9 +2365,9 @@ impl Forward {
                     assert_eq!(hh, "61bb80fd9f73b3b6", "attn_t");
                 }
             }
-            // 10. o_proj (mode 1) + residual
-            let vs_val = f64::from_le_bytes(self.vs_b.download().try_into().unwrap());
+            // 10. o_proj (mode 1, device-pointer vs_b) + residual
             if self.trace && (li == 0 || li == 2 || li == 10) {
+                let vs_val = f64::from_le_bytes(self.vs_b.download().try_into().unwrap());
                 use sha2::Digest as _;
                 let mut th = sha2::Sha256::new();
                 th.update(self.a_b.download());
@@ -2315,8 +2387,8 @@ impl Forward {
                 &(pfx.clone() + "self_attn.o_proj.weight"),
                 &x2_b,
                 &self.o_out_b,
-                vs_val,
-                0.0,
+                &self.vs_b,
+                &self.step_b,
             );
             self.addres(&x_b, &self.o_out_b, &x2_b, n * self.h_dim);
             std::mem::swap(&mut x_b, &mut x2_b);
@@ -2353,7 +2425,6 @@ impl Forward {
                 &self.a_b,
                 &self.step_b,
             );
-            let stepa = f64::from_le_bytes(self.step_b.download().try_into().unwrap());
             self.gemm(
                 &self.a_b,
                 &self.a_b,
@@ -2365,8 +2436,8 @@ impl Forward {
                 &(pfx.clone() + "mlp.gate_proj.weight"),
                 &self.g_rawb,
                 &x2_b,
-                0.0,
-                stepa,
+                &self.vs_b,
+                &self.step_b,
             );
             self.gemm(
                 &self.a_b,
@@ -2379,8 +2450,8 @@ impl Forward {
                 &(pfx.clone() + "mlp.up_proj.weight"),
                 &self.u_rawb,
                 &x2_b,
-                0.0,
-                stepa,
+                &self.vs_b,
+                &self.step_b,
             );
             if self.trace && (li == 0 || li == 2 || li == 10) {
                 for (nm, b, exp) in [
@@ -2425,8 +2496,8 @@ impl Forward {
                 &(pfx.clone() + "mlp.down_proj.weight"),
                 &x2_b,
                 &self.d_outb,
-                0.0,
-                0.0,
+                &self.vs_b,
+                &self.step_b,
             );
             self.addres(&x_b, &self.d_outb, &x2_b, n * self.h_dim);
             std::mem::swap(&mut x_b, &mut x2_b);
@@ -2488,8 +2559,8 @@ impl Forward {
             self.lm_key,
             &self.logits_b,
             &self.logits_b,
-            0.0,
-            0.0,
+            &self.vs_b,
+            &self.step_b,
         );
         // G19 Phase 0: the FIRST completed forward prints the second budget
         // snapshot — registry is static between load and here, so the
@@ -2513,8 +2584,96 @@ impl Forward {
     /// overflow guard is checked fail-closed before anything is returned —
     /// a tripped guard is a hard Err, never silently degraded logits; a
     /// streaming upload failure is likewise an Err (V9).
+    fn finish_and_check_err(&self) -> Result<(), String> {
+        ck(unsafe { cuCtxSynchronize() }, "logits sync");
+        let err = u32::from_le_bytes(self.err_b.download().try_into().unwrap());
+        if let Some(msg) = guard_failure(err) {
+            // (V9): typed error, never a panic inside the GPU process.
+            return Err(msg);
+        }
+        Ok(())
+    }
+
+    fn decode_logits_slice(&self, raw: &[u8]) -> Vec<i64> {
+        if self.logits_i32 {
+            let (words, rem) = raw.as_chunks::<4>();
+            debug_assert!(rem.is_empty());
+            words
+                .iter()
+                .map(|w| i64::from(i32::from_le_bytes(*w)))
+                .collect()
+        } else {
+            let (words, rem) = raw.as_chunks::<8>();
+            debug_assert!(rem.is_empty());
+            words.iter().map(|w| i64::from_le_bytes(*w)).collect()
+        }
+    }
+
     pub fn logits(&mut self) -> Result<Vec<i64>, String> {
-        Ok(self.logits_with_tape()?.0)
+        self.run(None)?;
+        self.finish_and_check_err()?;
+        let raw = self.logits_b.download();
+        Ok(self.decode_logits_slice(&raw))
+    }
+
+    /// Autoregressive decode fast path: run tape-free forward and download ONLY
+    /// the last active row (`cur_n - 1`, `vocab * elem_bytes` — ~1.2 MiB
+    /// instead of ~471.6 MiB). Returns `Vec<i64>` of length `vocab`.
+    pub fn logits_last_row(&mut self) -> Result<Vec<i64>, String> {
+        self.run(None)?;
+        self.finish_and_check_err()?;
+        let elem_bytes = if self.logits_i32 { 4 } else { 8 };
+        let row_bytes = self.vocab * elem_bytes;
+        let byte_off = (self.cur_n - 1) * row_bytes;
+        let raw = self.logits_b.download_range(byte_off, row_bytes);
+        Ok(self.decode_logits_slice(&raw))
+    }
+
+    /// Final-step fast path: run tape-free forward, DMA the active `cur_n` rows
+    /// directly into a reusable pinned host buffer (`cuMemHostAlloc`), compute
+    /// the canonical 64-hex SHA-256 `logits_digest` straight from the pinned
+    /// readback bytes (zero 471.6 MiB temporary heap allocation), and extract
+    /// the final row (`vocab` i64 values).
+    pub fn logits_digest_and_last_row(&mut self) -> Result<(String, Vec<i64>), String> {
+        self.run(None)?;
+        self.finish_and_check_err()?;
+        let elem_bytes = if self.logits_i32 { 4 } else { 8 };
+        let row_bytes = self.vocab * elem_bytes;
+        let active_bytes = self.cur_n * row_bytes;
+        if self.logits_host_pin.is_null() {
+            let mut p: *mut c_void = std::ptr::null_mut();
+            ck(
+                unsafe { cuMemHostAlloc(&mut p, self.logits_b.bytes, 0) },
+                "cuMemHostAlloc logits_host_pin",
+            );
+            self.logits_host_pin = p;
+            self.logits_host_pin_bytes = self.logits_b.bytes;
+        }
+        assert!(
+            active_bytes <= self.logits_host_pin_bytes,
+            "logits_host_pin too small: {active_bytes} > {}",
+            self.logits_host_pin_bytes
+        );
+        let host_slice = unsafe {
+            std::slice::from_raw_parts_mut(self.logits_host_pin as *mut u8, active_bytes)
+        };
+        self.logits_b.download_range_into(0, host_slice);
+        let digest = if self.logits_i32 {
+            vidi_kernels_ref::digest::logits_digest_from_i32_le_bytes(
+                host_slice,
+                self.cur_n,
+                self.vocab,
+            )
+        } else {
+            vidi_kernels_ref::digest::logits_digest_from_bytes(
+                host_slice,
+                self.cur_n,
+                self.vocab,
+            )
+        };
+        let last_row_bytes = &host_slice[(self.cur_n - 1) * row_bytes..active_bytes];
+        let last_row = self.decode_logits_slice(last_row_bytes);
+        Ok((digest, last_row))
     }
 
     /// B1b-2c localization: ONE forward (identical compute path to logits())
@@ -2525,27 +2684,9 @@ impl Forward {
     pub fn logits_with_tape(&mut self) -> Result<(Vec<i64>, Vec<String>), String> {
         let mut tape = Vec::new();
         self.run(Some(&mut tape))?;
-        let err = u32::from_le_bytes(self.err_b.download().try_into().unwrap());
-        ck(unsafe { cuCtxSynchronize() }, "logits sync");
-        if let Some(msg) = guard_failure(err) {
-            // (V9): typed error, never a panic inside the GPU process.
-            return Err(msg);
-        }
+        self.finish_and_check_err()?;
         let raw = self.logits_b.download();
-        // Option A: i32 device rows widen back to the i64 Vec — the returned
-        // VALUES (and therefore the digest input bytes) are identical to the
-        // i64 face, so the caller signatures and the digest contract hold.
-        #[allow(clippy::chunks_exact_to_as_chunks)] // keep-marked try_into defenses below.
-        let lg: Vec<i64> = if self.logits_i32 {
-            raw.chunks_exact(4)
-                .map(|c| i64::from(i32::from_le_bytes(c.try_into().unwrap())))
-                .collect()
-        } else {
-            raw.chunks_exact(8)
-                .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
-                .collect()
-        };
-        Ok((lg, tape))
+        Ok((self.decode_logits_slice(&raw), tape))
     }
 
     /// Mining-side input (B1b-2): replace the id vector and the active
@@ -3058,6 +3199,84 @@ pub fn overflow_probe() -> Result<String, String> {
             ));
             buf_err.zero();
         }
+
+        // Also probe k_gemm_i8_mma (device-pointer scalars) and k_gemm_i8_tiled
+        // on the exact same C5 boundary cases (T=1, ROWS=1 exercises partial-tile
+        // padding + guard masking).
+        let buf_one = Buf::alloc(8, "buf_one");
+        buf_one.upload(&1.0f64.to_le_bytes());
+        let a_i8: Vec<u8> = (0..K).flat_map(|_| av.to_le_bytes()).collect();
+        let buf_a_i8 = Buf::alloc(a_i8.len(), "buf_a_i8");
+        buf_a_i8.upload(&a_i8);
+        for kname in ["gemm_i8_mma", "gemm_i8_tiled"] {
+            buf_out.zero();
+            buf_err.zero();
+            if kname == "gemm_i8_mma" {
+                let grid = T.div_ceil(32) * ROWS.div_ceil(64);
+                gpu.launch(
+                    kname,
+                    grid * 256,
+                    256,
+                    &[
+                        A::P(buf_a_i8.ptr),
+                        A::P(buf_a64.ptr),
+                        A::P(buf_w8.ptr),
+                        A::P(buf_s.ptr),
+                        A::P(buf_out.ptr),
+                        A::P(buf_out64.ptr),
+                        A::P(buf_err.ptr),
+                        A::U32(T as u32),
+                        A::U32(K as u32),
+                        A::U32(ROWS as u32),
+                        A::U32(0),
+                        A::U32(0),
+                        A::P(buf_one.ptr),
+                        A::F64(1.0),
+                        A::P(buf_one.ptr),
+                        A::U32(0),
+                    ],
+                );
+            } else {
+                let grid = T.div_ceil(16) * ROWS.div_ceil(64);
+                gpu.launch(
+                    kname,
+                    grid * 256,
+                    256,
+                    &[
+                        A::P(buf_a_i8.ptr),
+                        A::P(buf_a64.ptr),
+                        A::P(buf_w8.ptr),
+                        A::P(buf_s.ptr),
+                        A::P(buf_out.ptr),
+                        A::P(buf_out64.ptr),
+                        A::P(buf_err.ptr),
+                        A::U32(T as u32),
+                        A::U32(K as u32),
+                        A::U32(ROWS as u32),
+                        A::U32(0),
+                        A::U32(0),
+                        A::F64(1.0),
+                        A::F64(1.0),
+                        A::F64(1.0),
+                        A::U32(0),
+                    ],
+                );
+            }
+            ck(unsafe { cuCtxSynchronize() }, "overflow_probe mma/tiled sync");
+            let err = u32::from_le_bytes(buf_err.download().try_into().unwrap());
+            if err != want {
+                return Err(format!(
+                    "overflow_probe[{label}/{kname}]: err={err}, want {want} — C5 guard state mismatch"
+                ));
+            }
+            report.push_str(&format!(
+                "overflow_probe[{label}/{kname}]: err={err} (expected {want})
+"
+            ));
+            buf_err.zero();
+        }
+        buf_one.release();
+        buf_a_i8.release();
     }
     Ok(report)
 }
@@ -3442,6 +3661,598 @@ pub fn kat_q16_intmin() -> Result<String, String> {
         ));
     }
     Ok(format!("q16 INT32_MIN amax={amax} step={step:.9} q16={got:?}"))
+}
+
+/// Bit-exact KAT for `k_gemm_i8_mma` (and `k_gemm_i8_tiled` non-multiple-of-16):
+/// compares `k_gemm_i8_mma` bit-for-bit against BOTH `k_gemm_i8` AND a pure-CPU
+/// reference across:
+/// - `T in {1, 15, 16, 17, 384, 385, 386, 387, 388}`
+/// - `IN_I64 in {0, 1}` (2-limb int16, 4-limb int32, and adversarial >int32 i64 fallback)
+/// - all `MODE in {0, 1, 2, 3}` (including `MODE=3` with `out32mode=0` and `out32mode=1`)
+/// - `k_gemm_i8_tiled` on non-multiple-of-16 `T=17`.
+pub fn kat_gemm_mma() -> Result<String, String> {
+    let dev = open_device()?;
+    let gpu = Gpu {
+        funcs: dev.funcs,
+        prof: RefCell::new(Vec::new()),
+        profiling: false,
+        s0: std::ptr::null_mut(),
+    };
+
+    let mut state: u64 = 0xA24B_AED4_963E_E407;
+    let mut next_u64 = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        state
+    };
+
+    #[derive(Clone, Copy)]
+    enum ActRange {
+        I16,
+        I32Wide,
+        I64Huge,
+    }
+
+    type MmaCase = (&'static str, usize, usize, usize, u32, u32, u32, ActRange);
+    let cases: [MmaCase; 19] = [
+        ("T1_m0_i16", 1, 512, 64, 0, 0, 0, ActRange::I16),
+        ("T15_m0_i16", 15, 512, 64, 0, 0, 0, ActRange::I16),
+        ("T16_m0_i16", 16, 512, 64, 0, 0, 0, ActRange::I16),
+        ("T17_m0_i16", 17, 1024, 128, 0, 0, 0, ActRange::I16),
+        ("T384_m0_i16", 384, 512, 64, 0, 0, 0, ActRange::I16),
+        ("T385_m0_i16", 385, 512, 64, 0, 0, 0, ActRange::I16),
+        ("T386_m0_i16", 386, 512, 64, 0, 0, 0, ActRange::I16),
+        ("T387_m0_i16", 387, 512, 64, 0, 0, 0, ActRange::I16),
+        ("T388_m0_i16", 388, 512, 64, 0, 0, 0, ActRange::I16),
+        ("T17_K513_R73_m0", 17, 513, 73, 0, 0, 0, ActRange::I16),
+        ("T17_m3_i32_out64", 17, 1024, 128, 3, 0, 0, ActRange::I32Wide),
+        ("T17_m3_i32_out32", 17, 1024, 128, 3, 0, 1, ActRange::I32Wide),
+        ("T387_m3_i32_out64", 387, 512, 64, 3, 0, 0, ActRange::I32Wide),
+        ("T17_m1_i64_4limb", 17, 1024, 128, 1, 1, 0, ActRange::I32Wide),
+        ("T385_m1_i64_4limb", 385, 512, 64, 1, 1, 0, ActRange::I32Wide),
+        ("T17_m2_i64_4limb", 17, 1024, 128, 2, 1, 0, ActRange::I32Wide),
+        ("T388_m2_i64_4limb", 388, 512, 64, 2, 1, 0, ActRange::I32Wide),
+        ("T17_m1_i64_huge", 17, 576, 70, 1, 1, 0, ActRange::I64Huge),
+        ("T17_m2_i64_huge", 17, 576, 70, 2, 1, 0, ActRange::I64Huge),
+    ];
+
+    let vs_val: f64 = 0.013_75;
+    let gain_f: f64 = 4096.0;
+    let stepa_val: f64 = 0.004_125;
+
+    let buf_vs = Buf::alloc(8, "kat_mma_vs");
+    buf_vs.upload(&vs_val.to_le_bytes());
+    let buf_step = Buf::alloc(8, "kat_mma_step");
+    buf_step.upload(&stepa_val.to_le_bytes());
+    let buf_err = Buf::alloc(4, "kat_mma_err");
+
+    let mut hash = Sha256::new();
+    for &(label, t, k, rows, mode, in_i64, out32mode, range) in &cases {
+        let mut a32: Vec<i32> = vec![0; t * k];
+        let mut a64: Vec<i64> = vec![0; t * k];
+        for i in 0..(t * k) {
+            let r = next_u64();
+            let v: i64 = match range {
+                ActRange::I16 => {
+                    if i % 19 == 0 {
+                        if i % 38 == 0 { 32767 } else { -32768 }
+                    } else {
+                        ((r >> 33) as i32 % 65536) as i64 - 32768
+                    }
+                }
+                ActRange::I32Wide => {
+                    if in_i64 == 0 {
+                        (((r >> 33) as i32 % 131072) - 65536) as i64
+                    } else {
+                        (((r >> 20) as i32) % 200_000_000) as i64
+                    }
+                }
+                ActRange::I64Huge => {
+                    if i % 13 == 0 {
+                        let sign = if (r & 1) == 0 { 1i64 } else { -1i64 };
+                        sign * (3_000_000_000i64 + (r % 5_000_000_000) as i64)
+                    } else {
+                        ((r >> 33) as i32 % 65536) as i64 - 32768
+                    }
+                }
+            };
+            if in_i64 == 0 {
+                a32[i] = v as i32;
+            } else {
+                a64[i] = v;
+            }
+        }
+        let mut w8: Vec<i8> = Vec::with_capacity(rows * k);
+        for i in 0..(rows * k) {
+            let r = next_u64();
+            let v = if in_i64 == 0 && matches!(range, ActRange::I32Wide) {
+                (((r >> 40) as i32 % 31) - 15) as i8
+            } else if i % 11 == 0 {
+                if i % 22 == 0 { 127 } else { -128 }
+            } else {
+                ((r >> 40) as u8) as i8
+            };
+            w8.push(v);
+        }
+        let s: Vec<f64> = (0..rows)
+            .map(|r| 1.0 / 65536.0 / (1.0 + (r % 17) as f64))
+            .collect();
+
+        let a32_b: Vec<u8> = a32.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let a64_b: Vec<u8> = a64.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let w8_b: Vec<u8> = w8.iter().map(|&v| v as u8).collect();
+        let s_b: Vec<u8> = s.iter().flat_map(|v| v.to_le_bytes()).collect();
+
+        let out_bytes = if mode == 0 || (mode == 3 && out32mode == 1) {
+            t * rows * 4
+        } else {
+            t * rows * 8
+        };
+        let buf_a32 = Buf::alloc(a32_b.len().max(8), "kat_mma_a32");
+        let buf_a64 = Buf::alloc(a64_b.len().max(8), "kat_mma_a64");
+        let buf_w8 = Buf::alloc(w8_b.len().max(8), "kat_mma_w8");
+        let buf_s = Buf::alloc(s_b.len().max(8), "kat_mma_s");
+        let buf_out_ref = Buf::alloc(out_bytes.max(8), "kat_mma_out_ref");
+        let buf_out_mma = Buf::alloc(out_bytes.max(8), "kat_mma_out_mma");
+        let buf_dummy = Buf::alloc(8, "kat_mma_dummy");
+        buf_a32.upload(&a32_b);
+        buf_a64.upload(&a64_b);
+        buf_w8.upload(&w8_b);
+        buf_s.upload(&s_b);
+
+        // 1. Run k_gemm_i8 reference on GPU
+        buf_out_ref.zero();
+        buf_err.zero();
+        let (o32_ref, o64_ref) = if mode == 0 {
+            (&buf_out_ref, &buf_dummy)
+        } else {
+            (&buf_dummy, &buf_out_ref)
+        };
+        gpu.launch(
+            "gemm_i8",
+            t * rows,
+            256,
+            &[
+                A::P(buf_a32.ptr),
+                A::P(buf_a64.ptr),
+                A::P(buf_w8.ptr),
+                A::P(buf_s.ptr),
+                A::P(o32_ref.ptr),
+                A::P(o64_ref.ptr),
+                A::P(buf_err.ptr),
+                A::U32(t as u32),
+                A::U32(k as u32),
+                A::U32(rows as u32),
+                A::U32(mode),
+                A::U32(in_i64),
+                A::F64(vs_val),
+                A::F64(gain_f),
+                A::F64(stepa_val),
+                A::U32(out32mode),
+            ],
+        );
+        ck(unsafe { cuCtxSynchronize() }, "kat_mma ref sync");
+        let err_ref = u32::from_le_bytes(buf_err.download().try_into().unwrap());
+        let got_ref = buf_out_ref.download();
+
+        // 2. Run k_gemm_i8_mma on GPU
+        buf_out_mma.zero();
+        buf_err.zero();
+        let (o32_mma, o64_mma) = if mode == 0 {
+            (&buf_out_mma, &buf_dummy)
+        } else {
+            (&buf_dummy, &buf_out_mma)
+        };
+        let grid = t.div_ceil(32) * rows.div_ceil(64);
+        gpu.launch(
+            "gemm_i8_mma",
+            grid * 256,
+            256,
+            &[
+                A::P(buf_a32.ptr),
+                A::P(buf_a64.ptr),
+                A::P(buf_w8.ptr),
+                A::P(buf_s.ptr),
+                A::P(o32_mma.ptr),
+                A::P(o64_mma.ptr),
+                A::P(buf_err.ptr),
+                A::U32(t as u32),
+                A::U32(k as u32),
+                A::U32(rows as u32),
+                A::U32(mode),
+                A::U32(in_i64),
+                A::P(buf_vs.ptr),
+                A::F64(gain_f),
+                A::P(buf_step.ptr),
+                A::U32(out32mode),
+            ],
+        );
+        ck(unsafe { cuCtxSynchronize() }, "kat_mma sync");
+        let err_mma = u32::from_le_bytes(buf_err.download().try_into().unwrap());
+        let got_mma = buf_out_mma.download();
+
+        if err_ref != 0 || err_mma != 0 {
+            return Err(format!(
+                "{KAT_FAIL_MARKER}: kat_gemm_mma[{label}] unexpected err ref={err_ref} mma={err_mma}"
+            ));
+        }
+        if got_ref != got_mma {
+            let pos = got_ref
+                .iter()
+                .zip(got_mma.iter())
+                .position(|(a, b)| a != b)
+                .unwrap_or(0);
+            return Err(format!(
+                "{KAT_FAIL_MARKER}: kat_gemm_mma[{label}] diverged from k_gemm_i8 at byte {pos}"
+            ));
+        }
+
+        // 3. Cross-check against pure CPU reference (exact 512-K blocks + IEEE f64)
+        if t <= 17 {
+            let mut cpu_bytes = Vec::with_capacity(out_bytes);
+            for ti in 0..t {
+                for ri in 0..rows {
+                    let mut total: i64 = 0;
+                    let mut k0 = 0usize;
+                    while k0 < k {
+                        let k1 = (k0 + 512).min(k);
+                        let mut blk: i64 = 0;
+                        for kk in k0..k1 {
+                            let av = if in_i64 != 0 {
+                                a64[ti * k + kk]
+                            } else {
+                                a32[ti * k + kk] as i64
+                            };
+                            blk += av * (w8[ri * k + kk] as i64);
+                        }
+                        total += blk;
+                        k0 = k1;
+                    }
+                    match mode {
+                        0 => {
+                            let v = round_clamp_i32_host(((total as f64) * stepa_val) * s[ri]);
+                            cpu_bytes.extend_from_slice(&v.to_le_bytes());
+                        }
+                        1 => {
+                            let v = round_clamp_i32_host(
+                                (((total as f64) * vs_val) * s[ri]) / gain_f,
+                            ) as i64;
+                            cpu_bytes.extend_from_slice(&v.to_le_bytes());
+                        }
+                        2 => {
+                            let v = round_clamp_i32_host((total as f64) * s[ri]) as i64;
+                            cpu_bytes.extend_from_slice(&v.to_le_bytes());
+                        }
+                        3 if out32mode == 1 => {
+                            let v = (((total as f64) * s[ri]) / gain_f).round_ties_even() as i32;
+                            cpu_bytes.extend_from_slice(&v.to_le_bytes());
+                        }
+                        _ => {
+                            let v = (((total as f64) * s[ri]) / gain_f).round_ties_even() as i64;
+                            cpu_bytes.extend_from_slice(&v.to_le_bytes());
+                        }
+                    }
+                }
+            }
+            if got_mma != cpu_bytes {
+                return Err(format!(
+                    "{KAT_FAIL_MARKER}: kat_gemm_mma[{label}] diverged from CPU reference"
+                ));
+            }
+        }
+
+        // 4. Also verify k_gemm_i8_tiled handles non-multiple-of-16 T=17 identically
+        if label == "T17_m0_i16" {
+            buf_out_mma.zero();
+            buf_err.zero();
+            let tgrid = t.div_ceil(16) * rows.div_ceil(64);
+            gpu.launch(
+                "gemm_i8_tiled",
+                tgrid * 256,
+                256,
+                &[
+                    A::P(buf_a32.ptr),
+                    A::P(buf_a64.ptr),
+                    A::P(buf_w8.ptr),
+                    A::P(buf_s.ptr),
+                    A::P(buf_out_mma.ptr),
+                    A::P(buf_dummy.ptr),
+                    A::P(buf_err.ptr),
+                    A::U32(t as u32),
+                    A::U32(k as u32),
+                    A::U32(rows as u32),
+                    A::U32(mode),
+                    A::U32(in_i64),
+                    A::F64(vs_val),
+                    A::F64(gain_f),
+                    A::F64(stepa_val),
+                    A::U32(out32mode),
+                ],
+            );
+            ck(unsafe { cuCtxSynchronize() }, "kat_mma tiled T17 sync");
+            if buf_out_mma.download() != got_ref {
+                return Err(format!(
+                    "{KAT_FAIL_MARKER}: k_gemm_i8_tiled diverged on T=17"
+                ));
+            }
+        }
+
+        hash.update(&got_mma);
+        buf_a32.release();
+        buf_a64.release();
+        buf_w8.release();
+        buf_s.release();
+        buf_out_ref.release();
+        buf_out_mma.release();
+        buf_dummy.release();
+    }
+    buf_vs.release();
+    buf_step.release();
+    buf_err.release();
+    let hex = format!("{:x}", hash.finalize());
+    Ok(hex[..16].to_string())
+}
+
+/// Bit-exact equivalence KAT for all 5 parallel/tiled non-GEMM kernels against
+/// their original scalar twins on GPU:
+/// `k_norm2` vs `k_norm`, `k_q16amax2` vs `k_q16amax`, `k_scores2` vs `k_scores`,
+/// `k_softmax2` vs `k_softmax`, `k_wsum2` vs `k_wsum` (including overflow guards
+/// and extreme edge cases).
+pub fn kat_non_gemm() -> Result<String, String> {
+    let dev = open_device()?;
+    let gpu = Gpu {
+        funcs: dev.funcs,
+        prof: RefCell::new(Vec::new()),
+        profiling: false,
+        s0: std::ptr::null_mut(),
+    };
+    let mut state: u64 = 0x94D0_49BB_1331_11EB;
+    let mut next_u64 = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        state
+    };
+    let mut hash = Sha256::new();
+    let buf_err = Buf::alloc(4, "kat_ng_err");
+
+    // 1. k_norm2 vs k_norm (IN_I64=0/1, SHARED=0/1, N=128 and N=4096)
+    for &(t, n, in_i64, shared) in &[(17usize, 128usize, 0u32, 1u32), (17, 4096, 1, 1), (11, 257, 1, 0)] {
+        let in32: Vec<i32> = (0..t * n).map(|_| ((next_u64() >> 32) as i32) / 1024).collect();
+        let in64: Vec<i64> = (0..t * n).map(|_| (((next_u64() >> 32) as i32) / 64) as i64).collect();
+        let gain_len = if shared != 0 { n } else { t * n };
+        let gain: Vec<i64> = (0..gain_len).map(|_| ((next_u64() >> 48) as i64) - 32768).collect();
+        let b_in32 = Buf::alloc(in32.len() * 4, "ng_n_in32");
+        let b_in64 = Buf::alloc(in64.len() * 8, "ng_n_in64");
+        let b_gain = Buf::alloc(gain.len() * 8, "ng_n_gain");
+        let b_out1 = Buf::alloc(t * n * 4, "ng_n_o1");
+        let b_out2 = Buf::alloc(t * n * 4, "ng_n_o2");
+        b_in32.upload(&in32.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
+        b_in64.upload(&i64s(&in64));
+        b_gain.upload(&i64s(&gain));
+
+        buf_err.zero();
+        gpu.launch(
+            "norm",
+            t,
+            64,
+            &[
+                A::P(b_in32.ptr), A::P(b_in64.ptr), A::P(b_gain.ptr), A::P(b_out1.ptr),
+                A::P(buf_err.ptr), A::U32(t as u32), A::U32(n as u32), A::U32(in_i64), A::U32(shared),
+            ],
+        );
+        ck(unsafe { cuCtxSynchronize() }, "kat norm1");
+        let e1 = u32::from_le_bytes(buf_err.download().try_into().unwrap());
+        let o1 = b_out1.download();
+
+        buf_err.zero();
+        gpu.launch(
+            "norm2",
+            t * 256,
+            256,
+            &[
+                A::P(b_in32.ptr), A::P(b_in64.ptr), A::P(b_gain.ptr), A::P(b_out2.ptr),
+                A::P(buf_err.ptr), A::U32(t as u32), A::U32(n as u32), A::U32(in_i64), A::U32(shared),
+            ],
+        );
+        ck(unsafe { cuCtxSynchronize() }, "kat norm2");
+        let e2 = u32::from_le_bytes(buf_err.download().try_into().unwrap());
+        let o2 = b_out2.download();
+        if e1 != 0 || e2 != 0 || o1 != o2 {
+            return Err(format!("{KAT_FAIL_MARKER}: k_norm2 != k_norm (t={t} n={n} e1={e1} e2={e2})"));
+        }
+        hash.update(&o2);
+        b_in32.release(); b_in64.release(); b_gain.release(); b_out1.release(); b_out2.release();
+    }
+    // k_norm2 overflow probe: |v| > 3_037_000_499 -> err=3
+    {
+        let b_in = Buf::alloc(16 * 8, "ng_novf_in");
+        let b_g = Buf::alloc(16 * 8, "ng_novf_g");
+        let b_o = Buf::alloc(16 * 4, "ng_novf_o");
+        let mut vals = vec![1i64; 16];
+        vals[7] = 3_037_000_500;
+        b_in.upload(&i64s(&vals));
+        b_g.upload(&i64s(&[4096i64; 16]));
+        buf_err.zero();
+        gpu.launch(
+            "norm2", 256, 256,
+            &[A::P(b_in.ptr), A::P(b_in.ptr), A::P(b_g.ptr), A::P(b_o.ptr),
+              A::P(buf_err.ptr), A::U32(1), A::U32(16), A::U32(1), A::U32(1)],
+        );
+        ck(unsafe { cuCtxSynchronize() }, "kat norm2 ovf");
+        let e = u32::from_le_bytes(buf_err.download().try_into().unwrap());
+        b_in.release(); b_g.release(); b_o.release();
+        if e != 3 {
+            return Err(format!("{KAT_FAIL_MARKER}: k_norm2 overflow probe err={e} != 3"));
+        }
+    }
+
+    // 2. k_q16amax2 vs k_q16amax (including INT32_MIN)
+    {
+        let (t, k) = (17usize, 4096usize);
+        let mut vals: Vec<i32> = (0..t * k).map(|_| ((next_u64() >> 33) as i32) - 500_000).collect();
+        vals[t * k - 13] = i32::MIN;
+        let b_in = Buf::alloc(t * k * 4, "ng_q_in");
+        let b_a1 = Buf::alloc(4, "ng_q_a1");
+        let b_a2 = Buf::alloc(4, "ng_q_a2");
+        b_in.upload(&vals.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
+        b_a1.zero(); b_a2.zero();
+        gpu.launch("q16amax", t, 64, &[A::P(b_in.ptr), A::P(b_a1.ptr), A::U32(t as u32), A::U32(k as u32)]);
+        gpu.launch("q16amax2", t * 256, 256, &[A::P(b_in.ptr), A::P(b_a2.ptr), A::U32(t as u32), A::U32(k as u32)]);
+        ck(unsafe { cuCtxSynchronize() }, "kat q16amax2");
+        let a1 = u32::from_le_bytes(b_a1.download().try_into().unwrap());
+        let a2 = u32::from_le_bytes(b_a2.download().try_into().unwrap());
+        b_in.release(); b_a1.release(); b_a2.release();
+        if a1 != a2 || a2 != 2_147_483_648u32 {
+            return Err(format!("{KAT_FAIL_MARKER}: k_q16amax2 ({a2}) != k_q16amax ({a1})"));
+        }
+        hash.update(a2.to_le_bytes());
+    }
+
+    // 3. k_scores2 vs k_scores (q16 fast path + non-q16 wide path)
+    for &(t, nh, hd, wide) in &[(37usize, 4usize, 128usize, false), (19, 2, 128, true)] {
+        let qa: Vec<i32> = (0..t * nh * hd)
+            .map(|_| {
+                let r = (next_u64() >> 33) as i32;
+                if wide { (r % 120_000) - 60_000 } else { (r % 65535) - 32767 }
+            })
+            .collect();
+        let ka: Vec<i32> = (0..t * nh * hd)
+            .map(|_| {
+                let r = (next_u64() >> 33) as i32;
+                if wide { (r % 120_000) - 60_000 } else { (r % 65535) - 32767 }
+            })
+            .collect();
+        let b_qa = Buf::alloc(qa.len() * 4, "ng_sc_qa");
+        let b_ka = Buf::alloc(ka.len() * 4, "ng_sc_ka");
+        let b_qs = Buf::alloc(8, "ng_sc_qs");
+        let b_ks = Buf::alloc(8, "ng_sc_ks");
+        let b_s1 = Buf::alloc(t * nh * t * 4, "ng_sc_1");
+        let b_s2 = Buf::alloc(t * nh * t * 4, "ng_sc_2");
+        b_qa.upload(&qa.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
+        b_ka.upload(&ka.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
+        b_qs.upload(&0.125f64.to_le_bytes());
+        b_ks.upload(&0.25f64.to_le_bytes());
+        let sqrt_hd = (hd as f64).sqrt();
+        buf_err.zero();
+        gpu.launch(
+            "scores", t * nh * t, 256,
+            &[A::P(b_qa.ptr), A::P(b_ka.ptr), A::P(b_qs.ptr), A::P(b_ks.ptr), A::P(b_s1.ptr),
+              A::F64(sqrt_hd), A::F64(4096.0), A::U32(t as u32), A::U32(nh as u32), A::U32(hd as u32), A::P(buf_err.ptr)],
+        );
+        ck(unsafe { cuCtxSynchronize() }, "kat scores1");
+        let o1 = b_s1.download();
+
+        let ntiles = t.div_ceil(16);
+        buf_err.zero();
+        gpu.launch(
+            "scores2", nh * ntiles * ntiles * 256, 256,
+            &[A::P(b_qa.ptr), A::P(b_ka.ptr), A::P(b_qs.ptr), A::P(b_ks.ptr), A::P(b_s2.ptr),
+              A::F64(sqrt_hd), A::F64(4096.0), A::U32(t as u32), A::U32(nh as u32), A::U32(hd as u32), A::P(buf_err.ptr)],
+        );
+        ck(unsafe { cuCtxSynchronize() }, "kat scores2");
+        let o2 = b_s2.download();
+        b_qa.release(); b_ka.release(); b_qs.release(); b_ks.release(); b_s1.release(); b_s2.release();
+        if o1 != o2 {
+            return Err(format!("{KAT_FAIL_MARKER}: k_scores2 != k_scores (t={t} wide={wide})"));
+        }
+        hash.update(&o2);
+    }
+
+    // 4. k_softmax2 vs k_softmax (T=37, T=388, T=600 > 512, plus adversarial m=-2147483647)
+    let chain = sqrt_chain_host();
+    let b_chain = Buf::alloc(chain.len() * 8, "ng_sm_chain");
+    b_chain.upload(&i64s(&chain));
+    let log2e = vidi_kernels_ref::tables::LOG2E;
+    for &(t, nh, adversarial) in &[(37usize, 4usize, false), (388, 2, false), (600, 2, false), (17, 2, true)] {
+        let mut sc = vec![0i32; t * nh * t];
+        for qi in 0..t {
+            for h in 0..nh {
+                for ki in 0..t {
+                    sc[(qi * nh + h) * t + ki] = if adversarial {
+                        if ki == 0 { i32::MIN + 1 } else { i32::MIN }
+                    } else if ki > qi {
+                        i32::MIN
+                    } else {
+                        ((next_u64() >> 48) as i32) - 32768
+                    };
+                }
+            }
+        }
+        let b_sc = Buf::alloc(sc.len() * 4, "ng_sm_sc");
+        let b_p1 = Buf::alloc(sc.len() * 8, "ng_sm_p1");
+        let b_p2 = Buf::alloc(sc.len() * 8, "ng_sm_p2");
+        b_sc.upload(&sc.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
+        gpu.launch(
+            "softmax", t * nh, 64,
+            &[A::P(b_sc.ptr), A::P(b_p1.ptr), A::P(b_chain.ptr), A::I64(log2e), A::U32(t as u32), A::U32(nh as u32)],
+        );
+        gpu.launch(
+            "softmax2", t * nh * 256, 256,
+            &[A::P(b_sc.ptr), A::P(b_p2.ptr), A::P(b_chain.ptr), A::I64(log2e), A::U32(t as u32), A::U32(nh as u32)],
+        );
+        ck(unsafe { cuCtxSynchronize() }, "kat softmax2");
+        let o1 = b_p1.download();
+        let o2 = b_p2.download();
+        b_sc.release(); b_p1.release(); b_p2.release();
+        if o1 != o2 {
+            return Err(format!("{KAT_FAIL_MARKER}: k_softmax2 != k_softmax (t={t} adv={adversarial})"));
+        }
+        hash.update(&o2);
+    }
+    b_chain.release();
+
+    // 5. k_wsum2 vs k_wsum (rep=4 Qwen3-8B, rep=2 0.6B, rep=10 multi-group, + wide v16 fallback)
+    for &(t, nh, kvh, hd, wide_v) in &[
+        (37usize, 32usize, 8usize, 128usize, false),
+        (19, 16, 8, 128, false),
+        (17, 20, 2, 128, true),
+    ] {
+        let mut probs = vec![0i64; t * nh * t];
+        for qi in 0..t {
+            for h in 0..nh {
+                for ki in 0..=qi {
+                    probs[(qi * nh + h) * t + ki] = (next_u64() % 4097) as i64;
+                }
+            }
+        }
+        let v16: Vec<i32> = (0..t * kvh * hd)
+            .map(|_| {
+                let r = (next_u64() >> 33) as i32;
+                if wide_v { (r % 200_000) - 100_000 } else { (r % 65535) - 32767 }
+            })
+            .collect();
+        let b_pr = Buf::alloc(probs.len() * 8, "ng_ws_pr");
+        let b_v = Buf::alloc(v16.len() * 4, "ng_ws_v");
+        let b_o1 = Buf::alloc(t * nh * hd * 8, "ng_ws_o1");
+        let b_o2 = Buf::alloc(t * nh * hd * 8, "ng_ws_o2");
+        b_pr.upload(&i64s(&probs));
+        b_v.upload(&v16.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
+
+        gpu.launch(
+            "wsum", t * nh * hd, 256,
+            &[A::P(b_pr.ptr), A::P(b_v.ptr), A::P(b_o1.ptr), A::U32(t as u32), A::U32(nh as u32), A::U32(kvh as u32), A::U32(hd as u32)],
+        );
+        let rep = nh / kvh;
+        let groups = rep.div_ceil(4);
+        gpu.launch(
+            "wsum2", t * kvh * groups * 128, 128,
+            &[A::P(b_pr.ptr), A::P(b_v.ptr), A::P(b_o2.ptr), A::U32(t as u32), A::U32(nh as u32), A::U32(kvh as u32), A::U32(hd as u32)],
+        );
+        ck(unsafe { cuCtxSynchronize() }, "kat wsum2");
+        let o1 = b_o1.download();
+        let o2 = b_o2.download();
+        b_pr.release(); b_v.release(); b_o1.release(); b_o2.release();
+        if o1 != o2 {
+            return Err(format!("{KAT_FAIL_MARKER}: k_wsum2 != k_wsum (t={t} nh={nh} kvh={kvh} wide={wide_v})"));
+        }
+        hash.update(&o2);
+    }
+
+    buf_err.release();
+    let hex = format!("{:x}", hash.finalize());
+    Ok(hex[..16].to_string())
 }
 
 #[cfg(test)]
