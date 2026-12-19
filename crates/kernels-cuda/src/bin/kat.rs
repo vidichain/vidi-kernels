@@ -49,4 +49,22 @@ fn main() {
             std::process::exit(1);
         }
     }
+    match kernels_cuda::kat_gemm_mma() {
+        Ok(digest) => {
+            println!("CUD-4 KAT mma: PASS (gemm_i8_mma digest {digest})");
+        }
+        Err(e) => {
+            eprintln!("CUD-4 KAT mma: FAIL — {e}");
+            std::process::exit(1);
+        }
+    }
+    match kernels_cuda::kat_non_gemm() {
+        Ok(digest) => {
+            println!("CUD-4 KAT non-gemm: PASS (non-gemm digest {digest})");
+        }
+        Err(e) => {
+            eprintln!("CUD-4 KAT non-gemm: FAIL — {e}");
+            std::process::exit(1);
+        }
+    }
 }
